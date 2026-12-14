@@ -115,29 +115,22 @@ def _built(meshes, grid: Grid, radius_query_fraction: float = 0.6) -> list[graph
 
 @pytest.mark.parametrize("offset", [0.0, 1.0 / 12.0], ids=["dyadic", "twelfth"])
 def test_graphs_equal_the_models(tiny_model, offset):
-  """The statistics describe the graphs the model trains on: the encoder and decoder edges equal those Leviathan builds
-  with connected grid nodes (grid nodes are unmasked points), the processor edges are the mesh's; also on a grid
-  shifted by 1/12°, whose coordinates are not exact in float32 (Leviathan builds its edges from float32 values)."""
+  """The statistics describe the graphs the model trains on: from the same graphs (of a graph file), the encoder,
+  processor and decoder of the statistics are the edge sets of Leviathan's typed graphs, with the unmasked points as
+  grid nodes; also on a grid shifted by 1/12°, whose coordinates are not exact in float32."""
   grid = _grid()
   grid = Grid(lat=grid.lat + offset, lon=grid.lon + offset, mask=grid.mask)
-  model_config = dataclasses.replace(tiny_model.model_config, connected_grid_nodes=True)
+  model_graph_set = model_graphs.build([tiny_model.mesh_data], grid, 0.6)
   captured = {}
 
   def build():
-    model = Leviathan(
-      _model_config=model_config,
-      _task_config=tiny_model.task,
-      _grid_lat=grid.lat,
-      _grid_lon=grid.lon,
-      _grid_mask=grid.mask,
-      _mesh_data=tiny_model.mesh_data,
-    )
-    captured["grid_to_mesh_0"] = model._get_grid2mesh_edges()
-    captured["mesh_0"] = model._get_mesh_edges()
-    captured["mesh_0_to_grid"] = model._get_mesh2grid_edges()
+    model = Leviathan(_model_config=tiny_model.model_config, _task_config=tiny_model.task, _graphs=model_graph_set)
+    for name, structure_name in (("grid_to_mesh_0", "grid2mesh"), ("mesh_0", "mesh"), ("mesh_0_to_grid", "mesh2grid")):
+      (edges,) = getattr(model, f"_{structure_name}_graph_structure").edges.values()
+      captured[name] = (edges.indices.senders, edges.indices.receivers)
 
   hk.transform(build).init(None)
-  built = _built([tiny_model.mesh_data], grid, model_config.radius_query_fraction_edge_length)
+  built = graphs.graph_list(model_graph_set)
   assert [(g.name, g.kind) for g in built] == [
     ("grid_to_mesh_0", "encoder"),
     ("mesh_0", "processor"),
@@ -609,13 +602,8 @@ def test_reach_matches_the_models_dependencies(steps):
   mask = np.broadcast_to(lat[:, None] < 70.0, (lat.size, lon.size)).copy()
   mask[10:14, 20:30] = False  # A continent: grid points without nodes, and coasts.
   mesh = icosahedral_mesh.get_multi_mesh_data(3)
-  model_config = ModelConfig(
-    latent_size=4,
-    gnn_msg_steps=steps,
-    hidden_layers=1,
-    radius_query_fraction_edge_length=0.6,
-    connected_grid_nodes=True,
-  )
+  model_config = ModelConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
+  model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6)
   task = TaskConfig(
     input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
   )
@@ -631,14 +619,7 @@ def test_reach_matches_the_models_dependencies(steps):
   inputs, targets, forcings = xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})
 
   def model(i, t, f):
-    return Leviathan(
-      _model_config=model_config,
-      _task_config=task,
-      _grid_lat=lat,
-      _grid_lon=lon,
-      _grid_mask=mask,
-      _mesh_data=mesh,
-    )(i, t, f)
+    return Leviathan(_model_config=model_config, _task_config=task, _graphs=model_graph_set)(i, t, f)
 
   transformed = hk.transform(model)
   params = transformed.init(jax.random.key(0), inputs, targets, forcings)
@@ -656,7 +637,7 @@ def test_reach_matches_the_models_dependencies(steps):
   zos = jnp.asarray(inputs.zos.values)
   unperturbed = np.asarray(predict(zos))
 
-  built = _built([mesh], Grid(lat=lat, lon=lon, mask=mask), model_config.radius_query_fraction_edge_length)
+  built = graphs.graph_list(model_graph_set)
   operations, sizes = squashed.schedule(built, [steps]), squashed.node_sizes(built)
   points = np.flatnonzero(mask.reshape(-1))  # Grid node -> flattened grid point.
   nodes = np.array([0, len(points) // 3, len(points) // 2, len(points) - 1])
@@ -853,7 +834,7 @@ def test_shipped_settings_describe_the_production_model():
   )
   with (configs / "training" / "production_run.toml").open("rb") as file:
     training = tomllib.load(file)
-  assert str(settings.graph) == training["mesh"]["path"]
+  assert str(settings.graph) == training["graph"]["path"]
   assert settings.message_passing_steps == [training["model"]["gnn_msg_steps"]]
   mesh_name = pathlib.PurePosixPath(training["mesh"]["path"]).stem
   with (configs / "mesh" / f"{mesh_name}.toml").open("rb") as file:

@@ -127,11 +127,12 @@ def training_configs(standardized_path) -> TrainingConfig:
 
 
 def test_shipped_training_configs_are_valid():
-  """The training configs validate and read the store and mask bound by scripts/train.sh."""
+  """The training configs validate and read the store bound by scripts/train.sh and a graph file of the geometry
+  directory (which holds the grid mask: scripts/train.sh binds no mask)."""
   for path in PRODUCTION_CONFIG.parent.glob("*.toml"):
     configs = cli_utils.read_configs(path, schema=TrainingConfig)
     assert configs.dataset.path == "/data/dataset"
-    assert configs.mask.path == "/data/mask"
+    assert configs.graph.path.startswith("/data/geometry/") and configs.graph.path.endswith(".nc")
 
 
 @pytest.mark.parametrize("section", ["climatology", "anomaly_std"])

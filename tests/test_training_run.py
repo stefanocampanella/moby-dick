@@ -69,13 +69,14 @@ def _set(text: str, pattern: str, replacement: str) -> str:
 
 @pytest.fixture(scope="module")
 def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
-  """The tiny training config (synthetic store, mask, tendency_std, icosahedral mesh) and the output paths."""
+  """The tiny training config (synthetic store, tendency_std, a graph file of the icosahedral mesh on the grid of the
+  synthetic mask) and the output paths."""
   root = tmp_path_factory.mktemp("training")
   tendency_std = root / "tendency_std"
   result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(tendency_std), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  mesh = root / "mesh.nc"
-  write_graph_file(mesh, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], get_grid(mask_path), 0.6))
+  graph = root / "graphs.nc"
+  write_graph_file(graph, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], get_grid(mask_path), 0.6))
 
   text = PRODUCTION_CONFIG.read_text()
   for pattern, replacement in (
@@ -85,9 +86,11 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
     (r"^forcing_variables = \[.*?\]", 'forcing_variables = ["year_progress_sin", "year_progress_cos"]'),
     (r"^latent_size = \d+", "latent_size = 8"),
     (r"^gnn_msg_steps = \d+", "gnn_msg_steps = 2"),
-    (r"^\[model.per_variable_weights\].*?(?=^\[mesh\])", "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n"),
-    (r'^path = "/data/geometry/[^"]*"', f'path = "{mesh}"'),
-    (r'^path = "/data/mask"', f'path = "{mask_path}"'),
+    (
+      r"^\[model.per_variable_weights\].*?(?=^# Graph file)",
+      "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n",
+    ),
+    (r'^path = "/data/geometry/[^"]*"', f'path = "{graph}"'),
     (r'^path = "/data/dataset"', f'path = "{standardized_path}"'),
     (r"^io_threads = \d+", "io_threads = 2"),
     (r"^split_date = .*?$", 'split_date = "2020-02-28"'),
@@ -154,5 +157,4 @@ def test_train_and_continue(setup):
     model = checkpoint.load(file, CheckPoint)
   assert model.task_config.target_variables == ("thetao", "zos")
   assert model.model_config.latent_size == 8
-  assert len(model.mesh_data.mesh_graph.vertices) == 42
   assert model.params

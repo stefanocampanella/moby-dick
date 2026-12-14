@@ -28,14 +28,8 @@ class LeviathanConfig(BaseModel):
   latent_size: PositiveInt
   gnn_msg_steps: PositiveInt
   hidden_layers: NonNegativeInt
-  radius_query_fraction_edge_length: Annotated[float, Field(gt=0)]
   per_variable_weights: dict[str, float] = Field(default_factory=dict)
   mesh2grid_edge_normalization_factor: Annotated[float, Field(gt=0)] | None = None
-  connected_grid_nodes: bool = Field(
-    default=False,
-    description="Grid nodes only for the grid points connected by an edge (encoder senders, decoder receivers): "
-    "the others only cost memory.",
-  )
   level_weights_coord: str = Field(
     default="depth",
     description="Coordinate along the level dimension from which the loss weights of the levels are computed: linear "

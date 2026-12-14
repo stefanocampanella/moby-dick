@@ -135,10 +135,10 @@ def train(
   )
 
   model_config = trn_utils.get_model_config(configs)
-  mesh_data = trn_utils.get_mesh(configs)
-  grid = dataloader_utils.get_grid(configs.mask.path)
-  grid_lat, grid_lon, grid_mask = grid
+  graphs = trn_utils.get_graphs(configs)
+  grid = graphs.grid
   dataset = dataloader_utils.get_dataset(configs)
+  dataloader_utils.check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
   task_config = dataloader_utils.get_task_config(configs, dataset)
   tendency_std = dataloader_utils.get_tendency_std(configs)
   # Per target variable and level: grid points whose series is not constant (tendency_std > 0).
@@ -153,10 +153,7 @@ def train(
       configs=configs,
       model_config=model_config,
       task_config=task_config,
-      mesh_data=mesh_data,
-      grid_lat=grid_lat,
-      grid_lon=grid_lon,
-      grid_mask=grid_mask,
+      graphs=graphs,
       mean_by_level=None,
       stddev_by_level=None,
       loss_masks=loss_masks,
@@ -362,9 +359,5 @@ def train(
     configs=configs,
     model_config=model_config,
     task_config=task_config,
-    grid_lat=grid_lat,
-    grid_lon=grid_lon,
-    grid_mask=grid_mask,
-    mesh_data=mesh_data,
     params=restored["params"],
   )

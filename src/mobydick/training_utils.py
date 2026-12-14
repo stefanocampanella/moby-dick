@@ -23,7 +23,6 @@ from typing import Any
 
 import haiku as hk
 import jax
-import numpy as np
 import optax
 import xarray as xr
 from jax import checkpoint_policies as cp
@@ -38,7 +37,7 @@ from mobydick.checkpoint import dump as ckpt_dump
 from mobydick.dataloader import InputsTargetsForcings
 from mobydick.graph_file import read_graph_file
 from mobydick.mask import Mask
-from mobydick.mesh_graph import MeshData
+from mobydick.model_graphs import ModelGraphs
 from mobydick.models import MODELS
 from mobydick.normalization import InputNormalization, OutputNormalization
 from mobydick.predictor_base import Predictor
@@ -123,11 +122,10 @@ def check_writable_paths(
       raise PermissionError(f"{tensorboard_dir} is not writable.")
 
 
-def get_mesh(configs: TrainingConfig) -> MeshData:
-  graphs = read_graph_file(configs.mesh.path)
-  if configs.mesh.level >= graphs.num_levels:
-    raise ValueError(f"{configs.mesh.path} has no mesh of level {configs.mesh.level} ({graphs.num_levels} levels)")
-  return graphs.meshes[configs.mesh.level]
+def get_graphs(configs: TrainingConfig) -> ModelGraphs:
+  """The grid, meshes and graphs of the model, from the graph file of `[graph] path`."""
+  logger.info(f"Reading the graphs from {configs.graph.path}")
+  return read_graph_file(configs.graph.path)
 
 
 def get_model_config(configs: TrainingConfig) -> Any:
@@ -145,10 +143,7 @@ def get_predictor(
   configs: TrainingConfig,
   model_config: Any,
   task_config: TaskConfig,
-  mesh_data: MeshData,
-  grid_lat: np.ndarray,
-  grid_lon: np.ndarray,
-  grid_mask: np.ndarray,
+  graphs: ModelGraphs,
   mean_by_level: xr.Dataset | None,
   stddev_by_level: xr.Dataset | None,
   loss_masks: xr.Dataset,
@@ -161,10 +156,7 @@ def get_predictor(
   predictor = MODELS[model_config.architecture].predictor(
     _model_config=model_config,
     _task_config=task_config,
-    _grid_lat=grid_lat,
-    _grid_lon=grid_lon,
-    _grid_mask=grid_mask,
-    _mesh_data=mesh_data,
+    _graphs=graphs,
     _scan=configs.policy.scan,
     _remat=True,
     _policy=get_policy(configs),
@@ -273,19 +265,12 @@ def save_model(
   configs: TrainingConfig,
   model_config: Any,
   task_config: TaskConfig,
-  grid_lat: np.ndarray,
-  grid_lon: np.ndarray,
-  grid_mask: np.ndarray,
-  mesh_data: MeshData,
   params: Params,
 ) -> None:
+  """Save the model's settings and parameters; its graphs stay in their graph file."""
   saved_model = MODELS[model_config.architecture].checkpoint(
     model_config=model_config,
     task_config=task_config,
-    mesh_data=mesh_data,
-    grid_lat=grid_lat,
-    grid_lon=grid_lon,
-    grid_mask=grid_mask,
     description=configs.description,
     license=configs.license,
     params=params,

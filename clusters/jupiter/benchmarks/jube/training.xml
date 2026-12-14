@@ -98,8 +98,7 @@
                 "zarr_v2": "$anomalies_dir/zarr_v2",
                 "zarr_v3_lexi": "$anomalies_dir/zarr_v3_lexi", "zarr_v3_colexi": "$anomalies_dir/zarr_v3_colexi"}["$format"]
             </parameter>
-            <!-- Small, loaded once (moby-dick download-mask; tendency statistics): the same for all formats. -->
-            <parameter name="mask_path">$anomalies_dir/glorys_mask</parameter>
+            <!-- Small, loaded once (tendency statistics): the same for all formats. -->
             <parameter name="tendency_std_path">$anomalies_dir/tendency_std</parameter>
         </parameterset>
 
@@ -144,7 +143,6 @@
             <sub source="#ENV_FILE#" dest="$env_file"/>
             <sub source="#PROJECT_DIR#" dest="$project_dir"/>
             <sub source="#DATASET#" dest="$dataset_path"/>
-            <sub source="#MASK#" dest="$mask_path"/>
             <sub source="#TENDENCY_STD#" dest="$tendency_std_path"/>
             <sub source="#NUM_WORKERS#" dest="$num_workers"/>
             <sub source="#NUM_THREADS#" dest="$num_threads"/>

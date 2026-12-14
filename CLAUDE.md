@@ -36,7 +36,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   graph file),
   `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.nc` (experimental: the icosahedral multi-mesh on the WGS84
   ellipsoid, for comparison with the ocean meshes; settings `splits`, `description`, `license` and `[graph]` in
-  `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `mesh.path` of a training config can point to the
+  `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `graph.path` of a training config can point to the
   output; `icosahedral_6.toml`, GraphCast's 6 refinements, gives 40,962 vertices, 327,660 directed edges, finest
   edges 110–132 km, 11.6 MB as `.msh`). Its graph file holds the finest triangles, the edges of all levels as the
   processor's edges, and GraphCast's mesh size (longest finest edge) at every node. Trained on 8
@@ -111,7 +111,8 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
 - Training run on JUPITER: `sbatch [--account=… --nodes=N] clusters/jupiter/slurm/train.slurm [--env-file F]
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
   (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
-  store), MASK, TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container.
+  store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
+  14 Dec 2026: the mask is in the graph file; `.env` keeps MASK for the mesh commands).
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
@@ -228,7 +229,8 @@ training reads it with `dataloader.StandardizedAnomalySource`, which adds the ba
 coordinate and relative time (the previous `ARCOTimeseriesSource` did all of this per sample from the raw dataset,
 climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick download-mask` writes the training mask: the
 mask variable (`name`, default `glorys_mask`) at one depth position (`level`), as a single boolean `(lat, lon)`
-DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_utils.get_grid`: lat, lon, mask).
+DataArray (`configs/download/mask.toml`); the mesh commands read it (`dataloader_utils.get_grid`: lat, lon, mask) and
+store it in the graph file, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
 
 - `tendency_std` (residual normalization in training) is the zero-mean standard deviation of the one-step differences
   of the standardized anomalies over the whole series, per variable and point (no time dimension). The copy in use,
@@ -483,7 +485,8 @@ Preliminary (27 Oct 2026, login node with a 20-core quota, short runs, throwaway
 **Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the best configuration:
 50 km mesh × 16 message passing steps, 40,000 steps, validation; `demo_5000.toml` is a
 5000-step demo on 8 nodes) validated by pydantic models in `training_config.py` (`TrainingConfig` with sections
-task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), mesh, mask, dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
+task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), graph
+(the graph file), mask (only `fill_value`), dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
 TOML are container paths (`/data/...`). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
 variables (`grain_utils.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker count.
 Variables (29 Oct 2026): targets `zos`, `thetao`, `so`, `uo`, `vo` and sea ice (`siconc`, `sithick`, `usi`, `vsi`),
@@ -495,8 +498,8 @@ so a volume variable's loss is about 1/n_levels of a surface variable's: surface
 `model.level_weights_coord` (default `depth`) and `model.level_weights_decreasing` (default true) set the level
 weights: linear in that coordinate, summing to 1.
 
-**Training loop** (`training.py`, helpers in `training_utils.py`): builds the mesh (`get_mesh` →
-`graph_file.read_graph_file`, `[mesh] path` and `level`), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
+**Training loop** (`training.py`, helpers in `training_utils.py`): reads the graphs (`get_graphs` →
+`graph_file.read_graph_file`, `[graph] path`; the dataset and tendency_std must have the file's grid), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
 TensorBoard logging, and a data-parallel `fsdp_map` over the device mesh (`sharding.py`). The train step is
 lowered and compiled once; its XLA memory analysis (`cli_utils.run_analysis_and_report`, "Memory usage" in the
 log) predicts GPU OOM before training starts.
@@ -545,14 +548,13 @@ log) predicts GPU OOM before training starts.
 [`InputNormalization`, only with input statistics; the standardized store needs none] → `Bfloat16Cast` (`casting.py`)
 → the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). Training is one-step; `autoregressive.py` / `rollout.py` handle multi-step.
 
-**Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): grid ↔ mesh connectivity comes from `mesh_connectivity.py` (encoder edges by
-radius query, decoder edges by containing triangle, both restricted by the ocean mask; the k-d tree query uses all
-cores since 11 Nov 2026, one thread before, with the same edges). The encoder radius at each mesh vertex is
-`radius_query_fraction_edge_length` × the longest triangle edge at the vertex (`mesh_graph.longest_incident_edges`,
-since 11 Nov 2026; before, × the mesh size field, i.e. the target size, which left ocean points inside coastal
-triangles without encoder edges; GraphCast uses the longest edge of the whole mesh). With
-`model.connected_grid_nodes` only grid points that are encoder senders or decoder receivers become grid nodes;
-the decoder writes back only ocean (unmasked) points. Three `DeepTypedGraphNet`s (`deep_typed_graph_net.py`,
+**Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph file
+(`_graphs: model_graphs.ModelGraphs`, one mesh; a hierarchy is refused) and builds no connectivity (since 14 Dec 2026;
+before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
+`connected_grid_nodes`, settings now gone; see "Graph files"). Grid nodes are the unmasked points (what
+`connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
+model ignores the decoder weights (for the planned interpolating decoder). Saved models (`CheckPoint`) hold settings
+and parameters only, no mesh or grid: loading one needs its graph file (the format is to be redesigned). Three `DeepTypedGraphNet`s (`deep_typed_graph_net.py`,
 built from `typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
 (mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). Feature construction is in `leviathan/model_utils.py`;
 geodesic edge features use `gis_utils.py`.
@@ -572,8 +574,8 @@ geodesic edge features use `gis_utils.py`.
 
 **Data** (`dataloader.py`, `dataloader_utils.py`, `grain_utils.py`, `data_utils.py`, `xarray_jax.py`): windows of
 the standardized anomaly store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
-workers; residuals are normalized with `tendency_std`, and the boolean surface mask comes from `moby-dick
-download-mask`. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
+workers; residuals are normalized with `tendency_std`, and the boolean surface mask (from `moby-dick download-mask`) comes
+from the graph file. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
 GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 1 worker x 2 threads.
 

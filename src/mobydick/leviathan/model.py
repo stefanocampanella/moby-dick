@@ -44,7 +44,6 @@ import xarray
 from mobydick import (
   deep_typed_graph_net,
   losses,
-  mesh_connectivity,
   predictor_base,
   typed_graph,
   xarray_jax,
@@ -54,7 +53,7 @@ from mobydick.gis_utils import (
 )
 from mobydick.leviathan import model_utils
 from mobydick.leviathan.model_utils import Embedder
-from mobydick.mesh_graph import MeshData, MeshGraph, TriangleMesh, faces_to_edges, longest_incident_edges
+from mobydick.model_graphs import ModelGraphs
 from mobydick.task import TaskConfig
 
 logger = logging.getLogger(__name__)
@@ -171,21 +170,10 @@ class ModelConfig:
     gnn_msg_steps: How many Graph Network message passing steps to do.
     latent_size: How many latent features to include in the various MLPs.
     hidden_layers: How many hidden layers for each MLP.
-    radius_query_fraction_edge_length: Scalar that will be multiplied by the
-        length of the longest triangle edge at each mesh vertex to define the radius of
-        connectivity to use in the Grid2Mesh graph (`mesh_graph.longest_incident_edges`;
-        GraphCast used the longest edge of the whole finest mesh). Reasonable values are
-        between 0.6 and 1. 0.6 reduces the number of grid points feeding into
-        multiple mesh nodes and therefore reduces edge count and memory use, and
-        already connects every grid point inside a triangle; GraphCast found that 1 gives
-        better predictions, but it triples the encoder edges of the ocean meshes.
     mesh2grid_edge_normalization_factor: Allows explicitly controlling edge
         normalization for mesh2grid edges. If None, defaults to max edge length.
         This supports using pre-trained model weights with a different graph
         structure to what it was trained on.
-    connected_grid_nodes: Whether the grid nodes are only the grid points connected by an edge: the senders of
-        grid2mesh edges and the receivers of mesh2grid edges (unmasked points only). Unconnected grid nodes only cost
-        memory. Predictions are made for unmasked points only, zero elsewhere.
     level_weights_coord: Coordinate along the level dimension from which the loss weights of the levels are computed
         (losses.normalized_level_weights): linear in it, summing to 1.
     level_weights_decreasing: Whether the level weights decrease as the coordinate grows (deeper levels weigh less).
@@ -195,10 +183,8 @@ class ModelConfig:
   latent_size: int
   gnn_msg_steps: int
   hidden_layers: int
-  radius_query_fraction_edge_length: float
   mesh2grid_edge_normalization_factor: float | None = None
   per_variable_weights: dict | None = None
-  connected_grid_nodes: bool = False
   level_weights_coord: str = "depth"
   level_weights_decreasing: bool = True
   architecture: str = "leviathan"
@@ -206,12 +192,11 @@ class ModelConfig:
 
 @dataclasses.dataclass(frozen=True, eq=True, repr=True)
 class CheckPoint:
+  """A saved model: its settings and parameters. The graphs it was trained on are in their graph file, which loading
+  the model needs as well."""
+
   model_config: ModelConfig
   task_config: TaskConfig
-  mesh_data: MeshData
-  grid_lat: np.ndarray
-  grid_lon: np.ndarray
-  grid_mask: np.ndarray | None
   description: str
   license: str
   params: dict[str, dict[str, Any]]
@@ -222,16 +207,16 @@ class CheckPoint:
 class Leviathan(hk.Module, predictor_base.Predictor):
   """Leviathan predictor: an encoder-processor-decoder graph neural network derived from GraphCast.
 
-  The model works on graphs that take into account:
+  The model works on the graphs of a graph file (`mobydick.graph_file`, one mesh), with:
   * Mesh nodes: nodes for the vertices of the mesh.
-  * Grid nodes: nodes for the points of the grid.
+  * Grid nodes: nodes for the unmasked points of the grid (masked points predict zero).
   * Nodes: When referring to just "nodes", this means the joint set of
     both mesh nodes, concatenated with grid nodes.
 
   The model works with 3 graphs:
   * Grid2Mesh graph: Graph that contains all nodes. This graph is strictly
     bipartite with edges going from grid nodes to mesh nodes using a
-    fixed radius query. The grid2mesh_gnn will operate in this graph. The output
+    radius query. The grid2mesh_gnn will operate in this graph. The output
     of this stage will be a latent representation for the mesh nodes, and a
     latent representation for the grid nodes.
   * Mesh graph: Graph that contains mesh nodes only. The mesh_gnn will
@@ -239,8 +224,7 @@ class Leviathan(hk.Module, predictor_base.Predictor):
     only.
   * Mesh2Grid graph: Graph that contains all nodes. This graph is strictly
     bipartite with edges going from mesh nodes to grid nodes such that each grid
-    nodes is connected to 3 nodes of the mesh triangular face that contains
-    the grid points. The mesh2grid_gnn will operate in this graph. It will
+    nodes is connected to the 3 vertices of the closest mesh triangle. The mesh2grid_gnn will operate in this graph. It will
     process the updated latent state of the mesh nodes, and the latent state
     of the grid nodes, to produce the final output for the grid nodes.
 
@@ -251,11 +235,7 @@ class Leviathan(hk.Module, predictor_base.Predictor):
 
   _model_config: ModelConfig
   _task_config: TaskConfig
-  _mesh_data: MeshData
-  _grid_lat: np.ndarray
-  _grid_lon: np.ndarray
-  _grid_mask: np.ndarray
-  _kdtree_workers: int = -1
+  _graphs: ModelGraphs
   _remat: bool = False
   _policy: Callable[..., bool] | None = None
   _prevent_cse: bool = False
@@ -265,13 +245,8 @@ class Leviathan(hk.Module, predictor_base.Predictor):
 
   def __post_init__(self):
     super().__post_init__(name=self._name or "leviathan")
-
-    # Encoder radius per mesh vertex: a fraction of the longest triangle edge at the vertex (until Nov 2026 of the
-    # mesh size field, which left ocean points inside coastal triangles without encoder edges).
-    mesh_graph = self._mesh_data.mesh_graph
-    self._query_radius = self._model_config.radius_query_fraction_edge_length * longest_incident_edges(
-      mesh_graph.vertices, mesh_graph.faces
-    )
+    if self._graphs.num_levels != 1:
+      raise ValueError(f"Leviathan runs on one mesh, not a hierarchy of {self._graphs.num_levels}")
     self._mesh2grid_edge_normalization_factor = self._model_config.mesh2grid_edge_normalization_factor
     self._per_variable_weights = self._model_config.per_variable_weights
     self._spatial_features_kwargs = {
@@ -387,253 +362,90 @@ class Leviathan(hk.Module, predictor_base.Predictor):
       "name": "mesh2grid_gnn",
     }
 
-    # The `_init_*_properties` methods initialize remaining properties, that is:
-    # within `_init_mesh_properties`
-    #   self._mesh_graph # MeshGraph
-    #   self._num_mesh_nodes (used also in `__call__`)
-    #   self._mesh_nodes # [num_mesh_nodes, 3]
-    #   self._mesh_nodes_lat # [num_mesh_nodes]
-    #   self._mesh_nodes_lon # [num_mesh_nodes]
-    # and within `_init_grid_properties`:
-    #   self._grid_mask # [num_lat_points, num_lon_points]
-    #   self._grid_lat # [num_lat_points]
-    #   self._grid_lon # [num_lon_points]
-    #   self._num_grid_nodes # num_lat_points * num_lon_points
-    #   self._grid_nodes_lat # [num_grid_nodes]
-    #   self._grid_nodes_lon # [num_grid_nodes]
-    # The graphs are instantiated within `_init_{grid2mesh,mesh,mesh2grid}_graph` and saved as attributes
-    #   self._{grid2mesh,mesh,mesh2grid}_graph_structure
+    # Grid nodes are the unmasked grid points, row-major (indices into the flattened grid); mesh nodes the vertices of
+    # the mesh. The graphs are those of the graph file, with the structural features of their nodes and edges.
+    grid = self._graphs.grid
+    self._grid_shape = (len(grid.lat), len(grid.lon))
+    self._grid_node_indices = self._graphs.grid_points
+    self._num_grid_nodes = self._grid_node_indices.shape[0]
+    grid_nodes_lon, grid_nodes_lat = np.meshgrid(np.asarray(grid.lon, np.float32), np.asarray(grid.lat, np.float32))
+    self._grid_nodes_lat = grid_nodes_lat.reshape([-1])[self._grid_node_indices]
+    self._grid_nodes_lon = grid_nodes_lon.reshape([-1])[self._grid_node_indices]
 
-    self._init_mesh_properties()
-    self._init_grid_properties()
-    self._grid2mesh_graph_structure = self._init_grid2mesh_graph()
-    self._mesh_graph_structure = self._init_mesh_graph()
-    self._mesh2grid_graph_structure = self._init_mesh2grid_graph()
-
-  def _init_mesh_properties(self):
-    """Initializes static properties that have to do with mesh nodes."""
-    self._mesh_graph = self._mesh_data.mesh_graph
-    self._num_mesh_nodes = self._mesh_graph.vertices.shape[0]
-
-    mesh_nodes_lat, mesh_nodes_lon = cartesian_to_lat_lon(self._mesh_graph.vertices)
-
+    mesh_graph = self._graphs.meshes[0].mesh_graph
+    self._num_mesh_nodes = mesh_graph.vertices.shape[0]
+    mesh_nodes_lat, mesh_nodes_lon = cartesian_to_lat_lon(mesh_graph.vertices)
     # Convert to f32 to ensure the lat/lon features aren't in f64.
     self._mesh_nodes_lat = mesh_nodes_lat.astype(np.float32)
     self._mesh_nodes_lon = mesh_nodes_lon.astype(np.float32)
 
-  def _init_grid_properties(self):
-    """Initializes static properties that have to do with grid nodes"""
-    if self._grid_mask is None:
-      self._grid_mask = np.ones((self._grid_lat.shape[0], self._grid_lon.shape[0]), dtype=bool)
-    assert self._grid_mask.shape == (self._grid_lat.shape[0], self._grid_lon.shape[0])
-
-    self._grid_mask = self._grid_mask.astype(np.bool)
-    self._grid_lat = self._grid_lat.astype(np.float32)
-    self._grid_lon = self._grid_lon.astype(np.float32)
-
-    # Grid nodes: all grid points, or those connected by an edge (indices into the flattened grid): senders of the
-    # encoder (grid2mesh), receivers of the decoder (mesh2grid, unmasked points only).
-    num_grid_points = self._grid_lat.shape[0] * self._grid_lon.shape[0]
-    if self._model_config.connected_grid_nodes:
-      self._grid_node_indices = np.union1d(self._grid2mesh_edges()[0], self._mesh2grid_edges()[1])
-    else:
-      self._grid_node_indices = None
-    # Grid point index -> grid node index (-1 for masked points without a node).
-    self._grid_point_to_node = np.full(num_grid_points, -1, dtype=np.int64)
-    if self._grid_node_indices is None:
-      self._grid_point_to_node[:] = np.arange(num_grid_points)
-    else:
-      self._grid_point_to_node[self._grid_node_indices] = np.arange(self._grid_node_indices.shape[0])
-
-    # Initialized the counters.
-    self._num_grid_nodes = num_grid_points if self._grid_node_indices is None else self._grid_node_indices.shape[0]
-
-    # Initialize lat and lon for the grid.
-    grid_nodes_lon, grid_nodes_lat = np.meshgrid(self._grid_lon, self._grid_lat)
-    self._grid_nodes_lon = grid_nodes_lon.reshape([-1]).astype(np.float32)
-    self._grid_nodes_lat = grid_nodes_lat.reshape([-1]).astype(np.float32)
-    if self._grid_node_indices is not None:
-      self._grid_nodes_lon = self._grid_nodes_lon[self._grid_node_indices]
-      self._grid_nodes_lat = self._grid_nodes_lat[self._grid_node_indices]
-      # Only nodes of unmasked grid points make predictions.
-      self._grid_node_is_unmasked = self._grid_mask.reshape([-1])[self._grid_node_indices]
-
-  def _grid_points_to_nodes(self, grid_point_indices: np.ndarray) -> np.ndarray:
-    """Grid point indices (into the flattened grid) of edges -> grid node indices."""
-    grid_node_indices = self._grid_point_to_node[grid_point_indices]
-    assert (grid_node_indices >= 0).all(), "edges must connect grid points that have a grid node"
-    return grid_node_indices
-
-  def _grid2mesh_edges(self) -> tuple[np.ndarray, np.ndarray]:
-    """grid2mesh edges, with grid point indices into the flattened grid (computed once)."""
-    if getattr(self, "_grid2mesh_edges_cache", None) is None:
-      # Create some edges according to distance between mesh and grid nodes, from unmasked grid points only.
-      assert self._grid_lat is not None and self._grid_lon is not None
-      self._grid2mesh_edges_cache = mesh_connectivity.radius_query_indices(
-        grid_latitude=self._grid_lat,
-        grid_longitude=self._grid_lon,
-        mesh=self._mesh_graph,
-        radius=self._query_radius,
-        mask=self._grid_mask,
-        workers=self._kdtree_workers,
-      )
-    return self._grid2mesh_edges_cache
-
-  def _mesh2grid_edges(self) -> tuple[np.ndarray, np.ndarray]:
-    """mesh2grid edges, with grid point indices into the flattened grid (computed once)."""
-    if getattr(self, "_mesh2grid_edges_cache", None) is None:
-      # Create some edges according to how the grid nodes are contained by mesh triangles.
-      self._mesh2grid_edges_cache = mesh_connectivity.get_mesh_to_grid_edges(
-        grid_latitude=self._grid_lat,
-        grid_longitude=self._grid_lon,
-        mesh=self._mesh_graph,
-        mask=self._grid_mask,
-      )
-    return self._mesh2grid_edges_cache
-
-  def _get_grid2mesh_edges(self) -> tuple[np.ndarray, np.ndarray]:
-    grid_senders, mesh_receivers = self._grid2mesh_edges()
-    return self._grid_points_to_nodes(grid_senders), mesh_receivers
-
-  def _get_mesh_edges(self) -> tuple[np.ndarray, np.ndarray]:
-    return self._mesh_graph.edges
-
-  def _get_mesh2grid_edges(self) -> tuple[np.ndarray, np.ndarray]:
-    mesh_senders, grid_receivers = self._mesh2grid_edges()
-    return mesh_senders, self._grid_points_to_nodes(grid_receivers)
-
-  def _init_grid2mesh_graph(self) -> typed_graph.TypedGraph:
-    """Build Grid2Mesh graph."""
-
-    # Edges sending info from grid to mesh.
-    senders, receivers = self._get_grid2mesh_edges()
-
-    # Precompute structural node and edge features according to config options.
-    # Structural features are those that depend on the fixed values of the
-    # latitude and longitudes of the nodes.
-    (senders_node_features, receivers_node_features, edge_features) = model_utils.get_bipartite_graph_spatial_features(
-      senders_node_lat=self._grid_nodes_lat,
-      senders_node_lon=self._grid_nodes_lon,
-      receivers_node_lat=self._mesh_nodes_lat,
-      receivers_node_lon=self._mesh_nodes_lon,
-      senders=senders,
-      receivers=receivers,
-      edge_normalization=None,
-      **self._spatial_features_kwargs,
+    encoder, decoder = self._graphs.encoders[0], self._graphs.decoders[0]
+    self._grid2mesh_graph_structure = self._typed_graph(
+      "grid2mesh", "grid_nodes", "mesh_nodes", encoder.senders, encoder.receivers
     )
-
-    # Check that values of n_{grid_node,mesh_node,edge} inferred from feature tensors are correct.
-    assert self._num_grid_nodes == senders_node_features.shape[0]
-    n_grid_node = np.array([self._num_grid_nodes])
-    assert self._num_mesh_nodes == receivers_node_features.shape[0]
-    n_mesh_node = np.array([self._num_mesh_nodes])
-    assert len(senders) == len(receivers) == edge_features.shape[0]
-    n_edge = np.array([len(senders)])
-    logger.info(
-      f"Grid2mesh (encoder) graph contains: {n_grid_node[0]} grid nodes, {n_mesh_node[0]} mesh nodes, "
-      f"and {n_edge[0]} edges."
-    )
-    grid_node_set = typed_graph.NodeSet(n_node=n_grid_node, features=senders_node_features)
-    mesh_node_set = typed_graph.NodeSet(n_node=n_mesh_node, features=receivers_node_features)
-    edge_set = typed_graph.EdgeSet(
-      n_edge=n_edge,
-      indices=typed_graph.EdgesIndices(senders=senders, receivers=receivers),
-      features=edge_features,
-    )
-    nodes = {"grid_nodes": grid_node_set, "mesh_nodes": mesh_node_set}
-    edges = {typed_graph.EdgeSetKey("grid2mesh", ("grid_nodes", "mesh_nodes")): edge_set}
-    grid2mesh_graph = typed_graph.TypedGraph(
-      context=typed_graph.Context(n_graph=np.array([1]), features=()),
-      nodes=nodes,
-      edges=edges,
-    )
-    return grid2mesh_graph
-
-  def _init_mesh_graph(self) -> typed_graph.TypedGraph:
-    # Possibly get a subset of mesh nodes.
-    senders, receivers = self._get_mesh_edges()
-
-    # Precompute structural node and edge features according to config options.
-    # Structural features are those that depend on the fixed values of the
-    # latitude and longitudes of the nodes.
-    assert self._mesh_nodes_lat is not None and self._mesh_nodes_lon is not None
-    node_features, edge_features = model_utils.get_graph_spatial_features(
-      node_lon=self._mesh_nodes_lon,
-      node_lat=self._mesh_nodes_lat,
-      senders=senders,
-      receivers=receivers,
-      **self._spatial_features_kwargs,
-    )
-
-    # Check that values of n_{grid_node,mesh_node,edge} inferred from feature tensors are correct.
-    assert self._num_mesh_nodes == node_features.shape[0]
-    n_mesh_node = np.array([self._num_mesh_nodes])
-    assert len(senders) == len(receivers) == edge_features.shape[0]
-    n_edge = np.array([len(senders)])
-    assert n_mesh_node == len(node_features)
-    logger.info(f"Mesh (processor) graph contains: {n_mesh_node[0]} mesh nodes and {n_edge[0]} edges.")
-    mesh_node_set = typed_graph.NodeSet(n_node=n_mesh_node, features=node_features)
-    edge_set = typed_graph.EdgeSet(
-      n_edge=n_edge,
-      indices=typed_graph.EdgesIndices(senders=senders, receivers=receivers),
-      features=edge_features,
-    )
-    nodes = {"mesh_nodes": mesh_node_set}
-    edges = {typed_graph.EdgeSetKey("mesh", ("mesh_nodes", "mesh_nodes")): edge_set}
-    mesh_graph = typed_graph.TypedGraph(
-      context=typed_graph.Context(n_graph=np.array([1]), features=()),
-      nodes=nodes,
-      edges=edges,
-    )
-
-    return mesh_graph
-
-  def _init_mesh2grid_graph(self) -> typed_graph.TypedGraph:
-    """Build Mesh2Grid graph."""
-
-    # Create some edges according to how the grid nodes are contained by
-    # mesh triangles.
-    senders, receivers = self._get_mesh2grid_edges()
-
-    # Precompute structural node and edge features according to config options.
-    assert self._mesh_nodes_lat is not None and self._mesh_nodes_lon is not None
-    (senders_node_features, receivers_node_features, edge_features) = model_utils.get_bipartite_graph_spatial_features(
-      senders_node_lat=self._mesh_nodes_lat,
-      senders_node_lon=self._mesh_nodes_lon,
-      receivers_node_lat=self._grid_nodes_lat,
-      receivers_node_lon=self._grid_nodes_lon,
-      senders=senders,
-      receivers=receivers,
+    self._mesh_graph_structure = self._typed_graph("mesh", "mesh_nodes", "mesh_nodes", *mesh_graph.edges)
+    self._mesh2grid_graph_structure = self._typed_graph(
+      "mesh2grid",
+      "mesh_nodes",
+      "grid_nodes",
+      decoder.senders,
+      decoder.receivers,
       edge_normalization=self._mesh2grid_edge_normalization_factor,
-      **self._spatial_features_kwargs,
     )
 
-    # Check that values of n_{grid_node,mesh_node,edge} inferred from feature tensors are correct.
-    assert self._num_mesh_nodes == senders_node_features.shape[0]
-    n_mesh_node = np.array([self._num_mesh_nodes])
-    assert self._num_grid_nodes == receivers_node_features.shape[0]
-    n_grid_node = np.array([self._num_grid_nodes])
+  def _typed_graph(
+    self,
+    edge_set: str,
+    sender_nodes: str,
+    receiver_nodes: str,
+    senders: np.ndarray,
+    receivers: np.ndarray,
+    edge_normalization: float | None = None,
+  ) -> typed_graph.TypedGraph:
+    """The graph of one edge set, from grid to mesh nodes, among mesh nodes or from mesh to grid nodes, with the
+    structural features of its nodes and edges (those that depend on the nodes' latitudes and longitudes)."""
+    positions = {
+      "grid_nodes": (self._grid_nodes_lat, self._grid_nodes_lon),
+      "mesh_nodes": (self._mesh_nodes_lat, self._mesh_nodes_lon),
+    }
+    if sender_nodes == receiver_nodes:
+      node_lat, node_lon = positions[sender_nodes]
+      node_features, edge_features = model_utils.get_graph_spatial_features(
+        node_lat=node_lat, node_lon=node_lon, senders=senders, receivers=receivers, **self._spatial_features_kwargs
+      )
+      features = {sender_nodes: node_features}
+    else:
+      (senders_lat, senders_lon), (receivers_lat, receivers_lon) = positions[sender_nodes], positions[receiver_nodes]
+      senders_features, receivers_features, edge_features = model_utils.get_bipartite_graph_spatial_features(
+        senders_node_lat=senders_lat,
+        senders_node_lon=senders_lon,
+        receivers_node_lat=receivers_lat,
+        receivers_node_lon=receivers_lon,
+        senders=senders,
+        receivers=receivers,
+        edge_normalization=edge_normalization,
+        **self._spatial_features_kwargs,
+      )
+      features = {sender_nodes: senders_features, receiver_nodes: receivers_features}
+    sizes = {"grid_nodes": self._num_grid_nodes, "mesh_nodes": self._num_mesh_nodes}
+    assert all(node_features.shape[0] == sizes[name] for name, node_features in features.items())
     assert len(senders) == len(receivers) == edge_features.shape[0]
-    n_edge = np.array([len(senders)])
-    logger.info(
-      f"Mesh2grid (decoder) graph contains: {n_mesh_node[0]} mesh nodes, {n_grid_node[0]} grid nodes, "
-      f"and {n_edge[0]} edges."
-    )
-    grid_node_set = typed_graph.NodeSet(n_node=n_grid_node, features=receivers_node_features)
-    mesh_node_set = typed_graph.NodeSet(n_node=n_mesh_node, features=senders_node_features)
-    edge_set = typed_graph.EdgeSet(
-      n_edge=n_edge,
+    nodes = {
+      name: typed_graph.NodeSet(n_node=np.array([sizes[name]]), features=features[name])
+      for name in ("grid_nodes", "mesh_nodes")
+      if name in features
+    }
+    logger.info(f"{edge_set} graph: {', '.join(f'{sizes[name]} {name}' for name in nodes)} and {len(senders)} edges.")
+    edges = typed_graph.EdgeSet(
+      n_edge=np.array([len(senders)]),
       indices=typed_graph.EdgesIndices(senders=senders, receivers=receivers),
       features=edge_features,
     )
-    nodes = {"grid_nodes": grid_node_set, "mesh_nodes": mesh_node_set}
-    edges = {typed_graph.EdgeSetKey("mesh2grid", ("mesh_nodes", "grid_nodes")): edge_set}
-    mesh2grid_graph = typed_graph.TypedGraph(
+    return typed_graph.TypedGraph(
       context=typed_graph.Context(n_graph=np.array([1]), features=()),
       nodes=nodes,
-      edges=edges,
+      edges={typed_graph.EdgeSetKey(edge_set, (sender_nodes, receiver_nodes)): edges},
     )
-    return mesh2grid_graph
 
   def __call__(  # ty: ignore[invalid-method-override]  # optional keyword arguments of the base class
     self,
@@ -852,9 +664,7 @@ class Leviathan(hk.Module, predictor_base.Predictor):
     grid_node_features = xarray_jax.unwrap(grid_xarray_lat_lon_leading.data).reshape(
       (-1,) + grid_xarray_lat_lon_leading.data.shape[2:]
     )
-    if self._grid_node_indices is not None:
-      grid_node_features = grid_node_features[self._grid_node_indices]
-    return grid_node_features
+    return grid_node_features[self._grid_node_indices]
 
   def _grid_node_outputs_to_prediction(
     self,
@@ -865,18 +675,14 @@ class Leviathan(hk.Module, predictor_base.Predictor):
 
     # numpy array with shape [lat_lon_node, batch, channels]
     # to xarray `DataArray` (batch, lat, lon, channels)
-    assert self._grid_lat is not None and self._grid_lon is not None
-    grid_shape = (self._grid_lat.shape[0], self._grid_lon.shape[0])
+    grid_shape = self._grid_shape
     grid_node_outputs = grid_node_outputs[: self._num_grid_nodes, ...]  # ty: ignore[invalid-argument-type]
-    if self._grid_node_indices is not None:
-      # Back to all grid points: the nodes of unmasked points only, other points predict zero.
-      num_grid_points = grid_shape[0] * grid_shape[1]
-      unmasked = self._grid_node_is_unmasked
-      grid_node_outputs = (
-        jnp.zeros((num_grid_points,) + grid_node_outputs.shape[1:], grid_node_outputs.dtype)
-        .at[self._grid_node_indices[unmasked]]
-        .set(grid_node_outputs[unmasked])
-      )
+    # Back to all grid points: masked points predict zero.
+    grid_node_outputs = (
+      jnp.zeros((grid_shape[0] * grid_shape[1],) + grid_node_outputs.shape[1:], grid_node_outputs.dtype)
+      .at[self._grid_node_indices]
+      .set(grid_node_outputs)
+    )
     grid_outputs_lat_lon_leading = jax.lax.reshape(grid_node_outputs, grid_shape + grid_node_outputs.shape[1:])
     dims = ("lat", "lon", "batch", "channels")
     grid_xarray_lat_lon_leading = xarray_jax.DataArray(data=grid_outputs_lat_lon_leading, dims=dims)
@@ -903,13 +709,3 @@ def _check_rollout_inputs(inputs: xarray.Dataset, task: TaskConfig) -> None:
     raise ValueError(
       f"Input variables {varying} are neither predicted, forced nor constant: they cannot be rolled out."
     )
-
-
-def _get_max_edge_distance(mesh: TriangleMesh | MeshGraph):
-  if isinstance(mesh, TriangleMesh):
-    senders, receivers = faces_to_edges(mesh.faces)
-  else:
-    senders, receivers = mesh.edges
-  edge_distances = np.linalg.norm(mesh.vertices[senders] - mesh.vertices[receivers], axis=-1)
-  # Notice: if edge_distances is empty, the following will raise an error.
-  return edge_distances.max()

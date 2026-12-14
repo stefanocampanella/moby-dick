@@ -17,11 +17,15 @@
 import dataclasses
 import os
 import pathlib
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
+
+if TYPE_CHECKING:
+  from mobydick.mesh_graph import MeshData
 
 # The tests run on CPU: without this, in a shell of the image (e.g. apptainer run) on a node without GPUs, the CUDA
 # plugin fails to initialize ("No visible GPU devices") instead of falling back to the CPU.
@@ -228,22 +232,28 @@ class TinyModel:
   lon: np.ndarray
   task: object
   model_config: object
-  mesh_data: object
+  mesh_data: "MeshData"
   batch_size: int
   batch: tuple[xr.Dataset, xr.Dataset, xr.Dataset]
   mask: xr.DataArray
 
-  def leviathan(self, scan: bool = False):
+  def graphs(self, mask: np.ndarray | None = None):
+    """The graphs of the model on the grid with `mask` (every point by default) and the mesh, as in a graph file."""
+    from mobydick import model_graphs
+    from mobydick.dataloader_utils import Grid
+
+    mask = np.ones((self.lat.size, self.lon.size), bool) if mask is None else mask
+    return model_graphs.build([self.mesh_data], Grid(lat=self.lat, lon=self.lon, mask=mask), 0.6)
+
+  def leviathan(self, scan: bool = False, mask: np.ndarray | None = None, **options):
     from mobydick.leviathan.model import Leviathan
 
     return Leviathan(
       _model_config=self.model_config,
       _task_config=self.task,
-      _grid_lat=self.lat,
-      _grid_lon=self.lon,
-      _grid_mask=None,
-      _mesh_data=self.mesh_data,
+      _graphs=self.graphs(mask),
       _scan=scan,
+      **options,
     )
 
 
@@ -270,7 +280,7 @@ def tiny_model() -> TinyModel:
     task=TaskConfig(
       input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
     ),
-    model_config=ModelConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1, radius_query_fraction_edge_length=0.6),
+    model_config=ModelConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1),
     mesh_data=icosahedral_mesh.get_multi_mesh_data(1),
     batch_size=batch_size,
     batch=(xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})),

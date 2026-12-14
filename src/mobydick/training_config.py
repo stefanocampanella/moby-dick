@@ -107,9 +107,10 @@ class TaskConfig(ApplicationConfig):
   input_duration: Duration
 
 
-class MeshConfig(ApplicationConfig):
-  path: str = Field(description="Graph file (NetCDF-4: make-ocean-mesh, make-icosahedral-mesh)")
-  level: NonNegativeInt = Field(default=0, description="Mesh of the file the processor uses (0: the finest)")
+class GraphFileConfig(ApplicationConfig):
+  path: str = Field(
+    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs"
+  )
 
 
 class SourceConfig(ApplicationConfig):
@@ -135,9 +136,8 @@ class StoreConfig(ApplicationConfig):
 
 
 class MaskConfig(ApplicationConfig):
-  """A boolean (lat, lon) mask written by moby-dick download-mask."""
+  """The value of the points outside the loss masks (the grid mask of the graph file and tendency_std > 0)."""
 
-  path: str
   fill_value: float
 
 
@@ -234,7 +234,7 @@ class TrainingConfig(ApplicationConfig):
   license: str = ""
   training_steps: PositiveInt
   seed: NonNegativeInt
-  mesh: MeshConfig
+  graph: GraphFileConfig
   mask: MaskConfig
   # One model today; with more, a union discriminated by `architecture` (pydantic rejects a one-member one).
   model: LeviathanConfig

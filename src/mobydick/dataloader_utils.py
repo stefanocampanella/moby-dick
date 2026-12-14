@@ -100,13 +100,18 @@ def get_loss_masks(tendency_std: xr.Dataset, grid: Grid, target_variables: Itera
   missing = [name for name in target_variables if name not in tendency_std]
   if missing:
     raise ValueError(f"No tendency_std for the target variables {missing}")
-  for dim, values in (("lat", grid.lat), ("lon", grid.lon)):
-    if not np.array_equal(tendency_std[dim].values, values):
-      raise ValueError(f"tendency_std and the grid mask have different {dim} coordinates")
+  check_grid_coordinates("tendency_std", tendency_std, grid)
   grid_mask = xr.DataArray(grid.mask, dims=("lat", "lon"), coords={"lat": grid.lat, "lon": grid.lon})
   # For volume variables (thetao, so, ...) `tendency_std[name] > 0` is a (level, lat, lon) array, so each level gets
   # its own mask; `&` broadcasts the 2D grid mask over the levels. Surface variables get (lat, lon) masks.
   return xr.Dataset({name: (tendency_std[name] > 0) & grid_mask for name in target_variables})
+
+
+def check_grid_coordinates(name: str, data: xr.Dataset, grid: Grid) -> None:
+  """Fail unless `data` has the latitudes and longitudes of the grid (that of the graph file, in training)."""
+  for dim, values in (("lat", grid.lat), ("lon", grid.lon)):
+    if not np.array_equal(data[dim].values, values):
+      raise ValueError(f"{name} and the grid have different {dim} coordinates")
 
 
 def get_grid(path: str | os.PathLike) -> Grid:

@@ -1960,3 +1960,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   locally with a GLORYS surface mask, every encoder and decoder equals the old construction edge for edge, in order
   (`equivalence.py` in the session directory). Times and sizes in CLAUDE.md.
 
+
+## 2026-12-14: the model reads its graphs (PR B, `feature/model-reads-graphs`)
+
+- Leviathan takes the graphs of a graph file (`_graphs: ModelGraphs`) and refuses a hierarchy; it no longer builds
+  connectivity. Grid nodes are always the unmasked points. Its three graph builders became one helper. Removed:
+  `radius_query_fraction_edge_length` and `connected_grid_nodes` (model settings), `[mesh] level`, `[mask] path`, the
+  mesh and grid of saved models (`CheckPoint`), the MASK bind of `scripts/train.sh` and the JUBE benchmark.
+- Training reads `[graph] path`, takes the grid from the file and checks that the dataset (and tendency_std) have its
+  coordinates.
+- Saved models from before cannot be loaded (accepted: no compatibility yet).

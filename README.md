@@ -37,7 +37,10 @@ A training config selects one with `[model] architecture` (`mobydick.models.MODE
 
 - the **encoder** maps ocean grid points to the mesh vertices within a radius;
 - the **processor** passes messages between mesh vertices for `gnn_msg_steps` steps;
-- the **decoder** interpolates back to the ocean grid points from the triangles that contain them.
+- the **decoder** interpolates back to the ocean grid points from the vertices of their closest triangles.
+
+The model reads these graphs from a graph file written with the mesh: the grid and its ocean mask, the mesh, and the
+encoder, processor and decoder edges, so training and analysis run on the same graphs and build none of their own.
 
 It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
 changes (`tendency_std`). The loss has a mask per variable and depth level, weighs levels by depth, and leaves out
@@ -93,13 +96,12 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | Command | What it does |
 |---|---|
 | `moby-dick download DATASET CLIMATOLOGY ANOMALY_STD OUTPUT --config configs/download/zarr_v3_lexi.toml` | standardize the raw dataset into a local Zarr store (local or S3 inputs) |
-| `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the training mask |
+| `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the ocean mask of the grid, for the mesh commands |
 | `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
-| `moby-dick make-ocean-mesh CONFIG OUTPUT.nc [--msh FILE]` | generate an ocean mesh (`configs/mesh/`), a UGRID NetCDF-4 mesh file |
-| `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | generate the icosahedral multi-mesh (experimental) |
-| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50_120_300km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one file, with the links between levels |
-| `moby-dick combine-meshes OUTPUT.nc FINE.nc COARSE.nc ...` | put meshes into one hierarchy file, with the links between levels |
-| `moby-dick compute-grid-basis MESH MASK OUTPUT.npz` | linear basis functions of a mesh at the ocean grid points (draft) |
+| `moby-dick make-ocean-mesh CONFIG OUTPUT.nc [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a NetCDF-4 graph file |
+| `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | the same for the icosahedral multi-mesh (experimental) |
+| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50_120_300km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one graph file, with the graphs between levels |
+| `moby-dick graph-statistics CONFIG REGIONS OUTPUT.json` | statistics of the graphs of a graph file (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader

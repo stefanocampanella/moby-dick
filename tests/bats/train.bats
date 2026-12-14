@@ -10,11 +10,11 @@ setup() {
     load common
     common_setup
     stub apptainer
-    # A project with an image, a training config and the four data inputs (the mask as a SquashFS image).
-    mkdir -p "${PROJECT}/configs/training" "${PROJECT}/data/dataset" "${PROJECT}/data/tendency_std" \
-        "${PROJECT}/data/geometry"
-    touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/mask.sqsh"
-    export DATASET=data/dataset MASK=data/mask.sqsh TENDENCY_STD="${PROJECT}/data/tendency_std" \
+    # A project with an image, a training config and the three data inputs (tendency_std as a SquashFS image). MASK
+    # is set, as in the site settings, for the mesh commands: training takes the mask from the graph file.
+    mkdir -p "${PROJECT}/configs/training" "${PROJECT}/data/dataset" "${PROJECT}/data/mask" "${PROJECT}/data/geometry"
+    touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/tendency_std.sqsh"
+    export DATASET=data/dataset MASK=data/mask TENDENCY_STD="${PROJECT}/data/tendency_std.sqsh" \
         GEOMETRY_DIR=data/geometry
 }
 
@@ -34,15 +34,15 @@ train() {
     assert_output --partial 'Usage: scripts/train.sh [options] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME'
 }
 
-@test "directories are bound read-only under /data, SquashFS images with image-src" {
+@test "directories are bound read-only under /data, SquashFS images with image-src, the mask not at all" {
     require_gnu_getopt
     train demo model ckpt
     assert_success
     run calls
     assert_output --partial "--bind ${PROJECT}/data/dataset:/data/dataset:ro"
-    assert_output --partial "--bind ${PROJECT}/data/mask.sqsh:/data/mask:image-src=/,ro"
-    assert_output --partial "--bind ${PROJECT}/data/tendency_std:/data/tendency_std:ro"
+    assert_output --partial "--bind ${PROJECT}/data/tendency_std.sqsh:/data/tendency_std:image-src=/,ro"
     assert_output --partial "--bind ${PROJECT}/data/geometry:/data/geometry:ro"
+    refute_output --partial "/data/mask"
 }
 
 @test "moby-dick train gets the config, output and checkpoint paths and --no-overwrite by default" {
