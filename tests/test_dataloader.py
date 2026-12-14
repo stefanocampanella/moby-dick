@@ -277,6 +277,20 @@ def test_loss_masks(training_configs, tendency_std_path, mask_path):
     dataloader_utils.get_loss_masks(tendency_std, grid._replace(lat=grid.lat + 1), ["thetao"])
 
 
+def test_varying_targets_outside_the_grid_mask_are_counted(training_configs, tendency_std_path, mask_path):
+  """Training warns about grid points with varying targets outside the graph file's mask (a file made with another
+  mask): with the mask of the data there are none; marking an ocean point as land counts it, once for all targets and
+  levels."""
+  configs = training_configs.model_copy(update={"tendency_std": SourceConfig(path=tendency_std_path)})
+  tendency_std = dataloader_utils.get_tendency_std(configs)
+  grid = dataloader_utils.get_grid(mask_path)
+  assert dataloader_utils.points_outside_the_grid_mask(tendency_std, grid, ["thetao", "zos"]) == 0
+  mask = grid.mask.copy()
+  assert mask[0, 0]
+  mask[0, 0] = False
+  assert dataloader_utils.points_outside_the_grid_mask(tendency_std, grid._replace(mask=mask), ["thetao", "zos"]) == 1
+
+
 def test_grain_workers_survive_sigterm(training_configs):
   """Grain workers ignore SIGTERM, which a scheduler sends to all processes before a time limit, and still stop when
   the iterator is closed."""

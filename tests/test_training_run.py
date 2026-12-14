@@ -140,6 +140,7 @@ def test_train_and_continue(setup):
   assert first.returncode == 0, first.stderr[-5000:]
   log = first.stderr
   assert "Using a JAX mesh with 4 devices" in log
+  assert "outside the mask" not in log  # The graph file has the mask of the data.
   assert len(re.findall(r"Step \d+ timings", log)) == TRAINING_STEPS // 2
   losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", log)]
   assert len(losses) == 1 and np.isfinite(losses).all()

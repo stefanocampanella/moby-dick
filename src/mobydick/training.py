@@ -143,6 +143,11 @@ def train(
   tendency_std = dataloader_utils.get_tendency_std(configs)
   # Per target variable and level: grid points whose series is not constant (tendency_std > 0).
   loss_masks = dataloader_utils.get_loss_masks(tendency_std, grid, task_config.target_variables)
+  if outside := dataloader_utils.points_outside_the_grid_mask(tendency_std, grid, task_config.target_variables):
+    logger.warning(
+      f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
+      "predicted nor in the loss. Was the graph file made with the mask of the dataset?"
+    )
   static_data = xarray_jax.wrap_data((tendency_std, loss_masks), to_jax=True, np_contiguous=False)
 
   @hk.transform

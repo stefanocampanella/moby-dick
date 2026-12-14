@@ -107,6 +107,19 @@ def get_loss_masks(tendency_std: xr.Dataset, grid: Grid, target_variables: Itera
   return xr.Dataset({name: (tendency_std[name] > 0) & grid_mask for name in target_variables})
 
 
+def points_outside_the_grid_mask(tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str]) -> int:
+  """The number of grid points outside the grid mask where a target variable is not constant (tendency_std > 0, at
+  any level). Targets are 0 outside their source's mask in the standardized store, so with the mask of the data this
+  is 0; otherwise the graphs were made with another mask, and these points are neither predicted nor in the loss."""
+  check_grid_coordinates("tendency_std", tendency_std, grid)
+  varying = np.zeros(np.shape(grid.mask), dtype=bool)
+  for name in target_variables:
+    positive = tendency_std[name] > 0
+    other_dims = [dim for dim in positive.dims if dim not in ("lat", "lon")]
+    varying |= positive.any(other_dims).transpose("lat", "lon").values
+  return int((varying & ~np.asarray(grid.mask, dtype=bool)).sum())
+
+
 def check_grid_coordinates(name: str, data: xr.Dataset, grid: Grid) -> None:
   """Fail unless `data` has the latitudes and longitudes of the grid (that of the graph file, in training)."""
   for dim, values in (("lat", grid.lat), ("lon", grid.lon)):
