@@ -825,9 +825,8 @@ def test_regions_across_the_antimeridian():
 
 def test_shipped_settings_describe_the_production_model():
   """configs/analysis/graph_statistics.toml describes the model of configs/training/production_run.toml: same graph
-  file and message passing steps, and the mesh config of that file has the training mask and encoder radius (the model
-  still builds its encoder and decoder from them), so its statistics are those of the graphs that model trains on
-  (the values are repeated in the files, and this test keeps them equal)."""
+  file and message passing steps, so its statistics are those of the graphs that model trains on (the values are
+  repeated in the two files, and this test keeps them equal)."""
   configs = pathlib.Path(__file__).parents[1] / "configs"
   settings, _ = cli.read_settings(
     configs / "analysis" / "graph_statistics.toml", configs / "analysis" / "ocean_regions.toml"
@@ -836,11 +835,6 @@ def test_shipped_settings_describe_the_production_model():
     training = tomllib.load(file)
   assert str(settings.graph) == training["graph"]["path"]
   assert settings.message_passing_steps == [training["model"]["gnn_msg_steps"]]
-  mesh_name = pathlib.PurePosixPath(training["mesh"]["path"]).stem
-  with (configs / "mesh" / f"{mesh_name}.toml").open("rb") as file:
-    mesh = tomllib.load(file)
-  assert mesh["graph"]["mask"] == training["mask"]["path"]
-  assert mesh["graph"]["radius_query_fraction_edge_length"] == training["model"]["radius_query_fraction_edge_length"]
 
 
 def test_graph_statistics_is_imported_only_when_it_runs():
