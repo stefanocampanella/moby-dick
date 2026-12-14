@@ -126,6 +126,33 @@ def test_empty_graphs_are_written(tmp_path):
   assert len(graph_file.read_graph_file(path).encoders[0].senders) == 0
 
 
+@pytest.mark.parametrize(
+  ("change", "message"),
+  [
+    ("encoder_sender", "grid -> mesh0 graph has senders outside the 5 nodes of grid"),
+    ("decoder_receiver", "mesh0 -> grid graph has receivers outside"),
+    ("missing_receiver", "decoder reaches 4 of the 5 nodes of grid"),
+    ("mask_shape", "grid mask has shape"),
+  ],
+)
+def test_graphs_that_do_not_fit_their_nodes_are_refused(change, message):
+  """Graphs whose indices leave their node sets (a stale or edited file, edges built for another mask) are refused
+  when built or read, as the model would clamp or drop such indices without an error; so are a decoder that leaves a
+  node without edges (it would never be predicted) and a mask that is not (lat, lon)."""
+  grid = Grid(lat=np.array([0.0, 10.0]), lon=np.array([0.0, 40.0, 80.0]), mask=np.array([[1, 1, 1], [1, 1, 0]], bool))
+  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6)
+  encoder, decoder = graphs.encoders[0], graphs.decoders[0]
+  assert decoder.weights is not None
+  changes = {
+    "encoder_sender": {"encoders": [Bipartite(encoder.senders + 5, encoder.receivers)]},
+    "decoder_receiver": {"decoders": [Bipartite(decoder.senders, decoder.receivers + 1, decoder.weights)]},
+    "missing_receiver": {"decoders": [Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])]},
+    "mask_shape": {"grid": Grid(lat=grid.lat, lon=grid.lon, mask=grid.mask.T)},
+  }
+  with pytest.raises(ValueError, match=message):
+    dataclasses.replace(graphs, **changes[change])
+
+
 def test_only_earth_centred_metres_are_written(tmp_path):
   """Graph files hold WGS84 Earth-centred coordinates in metres (the graphs are built in them): a mesh on the unit
   sphere is refused."""

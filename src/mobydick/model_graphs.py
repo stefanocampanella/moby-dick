@@ -59,6 +59,36 @@ class ModelGraphs:
   decoders: list[Bipartite]
   radius_query_fraction_edge_length: float
 
+  def __post_init__(self):
+    """Checks that the graphs fit their nodes (a model gathers and scatters with their indices, which out of range
+    would be clamped or dropped without an error) and that every node of a level below a mesh gets decoder edges."""
+    lat, lon, mask = (np.asarray(array) for array in self.grid)
+    if mask.shape != (lat.size, lon.size):
+      raise ValueError(f"The grid mask has shape {mask.shape}, not (lat, lon) = ({lat.size}, {lon.size})")
+    if not (len(self.meshes) == len(self.encoders) == len(self.decoders)):
+      raise ValueError(
+        f"{len(self.meshes)} meshes need as many encoders and decoders, not {len(self.encoders)} and "
+        f"{len(self.decoders)}"
+      )
+    sizes = [int(mask.sum())] + [len(mesh.mesh_graph.vertices) for mesh in self.meshes]
+    names = ["grid"] + [f"mesh{level}" for level in range(len(self.meshes))]
+    for level, mesh in enumerate(self.meshes):
+      lower, upper = level, level + 1  # Indices into `sizes` and `names`.
+      processor = Bipartite(*mesh.mesh_graph.edges)
+      for graph, (senders, receivers), name in (
+        (self.encoders[level], (lower, upper), f"{names[lower]} -> {names[upper]}"),
+        (processor, (upper, upper), f"{names[upper]} processor"),
+        (self.decoders[level], (upper, lower), f"{names[upper]} -> {names[lower]}"),
+      ):
+        if len(graph.senders) != len(graph.receivers):
+          raise ValueError(f"The {name} graph has {len(graph.senders)} senders for {len(graph.receivers)} receivers")
+        for indices, nodes, end in ((graph.senders, senders, "senders"), (graph.receivers, receivers, "receivers")):
+          if len(indices) and (indices.min() < 0 or indices.max() >= sizes[nodes]):
+            raise ValueError(f"The {name} graph has {end} outside the {sizes[nodes]} nodes of {names[nodes]}")
+      decoded = np.unique(self.decoders[level].receivers).size
+      if decoded != sizes[lower]:
+        raise ValueError(f"The {names[upper]} decoder reaches {decoded} of the {sizes[lower]} nodes of {names[lower]}")
+
   @property
   def num_levels(self) -> int:
     return len(self.meshes)
