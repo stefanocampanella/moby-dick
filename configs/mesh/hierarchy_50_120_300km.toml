@@ -31,6 +31,12 @@ license = """
 [mesh]
 smoothness = 0.3
 
+# The grid of the model (the mask written by moby-dick download-mask) and the encoder radius of its graphs: the graph
+# file holds them with the mesh.
+[graph]
+mask = "/data/mask"
+radius_query_fraction_edge_length = 0.6
+
 [domain]
 filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
 physical_name_field = "featurecla"

@@ -11,8 +11,9 @@ umbrella import package `mobydick` (shared code), one subpackage per model (firs
 `Leviathan`, Haiku module `leviathan`), environment variables `MOBYDICK_*` for all models (model-specific ones
 `MOBYDICK_<MODEL>_*`), image `moby-dick.sif`. GraphCast stays named where the text describes the origin (headers,
 NOTICE, comparisons with upstream); data paths and the checkout directory still say `graphcast`.
-Leviathan runs on unstructured triangular ocean meshes (made with seamsh and gmsh, stored as UGRID NetCDF-4 mesh
-files since 27 Nov 2026, `.msh` before), not the icosahedral multi-mesh. The main target system is JUPITER (JSC, GH200 GPUs, Slurm partition `booster`).
+Leviathan runs on unstructured triangular ocean meshes (made with seamsh and gmsh, stored with the model's grid and
+graphs in NetCDF-4 graph files since 14 Dec 2026; UGRID mesh files from 27 Nov, `.msh` before), not the icosahedral
+multi-mesh. The main target system is JUPITER (JSC, GH200 GPUs, Slurm partition `booster`).
 The README describes the project (rewritten on 8 Nov 2026); `TODO.md` lists open work.
 
 ## Environment and commands
@@ -23,38 +24,31 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
 
 - CLI (`src/mobydick/__init__.py`, click; every command first prints the banner `src/mobydick/assets/banner.txt` to
   stderr, on rank 0 only, `MOBYDICK_NO_BANNER=1` to silence it; `python -m mobydick` works too): `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
-  `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.nc [--msh FILE]` (mesh from `configs/mesh/*.toml`, written as a mesh
-  file, see "Mesh files" below; `--msh` also writes the mesh alone in gmsh's format, for viewing; paths are container
-  paths, as in the training configs: run it in the mesh image (`containers/mesh.def`; the training image has no
-  gmsh since 27 Nov 2026) with the data mounted, e.g. `apptainer exec --bind data/geometry:/data/geometry
-  moby-dick-mesh.sif moby-dick make-ocean-mesh configs/mesh/uniform_120km.toml
-  /data/geometry/uniform_120km.nc`; the `lambrechts*` configs also need the bathymetry at `/data/bathymetry`; the
-  coastline coarsening is the minimum of `[[coarsen_boundaries.fields]]`, like the mesh size of `[[fields]]`; there is
-  no `--data-path` since 12 Nov 2026), `moby-dick combine-meshes OUTPUT.nc FINE.nc COARSE.nc ...` (mesh files of one
-  mesh each, finest first, into one hierarchy file with the links between levels), `moby-dick compute-grid-basis MESH
-  MASK OUTPUT.npz [--level L]`
-  (draft: linear basis functions of the mesh at the ocean points of the training grid, barycentric weights in the
-  decoder faces, a sparse matrix; `basis_utils.compute_basis` evaluates them at any points, e.g. the vertices of
-  another mesh for the planned interpolating decoder and hierarchical meshes; on a flat mesh it equals scipy's
-  `LinearNDInterpolator`, on the sphere it differs from interpolating in a projection by O(edge²); coordinates must be
-  in metres, as trimesh's closest point uses an absolute tolerance. Cost (7 Nov 2026, login node, one process): 9.1 /
-  11.8 / 13.7 / 18.6 s and ~2 GiB peak host memory for 120 / 50 / 35 / 25 km meshes at the 693,039 ocean points, as
-  long as building the decoder edges at startup; 50 → 25 km mesh vertices 15.3 s, 1.7 GiB; the matrix is 18.5 MiB.
-  So the basis can be computed when the model is built instead of saved),
+  `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.nc [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
+  grid of the training mask and the model's graphs as a graph file, see "Graph files" below; `--msh` also writes the
+  mesh alone in gmsh's format, for viewing; paths are container paths, as in the training configs: run it in the mesh
+  image (`containers/mesh.def`; the training image has no gmsh since 27 Nov 2026) with the data mounted, e.g.
+  `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick
+  make-ocean-mesh configs/mesh/uniform_120km.toml /data/geometry/uniform_120km.nc`; the `lambrechts*` configs also need
+  the bathymetry at `/data/bathymetry`; the coastline coarsening is the minimum of `[[coarsen_boundaries.fields]]`,
+  like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026; `combine-meshes` and
+  `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder weights are in the
+  graph file),
   `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.nc` (experimental: the icosahedral multi-mesh on the WGS84
-  ellipsoid, for comparison with the ocean meshes; settings `splits`, `description`, `license` in
+  ellipsoid, for comparison with the ocean meshes; settings `splits`, `description`, `license` and `[graph]` in
   `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `mesh.path` of a training config can point to the
   output; `icosahedral_6.toml`, GraphCast's 6 refinements, gives 40,962 vertices, 327,660 directed edges, finest
-  edges 110–132 km, 11.6 MB as `.msh`). Its mesh file holds the finest triangles, the edges of all levels as the
-  processor's edges, and GraphCast's mesh size (longest finest edge) at every node; it has no boundary. Trained on 8
+  edges 110–132 km, 11.6 MB as `.msh`). Its graph file holds the finest triangles, the edges of all levels as the
+  processor's edges, and GraphCast's mesh size (longest finest edge) at every node. Trained on 8
   Nov 2026 against the ocean meshes (see "Icosahedral multi-mesh vs ocean mesh" below), from
   `data/geometry/icosahedral_6.msh` (to be regenerated as `.nc`).
 - Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml OUTPUT.json` (package
   `mobydick.graph_statistics`: `config`, `graphs`, `structure`, `geometry`, `squashed`, `quantities`, `report`, `cli`;
-  `configs/analysis/graph_statistics.toml`, the production model: `mask` and `[[meshes]]` with `path` and
-  `message_passing_steps` each, finest first, absolute container paths as in the training configs, so run it in the
-  image with `--bind data/geometry:/data/geometry --bind MASK:/data/mask`; until 13 Nov 2026 the mask and meshes were
-  CLI arguments): the graphs of a model on the grid of the mask and one mesh or a hierarchy, built as the model builds them (a test checks they are equal): encoders grid → mesh 0
+  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph file (an absolute container
+  path as in the training configs, so run it in the image with `--bind data/geometry:/data/geometry`), and
+  `message_passing_steps`, one per mesh, finest first; until 13 Nov 2026 the mask and meshes were CLI arguments, until
+  14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph file, the graphs it trains
+  on: encoders grid → mesh 0
   and mesh i−1 → mesh i, processors, decoders mesh i → mesh i−1 and mesh 0 → grid (mesh-to-mesh graphs follow the
   grid's rules until hierarchical models define theirs). Every graph: nodes, edges, geodesic edge lengths; encoders:
   degrees; decoders: the 3-edges-per-receiver check; processors: degrees, density, one-way edges, connected
@@ -130,7 +124,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   "Standardized anomaly stores" below.
 - Mesh study: `clusters/jupiter/slurm/mesh_study.sh [--account A] STUDY SEEDS MESH:MSG_STEPS[:EDGE_CHUNK_SIZE[:HH:MM:SS]]
   ...` (demo_5000 on 8 nodes per case and seed, validation loss on held-out windows; jobs use the checkout's `src`;
-  MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.nc`, or another mesh file's name, `GEOMETRY_DIR/MESH.nc`).
+  MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.nc`, or another graph file's name, `GEOMETRY_DIR/MESH.nc`).
 - Benchmarks: JUBE in `clusters/jupiter/benchmarks/jube` (`uv sync`, then
   `uv run jube run training.xml --tag <sweep> [modifiers]`; add `dryrun` to check without submitting).
   Everything runs at all 50 levels (`production_run.toml`, coarse mesh × 8 steps unless a tag says otherwise); cases
@@ -502,7 +496,7 @@ so a volume variable's loss is about 1/n_levels of a surface variable's: surface
 weights: linear in that coordinate, summing to 1.
 
 **Training loop** (`training.py`, helpers in `training_utils.py`): builds the mesh (`get_mesh` →
-`ugrid.read_mesh_file`, `[mesh] path` and `level`), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
+`graph_file.read_graph_file`, `[mesh] path` and `level`), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
 TensorBoard logging, and a data-parallel `fsdp_map` over the device mesh (`sharding.py`). The train step is
 lowered and compiled once; its XLA memory analysis (`cli_utils.run_analysis_and_report`, "Memory usage" in the
 log) predicts GPU OOM before training starts.
@@ -586,28 +580,27 @@ GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 
 **Meshes**: `meshing/geospatial_mesh.py` (seamsh, coastline shapefiles; the `mesh` extra) generates mesh files from
 `configs/mesh/*.toml`;
 generated meshes and geometry live in `data/geometry` (gitignored, bound as `/data/geometry`).
-- **Mesh files** (since 27 Nov 2026, `mobydick/ugrid.py`; decided: NetCDF-4 with h5netcdf, so that UGRID tools
-  such as QGIS and ParaView open them; no `.msh` reader any more, meshes are regenerated rather than converted): one mesh or a
-  hierarchy, finest first, each a UGRID topology `mesh<l>` with prefixed dimensions and variables: node lon/lat
-  (WGS84, the UGRID node coordinates), `node_cartesian_x/y/z` (Earth-centred metres, read back bit for bit, CRS in
-  `mesh<l>_crs:crs_wkt`), `face_nodes`, the processor's directed `edge_nodes` (sender first), `boundary` (from the
-  faces: nodes on edges of one face), `mesh_size` and `size_<field>` per size field (at the triangles' nodes only, which
-  fixes the extra view values of the old `.msh` writer), description and license on the topology variable. Between
-  consecutive levels, both ways: `mesh<a>_node_in_mesh<b>_face`, `_weights` (barycentric, `basis_utils.
-  barycentric_coordinates`), `_distance` (never 0 on the sphere: the flat faces sag below the surface) and `_inside`
-  (distance within the face's sag, `basis_utils.within_mesh`): the mesh-to-mesh decoder connectivity and the interpolating
-  decoder's weights. gzip 4 with shuffle. `read_mesh_file(path, level)` returns the `MeshData` the model takes;
-  `read_size_fields`, `read_links`, `num_levels`; `write_mesh_file(path, meshes, size_fields)`. The configs point at
-  `uniform_*km.nc`: regenerate the meshes (`make-ocean-mesh`) before training with this code.
-  - **Viewers** (checked on 28 Nov 2026 with QGIS 3.44.7 and ParaView 6.0.1 on macOS; the first files, of 27 Nov,
-    opened in neither): QGIS lists every level as a mesh layer with its node fields (`Ugrid:"F.nc":mesh1`); ParaView's
-    UGRID reader reads files of one mesh only (with several it reads the other levels' node fields as fields of the
-    first and fails). What they need, all in `tests/test_ugrid.py`: text attributes NC_CHAR (h5netcdf writes `str` as
-    NC_STRING, and both read attributes with `nc_get_att_text`, so they found no `cf_role`); node fields int32 or
-    floating point (MDAL reads no int8 or int16); a node field with one value everywhere stored as a scalar (QGIS
-    crashes, SIGBUS, on a constant non-zero node field, e.g. every uniform size field; the readers broadcast it); no
-    `<mesh>_node_z` (MDAL's fallback name for the elevation); the [nodes, 3] link weights without `location` (else
-    read as 3 values at as many times as nodes). Description and license are one text each (NC_CHAR holds no list).
+- **Graph files** (14 Dec 2026, `mobydick/graph_file.py`, written by `make-ocean-mesh` and `make-icosahedral-mesh`;
+  decided: the simplest NetCDF-4, groups read and written with `xr.DataTree`, no UGRID conventions; the UGRID mesh files
+  of 27 Nov–14 Dec opened in QGIS and ParaView only with workarounds, dropped as fruitless): everything a model's
+  graphs need, built once by `mobydick.model_graphs.build` (`ModelGraphs`: grid, meshes, `encoders[l]` level l−1 → mesh
+  l, `decoders[l]` mesh l → level l−1, the grid being level −1):
+  - root attributes `levels` and `radius_query_fraction_edge_length`; `/grid`: `lat`, `lon`, boolean `mask` (the
+    unmasked points, row-major, are the grid nodes);
+  - `/mesh<l>`, finest first: `vertices` (Earth-centred metres), `faces`, `edges` (the processor's, directed, sender
+    first), `mesh_size`, `size_<field>`, attributes `description` and `license`;
+  - `/grid_to_mesh0`, `/mesh<l-1>_to_mesh<l>`: encoders (`senders`, `receivers`), radius query from the lower level's
+    nodes, radius `radius_query_fraction_edge_length` × the longest triangle edge at each vertex;
+  - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: decoders, the 3 vertices of each receiver's closest face, with the
+    barycentric `weights` of the closest point (float32; `basis_utils.barycentric_coordinates`, one trimesh query),
+    the weights of the planned interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
+    `inside` flag (unused).
+  The mask and the radius are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the mesh commands
+  read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
+  built themselves before (a test; and on 14 Dec 2026 on the laptop for `uniform_120km` and every level of
+  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, an older copy than the training
+  mask's 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB peak (0.9 GB without them),
+  11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
 - **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the
@@ -646,10 +639,8 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
 - **Hierarchies in one config** (27 Nov 2026): `MeshGenerationConfig` takes one mesh (`coarsen_boundaries`, `fields`)
   or `[[levels]]`, finest first, each with its own `coarsen_boundaries` (seeds included) and `fields`;
   `make-ocean-mesh` loads the coastline once, meshes each level in a gmsh model of its own, refuses levels not finest
-  first (by median edge) and writes one mesh file with the links (`--msh F.msh` gives `F_level<l>.msh`). Links also
-  store `_inside` (`basis_utils.within_mesh`: the distance to the closest face is at most its sag, r²/2R for an acute
-  face, L²/8R for a right or obtuse one, whose circumradius is unbounded as it flattens; the review of PR #14 found a
-  node 5.4 km off a coastal sliver counted inside with r²/2R alone). With `--msh`, the gmsh files are written only
+  first (by median edge) and writes one graph file with the encoders and decoders between levels (`--msh F.msh` gives
+  `F_level<l>.msh`). With `--msh`, the gmsh files are written only
   after the level-order check passes.
   `configs/mesh/hierarchy_50_120_300km.toml` (decided: the finest keeps the strait refinement and one connected ocean;
   the coarser levels coarsen the coastline at their size, with seeds, and may be in pieces), made locally on 27 Nov
@@ -773,8 +764,8 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       2026 every `moby-dick` command loaded gmsh and seamsh, so the training image (with NVIDIA's proprietary
       libraries in the same process) could not be distributed. **Since 27 Nov 2026 (the settled plan of the seamsh
       notes):** gmsh and seamsh are the optional `mesh` extra; only `mobydick.meshing` imports them (`make-ocean-mesh`,
-      loaded lazily by the CLI, which says what to install when the extra is missing); training reads UGRID mesh files
-      with xarray (`mobydick.ugrid`). The training image (`spack.yaml` without Ubuntu's `gmsh` and `python3-gmsh`) holds
+      loaded lazily by the CLI, which says what to install when the extra is missing); training reads graph files
+      with xarray (`mobydick.graph_file`). The training image (`spack.yaml` without Ubuntu's `gmsh` and `python3-gmsh`) holds
       no GPL code and its recipe checks that; `tests/test_mesh_extra.py` and the CI job `core` keep it so. The training
       image itself stays unpublished (NVIDIA's terms: publish the recipe). The mesh image (`containers/mesh.def`,
       micromamba `mambaorg/micromamba:2.10.0`, `containers/mesh-environment.yml`: conda-forge GDAL 3.13.1 and gmsh

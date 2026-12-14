@@ -20,7 +20,7 @@ import logging
 import math
 import pathlib
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Generator
 from typing import Any
 
 import click
@@ -29,14 +29,13 @@ import numpy as np
 from rich.console import Console
 
 from mobydick import cli_utils
-from mobydick.dataloader_utils import Grid, get_grid
+from mobydick.graph_file import read_graph_file
 from mobydick.graph_statistics import geometry, regions, squashed, structure
 from mobydick.graph_statistics.config import GraphStatisticsConfig, RegionsConfig, undefined_regions
-from mobydick.graph_statistics.graphs import Graph, model_graphs
+from mobydick.graph_statistics.graphs import Graph, graph_list
 from mobydick.graph_statistics.quantities import described, histogram, summarize
 from mobydick.graph_statistics.report import print_summary
-from mobydick.mesh_graph import MeshData
-from mobydick.ugrid import read_mesh_file
+from mobydick.model_graphs import ModelGraphs
 
 logger = logging.getLogger(__name__)
 
@@ -100,18 +99,19 @@ def graph_statistics(graph: Graph, config: GraphStatisticsConfig, rng: np.random
 
 
 def compute(
-  meshes: Sequence[MeshData], grid: Grid, config: GraphStatisticsConfig, regions_config: RegionsConfig | None = None
+  model_graphs: ModelGraphs, config: GraphStatisticsConfig, regions_config: RegionsConfig | None = None
 ) -> dict[str, Any]:
   """The statistics of every graph (by name, in data-flow order), the coverage of every pair of levels and the
   squashed grid-to-grid graph, and the connectivity of the basins of `config.basin_connections` (regions from
-  `regions_config`); `meshes` are those of `config.meshes`, read."""
-  if len(meshes) != len(config.meshes):
-    raise ValueError(f"{len(meshes)} meshes for {len(config.meshes)} entries of the settings")
+  `regions_config`); `model_graphs` are those of `config.graph`, read."""
+  if model_graphs.num_levels != len(config.message_passing_steps):
+    raise ValueError(
+      f"{model_graphs.num_levels} meshes for {len(config.message_passing_steps)} message passing steps in the settings"
+    )
   regions_config = regions_config or RegionsConfig()
   if missing := undefined_regions(config, regions_config):
     raise ValueError(f"Basin connections refer to undefined regions: {missing}")
-  with _timed(f"Built the graphs of {len(meshes)} mesh(es)"):
-    graphs = model_graphs(meshes, grid, config.radius_query_fraction_edge_length)
+  graphs = graph_list(model_graphs)
   # One generator for all components of all processors: the sampled sources depend only on the seed.
   rng = np.random.default_rng(config.seed)
   results: dict[str, Any] = {"graphs": {}, "coverage": []}
@@ -127,7 +127,7 @@ def compute(
   squashed_rng = np.random.default_rng([config.seed, 1])
   grid_nodes = graphs[0].sender_nodes.size
   sampled = squashed_rng.choice(grid_nodes, min(config.squashed.num_sources, grid_nodes), replace=False)
-  steps = [mesh.message_passing_steps for mesh in config.meshes]
+  steps = list(config.message_passing_steps)
   # The sparse matrices of every graph, built once for the squashed graph and the basins.
   operations = squashed.graph_operations(graphs)
   with _timed(f"Squashed grid-to-grid graph with {steps} steps, from {len(sampled):,} grid nodes"):
@@ -170,9 +170,9 @@ def graph_statistics_command(
   overwrite: bool = False,
   log_level: str = "info",
 ):
-  """Statistics of the graphs of the model described by CONFIG_PATH: its mask (written by moby-dick download-mask)
-  and meshes (one, or a hierarchy, finest first) with their message passing steps, and the settings of the
-  statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name. Prints a summary
+  """Statistics of the graphs of the model described by CONFIG_PATH: its graph file (written by moby-dick
+  make-ocean-mesh or make-icosahedral-mesh: grid, meshes and graphs) with the message passing steps of each mesh, and
+  the settings of the statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name. Prints a summary
   and writes every value, with its description, to OUTPUT_PATH (JSON). The environment variable
   NETWORKX_BACKEND_PRIORITY selects a networkx backend for the path metrics (e.g. cugraph, with the graph-gpu
   extra)."""
@@ -181,13 +181,16 @@ def graph_statistics_command(
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {config!r}, networkx backend priority {nx.config.backend_priority}")
-  with _timed(f"Read {len(config.meshes)} mesh(es) and the mask"):
-    meshes = [read_mesh_file(mesh.path, mesh.level) for mesh in config.meshes]
-    grid = get_grid(config.mask)
-  results = compute(meshes, grid, config, regions_config)
+  with _timed(f"Read the graphs of {config.graph}"):
+    model_graphs = read_graph_file(config.graph)
+  results = compute(model_graphs, config, regions_config)
   # The JSON first: the results are kept even if printing fails.
   output_path.parent.mkdir(parents=True, exist_ok=True)
-  output = {"settings": config.model_dump(mode="json"), "regions_file": str(regions_path)}
+  output = {
+    "settings": config.model_dump(mode="json"),
+    "regions_file": str(regions_path),
+    "radius_query_fraction_edge_length": model_graphs.radius_query_fraction_edge_length,
+  }
   output_path.write_text(json.dumps(finite_or_null({**output, **results}), indent=1, allow_nan=False))
   logger.info(f"Wrote {output_path}")
   print_summary(results, Console())

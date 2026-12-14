@@ -19,31 +19,21 @@
 # TODO: change type annotations to use multimesh_graph types
 
 import logging
-from functools import partial
 
 import numpy as np
-import numpy.typing as npt
 import scipy
 import trimesh
 
 from mobydick.gis_utils import (
   lat_lon_to_cartesian,
 )
-from mobydick.mesh_graph import Mesh, TriangleMesh, faces_to_edges
-from mobydick.typed_graph import (
-  Context,
-  EdgeSet,
-  EdgeSetKey,
-  EdgesIndices,
-  NodeSet,
-  TypedGraph,
-)
+from mobydick.mesh_graph import Mesh
 
 logger = logging.getLogger(__name__)
 
 
 # TODO: update usage in notebooks (e.g. mesh_comparison.ipynb): coordinates are on the Earth, no longer the unit sphere.
-def _grid_lat_lon_to_coordinates(grid_latitude: np.ndarray, grid_longitude: np.ndarray) -> np.ndarray:
+def grid_lat_lon_to_coordinates(grid_latitude: np.ndarray, grid_longitude: np.ndarray) -> np.ndarray:
   """Lat [num_lat] lon [num_lon] to WGS84 Earth-centred coordinates in metres [num_lat, num_lon, 3] (`cartesian_crs`,
   the coordinates of the meshes)."""
   num_lat = len(grid_latitude)
@@ -91,7 +81,7 @@ def radius_query_indices(
   # [num_grid_points=num_lat_points * num_lon_points]
   mask = mask.reshape([-1])
   # [num_grid_points=num_lat_points * num_lon_points, 3]
-  grid_positions = _grid_lat_lon_to_coordinates(grid_latitude, grid_longitude).reshape([-1, 3])
+  grid_positions = grid_lat_lon_to_coordinates(grid_latitude, grid_longitude).reshape([-1, 3])
   # [num_valid_grid_points=sum(mask)]
   valid_grid_positions = grid_positions[mask]
   valid_grid_senders, mesh_receivers = get_points_to_mesh_edges(
@@ -161,7 +151,7 @@ def get_mesh_to_grid_edges(
   # [num_grid_points=num_lat_points * num_lon_points]
   grid_mask = mask.reshape([-1])
   # [num_grid_points=num_lat_points * num_lon_points, 3]
-  grid_positions = _grid_lat_lon_to_coordinates(grid_latitude, grid_longitude).reshape([-1, 3])
+  grid_positions = grid_lat_lon_to_coordinates(grid_latitude, grid_longitude).reshape([-1, 3])
   # [num_valid_grid_points=sum(grid_mask)]
   valid_grid_positions = grid_positions[grid_mask, :]
   mesh_senders, valid_grid_receivers = get_mesh_to_points_edges(
@@ -197,103 +187,3 @@ def get_mesh_to_points_edges(*, senders_mesh: Mesh, receivers_position: np.ndarr
   receivers = np.tile(np.arange(len(receivers_position), dtype=int).reshape([-1, 1]), [1, 3]).reshape([-1])
 
   return senders, receivers
-
-
-def get_masking_indices_fns(mask: npt.NDArray[np.bool], raise_error: bool = True, default_value=-1):
-  """Returns two functions that convert between masked and unmasked indices.
-
-  Args:
-    mask: Boolean mask of shape [num_elements].
-    raise_error: If True, raise an error if an index is invalid.
-    default_value: Value to return if an invalid index is encountered and `raise_error=False`.
-
-  Returns:
-    Tuple of two vectorized functions (`unmasked_to_masked_fn`, `masked_to_unmasked_fn`),
-    that convert between masked and unmasked indices.
-  """
-  assert mask.ndim == 1
-  # Indices of an unmasked array
-  unmasked_array_indices = np.arange(len(mask), dtype=int)
-  # Array whose values are the indices of mask that are True, but also a mapping (via subscript operator)
-  # from the index of a masked array to the corresponding index in the unmasked array
-  valid_indices = unmasked_array_indices[mask]
-  num_valid_indices = len(valid_indices)
-  # Indices of a masked array
-  masked_array_indices = np.arange(num_valid_indices, dtype=int)
-  # Mapping from unmasked indices to masked indices
-  valid_indices_inverse_map = {v: i for (i, v) in zip(masked_array_indices, valid_indices, strict=False)}
-
-  @partial(np.vectorize, otypes=[int])
-  def masked_to_unmasked_fn(n: int) -> int:
-    if n < num_valid_indices:
-      return valid_indices[n]
-    else:
-      if raise_error:
-        raise ValueError(f"There is no index of unmasked array corresponding to index {n} in masked array.")
-      else:
-        return default_value
-
-  @partial(np.vectorize, otypes=[int])
-  def unmasked_to_masked_fn(n: int) -> int:
-    # Not a truth test: the first unmasked point has index 0.
-    if (index := valid_indices_inverse_map.get(n)) is not None:
-      return int(index)
-    else:
-      if raise_error:
-        raise ValueError(f"There is no index of masked array corresponding to index {n} in unmasked array.")
-      else:
-        return default_value
-
-  return unmasked_to_masked_fn, masked_to_unmasked_fn
-
-
-def get_dummy_xscaling_graph(
-  mesh_a: TriangleMesh, mesh_b: TriangleMesh, name_a: str = "mesh_a", name_b: str = "mesh_b"
-) -> TypedGraph:
-  """Returns a typed graph containing whose sets of edges represent the provided triangle meshes and connectivity
-  between the two.
-
-  As main ideas are taken from https://arxiv.org/abs/2210.00612, the two meshes are termed "coarse" and "fine", however
-  any two meshes could do as far as the implementation is concerned.
-
-  Args:
-    mesh_a: First TriangleMesh.
-    mesh_b: Second TriangleMesh.
-
-  Returns:
-    A TypedGraph object representing a two-level hierarchical triangle mesh.
-  """
-  node_set_a = NodeSet(n_node=mesh_a.vertices.shape[0], features=mesh_a.vertices)
-  node_set_b = NodeSet(n_node=mesh_b.vertices.shape[0], features=mesh_b.vertices)
-  nodes = {name_a: node_set_a, name_b: node_set_b}
-
-  def _get_mesh_edge_set(mesh):
-    senders, receivers = faces_to_edges(mesh.faces)
-    edge_set = EdgeSet(
-      n_edge=senders.shape[0],
-      indices=EdgesIndices(senders=senders, receivers=receivers),
-      features=(),
-    )
-    return edge_set
-
-  def _get_mesh_to_mesh_edge_set(senders_mesh: Mesh, receivers_mesh: Mesh):
-    # The edge orientation goes from the nodes of the senders mesh to vertices of the receivers mesh contained into
-    # triangles of the sender mesh
-    senders, receivers = get_mesh_to_points_edges(senders_mesh=senders_mesh, receivers_position=receivers_mesh.vertices)
-    edge_set = EdgeSet(
-      n_edge=senders.shape[0],
-      indices=EdgesIndices(senders=senders, receivers=receivers),
-      features=(),
-    )
-    return edge_set
-
-  edges = {
-    EdgeSetKey(name_a, (name_a, name_a)): _get_mesh_edge_set(mesh_a),
-    EdgeSetKey(name_b, (name_b, name_b)): _get_mesh_edge_set(mesh_b),
-    EdgeSetKey(name_a + "_to_" + name_b, (name_a, name_b)): _get_mesh_to_mesh_edge_set(mesh_a, mesh_b),
-    EdgeSetKey(name_b + "_to_" + name_a, (name_b, name_a)): _get_mesh_to_mesh_edge_set(mesh_b, mesh_a),
-  }
-
-  graph = TypedGraph(context=Context(n_graph=np.array([1]), features=()), nodes=nodes, edges=edges)
-
-  return graph

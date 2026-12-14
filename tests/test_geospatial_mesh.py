@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of `moby-dick make-icosahedral-mesh`: the multi-mesh written to a mesh file and read back."""
+"""Tests of `moby-dick make-icosahedral-mesh`: the multi-mesh written to a graph file and read back."""
 
 import pathlib
 
@@ -22,8 +22,9 @@ import pytest
 from click.testing import CliRunner
 
 from mobydick import icosahedral_mesh
+from mobydick.dataloader_utils import get_grid
+from mobydick.graph_file import read_graph_file
 from mobydick.mesh_commands import make_icosahedral_mesh
-from mobydick.ugrid import read_mesh_file
 
 SPLITS = 2
 
@@ -32,23 +33,28 @@ def _same_crs(wkt_a: str, wkt_b: str) -> bool:
   return pyproj.CRS(wkt_a) == pyproj.CRS(wkt_b)
 
 
-def _write_config(tmp_path: pathlib.Path, extra: str = "") -> pathlib.Path:
+def _write_config(tmp_path: pathlib.Path, mask_path: str, extra: str = "") -> pathlib.Path:
   path = tmp_path / "icosahedral.toml"
-  path.write_text(f'description = "A test mesh"\nlicense = "A test license"\nsplits = {SPLITS}\n' + extra)
+  path.write_text(
+    f'description = "A test mesh"\nlicense = "A test license"\nsplits = {SPLITS}\n'
+    + extra
+    + f'[graph]\nmask = "{mask_path}"\nradius_query_fraction_edge_length = 0.6\n'
+  )
   return path
 
 
-def test_make_icosahedral_mesh(tmp_path):
+def test_make_icosahedral_mesh(tmp_path, mask_path):
   """The CLI writes the multi-mesh of the config so that reading it gives it back: vertices, finest faces, the edges
-  of all levels in order (also those that are not edges of the finest faces), GraphCast's mesh size, no boundary, the
-  spatial reference system, description and license."""
+  of all levels in order (also those that are not edges of the finest faces), GraphCast's mesh size, the spatial
+  reference system, description and license; with the grid of the mask and the graphs between them."""
   output = tmp_path / "out" / "icosahedral.nc"
   result = CliRunner().invoke(
-    make_icosahedral_mesh, [str(_write_config(tmp_path)), str(output), "--log-level", "warning"]
+    make_icosahedral_mesh, [str(_write_config(tmp_path, mask_path)), str(output), "--log-level", "warning"]
   )
   assert result.exit_code == 0, result.output
 
-  mesh_data = read_mesh_file(output)
+  graphs = read_graph_file(output)
+  mesh_data = graphs.meshes[0]
 
   expected = icosahedral_mesh.get_multi_mesh_data(SPLITS)
   graph, expected_graph = mesh_data.mesh_graph, expected.mesh_graph
@@ -58,18 +64,19 @@ def test_make_icosahedral_mesh(tmp_path):
   np.testing.assert_array_equal(graph.edges[1], expected_graph.edges[1])
   # The coarser levels add edges that the finest faces do not have.
   assert len(graph.edges[0]) > 3 * len(graph.faces)
-  assert graph.boundary is None
   assert _same_crs(graph.spatial_reference_system, expected_graph.spatial_reference_system)
   assert mesh_data.mesh_size is not None and expected.mesh_size is not None
   np.testing.assert_allclose(mesh_data.mesh_size, expected.mesh_size)
   assert mesh_data.description == ["A test mesh"] and mesh_data.license == ["A test license"]
+  np.testing.assert_array_equal(graphs.grid.mask, get_grid(mask_path).mask)
+  assert graphs.num_levels == 1 and len(graphs.encoders[0].senders) > 0
 
 
-def test_make_icosahedral_mesh_refuses_existing_output(tmp_path):
+def test_make_icosahedral_mesh_refuses_existing_output(tmp_path, mask_path):
   """An existing output is replaced only with --overwrite."""
   output = tmp_path / "icosahedral.nc"
   output.write_text("existing")
-  arguments = [str(_write_config(tmp_path)), str(output), "--log-level", "warning"]
+  arguments = [str(_write_config(tmp_path, mask_path)), str(output), "--log-level", "warning"]
   result = CliRunner().invoke(make_icosahedral_mesh, arguments)
   assert result.exit_code != 0 and "--overwrite" in result.output
   assert output.read_text() == "existing"

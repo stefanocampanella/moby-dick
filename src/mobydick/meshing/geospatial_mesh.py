@@ -26,19 +26,18 @@ import numpy as np
 import seamsh
 
 from mobydick import cli_utils
+from mobydick.dataloader_utils import Grid
 from mobydick.gis_utils import CRSRegistry
-from mobydick.mesh_commands import median_edge_length
+from mobydick.mesh_commands import median_edge_length, read_grid, write_graphs
 from mobydick.mesh_config import LevelConfig, MeshGenerationConfig
 from mobydick.mesh_graph import (
   MeshData,
   MeshGraph,
-  boundary_vertices,
   faces_to_edges,
   format_position,
   small_components,
 )
 from mobydick.meshing.geospatial_mesh_utils import CompositeMeshSizeField, coarsen_boundaries, load_domain
-from mobydick.ugrid import write_mesh_file
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +78,9 @@ def make_ocean_mesh(
   log_level: str = "info",
 ):
   """Mesh the ocean bounded by the coastline of CONFIG_PATH, one mesh or a hierarchy (`levels`, finest first), and
-  write it, with its mesh size fields and the links between levels, to OUTPUT_PATH, a mesh file (UGRID, NetCDF-4,
-  e.g. .nc). With --msh and a hierarchy, each level goes to a file of its own (<stem>_level<l>.msh)."""
+  write it, with its mesh size fields, the grid of the mask of `graph` and the graphs of the model (encoders and
+  decoders between consecutive levels, processors), to OUTPUT_PATH, a graph file (NetCDF-4, e.g. .nc). With --msh and
+  a hierarchy, each level goes to a file of its own (<stem>_level<l>.msh)."""
   cli_utils.configure_logging(log_level)
   # Invalid settings and an existing output fail before meshing.
   configs = cli_utils.read_configs(config_path, schema=MeshGenerationConfig)
@@ -89,8 +89,9 @@ def make_ocean_mesh(
     if path.exists() and not overwrite:
       raise click.ClickException(f"{path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {configs!r}")
+  grid = read_grid(configs.graph)
   try:
-    write_ocean_mesh(configs, output_path, msh_path)
+    write_ocean_mesh(configs, grid, output_path, msh_path)
   except LevelOrderError as error:
     raise click.ClickException(str(error)) from error
 
@@ -148,7 +149,7 @@ def mesh_level(
   configs: MeshGenerationConfig, level: LevelConfig, domain, number: int
 ) -> tuple[MeshData, dict[str, np.ndarray], str]:
   """Mesh one level: coarsen the coastline of `domain` with the level's settings and seeds, mesh it with gmsh in a
-  model of its own, and return the mesh (nodes of the triangles only, boundary from the faces) with its size fields at
+  model of its own, and return the mesh (nodes of the triangles only) with its size fields at
   the nodes, and the name of the gmsh model (left in gmsh, for `write_msh`)."""
   label = level.name or f"level {number}"
   logger.info(f"{label}: coarsening the coastline and meshing")
@@ -173,7 +174,6 @@ def mesh_level(
       vertices=vertices,
       faces=faces,
       edges=faces_to_edges(faces),
-      boundary=boundary_vertices(faces, len(vertices)),
       spatial_reference_system=cartesian.ExportToWkt(),
     ),
     mesh_size=mesh_size.mesh_size_3d(vertices, projection=cartesian),
@@ -199,11 +199,11 @@ def write_msh(configs: MeshGenerationConfig, model: str, path: pathlib.Path) -> 
 
 
 def write_ocean_mesh(
-  configs: MeshGenerationConfig, output_path: pathlib.Path, msh_path: pathlib.Path | None = None
+  configs: MeshGenerationConfig, grid: Grid, output_path: pathlib.Path, msh_path: pathlib.Path | None = None
 ) -> None:
   """Mesh the domain with seamsh and gmsh, one mesh or each level of a hierarchy (finest first), and write the meshes
-  with their size fields (and their minimum, the mesh size) at the nodes, and the links between levels, to a mesh
-  file (`mobydick.ugrid`); with `msh_path`, also each mesh alone in gmsh's format (`msh_paths`)."""
+  with their size fields (and their minimum, the mesh size) at the nodes, the grid and the graphs of the model on them
+  to a graph file (`mobydick.graph_file`); with `msh_path`, also each mesh alone in gmsh's format (`msh_paths`)."""
   # Progress bars only on a terminal, not in batch logs.
   seamsh.show_progress(sys.stderr.isatty())
   # gmsh needs to be initialized before most seamsh functions can be used.
@@ -234,7 +234,7 @@ def write_ocean_mesh(
     if any(coarser < finer for finer, coarser in itertools.pairwise(lengths)):
       km = ", ".join(f"{length / 1e3:.1f}" for length in lengths)
       raise LevelOrderError(f"The levels must be given finest first; their median edges are {km} km")
-    write_mesh_file(output_path, meshes, size_fields)
+    write_graphs(output_path, meshes, grid, configs.graph, size_fields)
     for model, path in zip(models, paths, strict=True):
       if path is not None:
         write_msh(configs, model, path)

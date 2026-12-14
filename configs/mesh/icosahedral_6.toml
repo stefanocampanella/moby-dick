@@ -19,3 +19,9 @@ license = """
 # passing steps the validation loss is 9.8 % above that of the 50 km ocean mesh (sea surface height 16.7 % below, the
 # other targets 10-31 % above), at 0.78 s per step against 1.40 s.
 splits = 6
+
+# The grid of the model (the mask written by moby-dick download-mask) and the encoder radius of its graphs: the graph
+# file holds them with the mesh.
+[graph]
+mask = "/data/mask"
+radius_query_fraction_edge_length = 0.6

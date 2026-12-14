@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 
 from mobydick import icosahedral_mesh, mesh_connectivity
-from mobydick.mesh_graph import MeshGraph, TriangleMesh, faces_to_edges, longest_incident_edges
+from mobydick.mesh_graph import MeshGraph, longest_incident_edges
 
 # WGS84 ellipsoid.
 SEMI_MAJOR_AXIS = 6_378_137.0
@@ -59,14 +59,14 @@ def partial_mask() -> np.ndarray:
   return mask
 
 
-def test_grid_lat_lon_to_coordinates():
+def testgrid_lat_lon_to_coordinates():
   """Grid points map to WGS84 Earth-centred coordinates in metres, as the meshes are written, with longitudes beyond
   180° wrapped (millimetre agreement with the closed-form formulas)."""
   grid_latitude = np.array([-45.0, 0.0, 45.0, 90.0])
   # Longitudes beyond 180 degrees are wrapped.
   grid_longitude = np.array([0.0, 90.0, 180.0, 270.0, 359.5])
 
-  coordinates = mesh_connectivity._grid_lat_lon_to_coordinates(grid_latitude, grid_longitude)
+  coordinates = mesh_connectivity.grid_lat_lon_to_coordinates(grid_latitude, grid_longitude)
 
   lat, lon = np.meshgrid(grid_latitude, grid_longitude, indexing="ij")
   assert coordinates.shape == (4, 5, 3)
@@ -183,47 +183,3 @@ def test_get_mesh_to_grid_edges(grid, partial_mask, masked):
   weights = np.linalg.solve(mesh.vertices[senders].transpose(0, 2, 1), positions[..., None])[..., 0]
   weights /= weights.sum(axis=1, keepdims=True)
   assert weights.min() > -0.05
-
-
-def test_masking_index_maps():
-  """Indices into the unmasked points map to indices into all points and back. Indices without a counterpart raise,
-  or get the default.
-
-  Regression test for a bug fixed in b8286ea (Nov 2026): `unmasked_to_masked` looked up the index of a point among the
-  unmasked ones with `if index := inverse_map.get(n):`, a truth test, so the first unmasked point, whose index is 0,
-  was taken as missing: it raised "no index of masked array", or got the default (-1) with `raise_error=False`. Only
-  `masked_to_unmasked` is used to build the encoder and decoder edges, so trained models were not affected."""
-  mask = np.array([False, True, False, True, True])
-  unmasked_to_masked, masked_to_unmasked = mesh_connectivity.get_masking_indices_fns(mask)
-  np.testing.assert_array_equal(masked_to_unmasked(np.array([0, 1, 2])), [1, 3, 4])
-  np.testing.assert_array_equal(unmasked_to_masked(np.array([1, 3, 4])), [0, 1, 2])
-  with pytest.raises(ValueError, match="no index of masked array"):
-    unmasked_to_masked(np.array([2]))
-  with pytest.raises(ValueError, match="no index of unmasked array"):
-    masked_to_unmasked(np.array([3]))
-  lenient_to_masked, lenient_to_unmasked = mesh_connectivity.get_masking_indices_fns(mask, raise_error=False)
-  np.testing.assert_array_equal(lenient_to_masked(np.array([0, 1])), [-1, 0])
-  np.testing.assert_array_equal(lenient_to_unmasked(np.array([2, 3])), [4, -1])
-
-
-def test_dummy_xscaling_graph():
-  """Two meshes as one typed graph: each mesh's edges on its own nodes, and edges from the vertices of the face of
-  one mesh closest to each vertex of the other (3 per receiving vertex)."""
-  coarse = icosahedral_mesh.get_multi_mesh_graph(0)
-  fine = icosahedral_mesh.get_multi_mesh_graph(1)
-  coarse = TriangleMesh(vertices=coarse.vertices, faces=coarse.faces)
-  fine = TriangleMesh(vertices=fine.vertices, faces=fine.faces)
-
-  graph = mesh_connectivity.get_dummy_xscaling_graph(coarse, fine, name_a="coarse", name_b="fine")
-
-  for name, mesh in (("coarse", coarse), ("fine", fine)):
-    edges = graph.edges[graph.edge_key_by_name(name)].indices
-    np.testing.assert_array_equal(np.stack([edges.senders, edges.receivers]), np.stack(faces_to_edges(mesh.faces)))
-  for senders_name, senders_mesh, receivers_mesh in (("coarse", coarse, fine), ("fine", fine, coarse)):
-    receivers_name = "fine" if senders_name == "coarse" else "coarse"
-    key = graph.edge_key_by_name(f"{senders_name}_to_{receivers_name}")
-    assert key.node_sets == (senders_name, receivers_name)
-    edges = graph.edges[key].indices
-    np.testing.assert_array_equal(edges.receivers, np.repeat(np.arange(len(receivers_mesh.vertices)), 3))
-    faces = {tuple(face) for face in senders_mesh.faces.tolist()}
-    assert all(tuple(face) in faces for face in edges.senders.reshape(-1, 3).tolist())

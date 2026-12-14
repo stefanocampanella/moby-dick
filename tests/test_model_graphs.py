@@ -12,32 +12,40 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the linear basis functions of a mesh at points and on the grid (basis_utils, compute-grid-basis)."""
+"""Tests of the graphs of a model (`mobydick.model_graphs`): the encoders (radius query) and the decoders (closest face,
+with the barycentric weights: the linear basis functions of the mesh at the receivers)."""
 
 import numpy as np
 import pytest
-from click.testing import CliRunner
 from scipy import sparse
 from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import ConvexHull, Delaunay
 
-from mobydick import basis_utils, icosahedral_mesh, mesh_connectivity
-from mobydick.basis import compute_grid_basis_command
-from mobydick.dataloader_utils import get_grid
+from mobydick import basis_utils, icosahedral_mesh, mesh_connectivity, model_graphs
+from mobydick.dataloader_utils import Grid
 from mobydick.gis_utils import (
   cartesian_crs,
+  cartesian_to_lat_lon,
   cartesian_unit_sphere_crs,
   equirectangular_crs,
   get_transform,
-  lat_lon_to_cartesian,
 )
-from mobydick.mesh_graph import TriangleMesh
-from mobydick.ugrid import write_mesh_file
+from mobydick.mesh_graph import Mesh, TriangleMesh, longest_incident_edges
 
 LAT = np.arange(-85.0, 90.0, 10.0)
 LON = np.arange(0.0, 360.0, 10.0)
 # Mean Earth radius in metres: a sphere of the size of the meshes, which are in metres.
 EARTH_RADIUS = 6.371e6
+
+
+def _basis(mesh: Mesh, points: np.ndarray) -> sparse.csr_matrix:
+  """The decoder from `mesh` to the points as a [num_points, num_vertices] matrix of its weights: the values of the
+  mesh's linear basis functions at the points."""
+  decoder = model_graphs.decoder(mesh, np.asarray(points, np.float64))
+  assert decoder.weights is not None
+  return sparse.csr_matrix(
+    (decoder.weights, (decoder.receivers, decoder.senders)), shape=(len(points), len(mesh.vertices))
+  )
 
 
 @pytest.fixture(scope="module")
@@ -54,13 +62,14 @@ def mask() -> np.ndarray:
   return mask
 
 
-def test_basis_is_the_linear_interpolation_in_the_decoder_face(mesh, mask):
-  """Each ocean grid point gets the barycentric weights of its closest point in the mesh face that contains it (the face
-  the decoder connects it to): 3 non-negative weights per row summing to 1, on the vertices of that face, which give the
-  closest point back. The draft interpolated a dense identity matrix (2 TB for the 25 km mesh) on a new triangulation of
-  a stereographic projection."""
+def test_decoder_weights_are_the_linear_interpolation_in_the_closest_face(mesh, mask):
+  """Each ocean grid point gets the barycentric weights of its closest point in the mesh face that contains it: 3
+  non-negative weights per receiver summing to 1, on the vertices of the face the model's own decoder edges come from
+  (`mesh_connectivity.get_mesh_to_grid_edges`), which give the closest point back. (The draft of the basis interpolated
+  a dense identity matrix, 2 TB for the 25 km mesh, on a new triangulation of a stereographic projection.)"""
   # In float64, to check the geometry (float32 weights place the closest point within centimetres on these faces).
-  basis = basis_utils.compute_grid_basis(mesh, latitudes=LAT, longitudes=LON, mask=mask, dtype=np.float64)
+  points = model_graphs.grid_node_positions(Grid(lat=LAT, lon=LON, mask=mask))
+  basis = _basis(mesh, points)
 
   num_valid = int(mask.sum())
   assert basis.shape == (num_valid, len(mesh.vertices))
@@ -68,7 +77,7 @@ def test_basis_is_the_linear_interpolation_in_the_decoder_face(mesh, mask):
   np.testing.assert_array_equal(np.diff(basis.indptr), 3)
   assert basis.data.min() >= 0.0
   np.testing.assert_allclose(basis @ np.ones(basis.shape[1]), 1.0, rtol=1e-6)
-  # The same faces as the decoder edges.
+  # The same faces as the decoder edges the model builds itself.
   senders, receivers = mesh_connectivity.get_mesh_to_grid_edges(
     grid_latitude=LAT, grid_longitude=LON, mesh=mesh, mask=mask
   )
@@ -77,7 +86,6 @@ def test_basis_is_the_linear_interpolation_in_the_decoder_face(mesh, mask):
     assert set(basis.indices[basis.indptr[row] : basis.indptr[row + 1]]) == set(face)
   # The weighted vertices are the closest point of the face: the offset to the grid point is normal to the face where
   # the closest point is inside it (all weights positive).
-  points = mesh_connectivity._grid_lat_lon_to_coordinates(LAT, LON).reshape(-1, 3)[mask.ravel()]
   closest = basis @ mesh.vertices
   faces = senders.reshape(-1, 3)
   a, b, c = (mesh.vertices[faces[:, i]] for i in range(3))
@@ -92,7 +100,7 @@ def test_basis_is_the_linear_interpolation_in_the_decoder_face(mesh, mask):
 
 def test_basis_at_the_mesh_vertices_is_the_identity(mesh):
   """At the mesh's own vertices each basis function is 1 at its vertex and 0 elsewhere."""
-  basis = basis_utils.compute_basis(mesh, mesh.vertices, dtype=np.float64)
+  basis = _basis(mesh, mesh.vertices)
   np.testing.assert_allclose(basis.toarray(), np.eye(len(mesh.vertices)), atol=1e-9)
 
 
@@ -102,7 +110,7 @@ def test_basis_at_the_vertices_of_a_finer_mesh():
   1/2) on the two ends of the split edge, e.g. for hierarchical meshes."""
   _, fine = icosahedral_mesh.get_hierarchy_of_triangular_meshes_for_sphere(1)
   coarse = icosahedral_mesh.get_multi_mesh_graph(0, crs=cartesian_unit_sphere_crs)
-  basis = basis_utils.compute_basis(coarse, fine.vertices.astype(np.float64), dtype=np.float64).toarray()
+  basis = _basis(coarse, fine.vertices).toarray()
 
   num_coarse = len(coarse.vertices)
   np.testing.assert_allclose(basis[:num_coarse], np.eye(num_coarse), atol=1e-6)
@@ -148,7 +156,7 @@ def test_basis_equals_scipy_linear_interpolation_on_a_flat_mesh():
   query = query[triangulation.find_simplex(query) >= 0]
   offsets = rng.uniform(-1e3, 1e3, size=len(query))
 
-  basis = basis_utils.compute_basis(mesh, np.column_stack([query, offsets]), dtype=np.float64).toarray()
+  basis = _basis(mesh, np.column_stack([query, offsets])).toarray()
 
   expected = LinearNDInterpolator(triangulation, np.eye(len(xy)))(query)
   np.testing.assert_allclose(basis, expected, atol=1e-9)
@@ -177,7 +185,7 @@ def test_basis_equals_scipy_linear_interpolation_in_cartesian_coordinates():
   normals /= np.linalg.norm(normals, axis=1, keepdims=True)
   offsets = rng.uniform(-1e3, 1e3, size=(len(face_ids), 1))
 
-  basis = basis_utils.compute_basis(mesh, on_faces + offsets * normals, dtype=np.float64).toarray()
+  basis = _basis(mesh, on_faces + offsets * normals).toarray()
 
   expected = LinearNDInterpolator(Delaunay(vertices), np.eye(len(vertices)))(on_faces * (1.0 - 1e-9))
   np.testing.assert_allclose(basis, expected, atol=1e-5)
@@ -197,7 +205,7 @@ def test_basis_against_the_stereographic_draft(cap_radius):
   mesh = TriangleMesh(vertices=vertices, faces=faces)
   points = _cap(2000, 0.6 * cap_radius, rng=np.random.default_rng(0))
 
-  basis = basis_utils.compute_basis(mesh, points, dtype=np.float64).toarray()
+  basis = _basis(mesh, points).toarray()
 
   draft = LinearNDInterpolator(_stereographic(vertices), np.eye(len(vertices)))(_stereographic(points))
   edge = np.median(np.linalg.norm(vertices[faces[:, 0]] - vertices[faces[:, 1]], axis=1)) / EARTH_RADIUS
@@ -211,26 +219,6 @@ def test_basis_against_the_stereographic_draft(cap_radius):
 
   difference = np.abs(basis @ smooth(vertices) - draft @ smooth(vertices)).max()
   assert difference < 0.5 * np.abs(basis @ smooth(vertices) - smooth(points)).max()
-
-
-def test_compute_cli(tmp_path, mask_path):
-  """`moby-dick compute-grid-basis` reads the mesh and the mask written by moby-dick download-mask, and saves the basis
-  on the ocean points of that grid; an existing output is replaced only with --overwrite."""
-  mesh_path = tmp_path / "mesh.nc"
-  write_mesh_file(mesh_path, [icosahedral_mesh.get_multi_mesh_data(1)])
-  output = tmp_path / "basis.npz"
-  arguments = [str(mesh_path), mask_path, str(output), "--log-level", "warning"]
-
-  result = CliRunner().invoke(compute_grid_basis_command, arguments)
-
-  assert result.exit_code == 0, result.output
-  basis = sparse.load_npz(output)
-  grid = get_grid(mask_path)
-  assert basis.shape == (int(grid.mask.sum()), 42)
-  np.testing.assert_allclose(basis @ np.ones(basis.shape[1]), 1.0, rtol=1e-6)  # ty: ignore[no-matching-overload]
-  result = CliRunner().invoke(compute_grid_basis_command, arguments)
-  assert result.exit_code != 0 and "--overwrite" in result.output
-  assert CliRunner().invoke(compute_grid_basis_command, [*arguments, "--overwrite"]).exit_code == 0
 
 
 def _smooth_function(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
@@ -249,7 +237,7 @@ def test_grid_basis_interpolates_a_function_given_at_the_mesh_vertices(mask):
   for splits in (3, 4, 5):
     mesh = icosahedral_mesh.get_multi_mesh_graph(splits)
     lon_mesh, lat_mesh = np.asarray(to_lat_lon(mesh.vertices)).T
-    basis = basis_utils.compute_grid_basis(mesh, latitudes=LAT, longitudes=LON, mask=mask, dtype=np.float64)
+    basis = _basis(mesh, model_graphs.grid_node_positions(Grid(lat=LAT, lon=LON, mask=mask)))
     errors.append(np.abs(basis @ _smooth_function(lat_mesh, lon_mesh) - expected).max())
   # Finest edges about 950, 480 and 240 km: maximum errors 0.071, 0.023, 0.0058 (the function's second derivatives
   # reach about 4.5).
@@ -267,11 +255,52 @@ def test_points_closest_to_a_degenerate_face_get_its_nearest_vertex():
   np.testing.assert_array_equal(weights, [[0.0, 0.0, 1.0]])
 
 
-def test_points_outside_a_sliver_face_are_not_within_the_mesh():
-  """The sag bound of an obtuse or sliver face is (longest edge)² / 8R, not its circumradius (which grows without
-  bound as the face flattens): a point 5 km off a flat 50 km coastal sliver is outside, a point on it inside."""
-  vertices = lat_lon_to_cartesian(np.array([0.0, 0.001, 0.0]), np.array([0.0, 0.225, 0.45]))
-  mesh = TriangleMesh(vertices=vertices, faces=np.array([[0, 1, 2]]))
-  points = lat_lon_to_cartesian(np.array([0.05, 0.0005]), np.array([0.225, 0.2]))
-  faces, _, distances = basis_utils.barycentric_coordinates(mesh, points)
-  np.testing.assert_array_equal(basis_utils.within_mesh(mesh, faces, points, distances), [False, True])
+def test_build_connects_every_pair_of_consecutive_levels(mask):
+  """A model on a hierarchy has, per mesh, an encoder from the level below (the grid nodes, the unmasked points, for
+  mesh 0; the finer mesh's vertices otherwise) and a decoder back to it with 3 edges per receiver; every sender and
+  receiver is a node of its level."""
+  meshes = [icosahedral_mesh.get_multi_mesh_data(3), icosahedral_mesh.get_multi_mesh_data(1)]
+  graphs = model_graphs.build(meshes, Grid(lat=LAT, lon=LON, mask=mask), 0.6)
+  assert graphs.num_levels == 2 and len(graphs.encoders) == len(graphs.decoders) == 2
+  np.testing.assert_array_equal(graphs.grid_points, np.flatnonzero(mask))
+  lower_sizes = [int(mask.sum()), len(meshes[0].mesh_graph.vertices)]
+  for level, (encoder, decoder) in enumerate(zip(graphs.encoders, graphs.decoders, strict=True)):
+    upper = len(meshes[level].mesh_graph.vertices)
+    assert encoder.weights is None and len(encoder.senders) > 0
+    assert encoder.senders.max() < lower_sizes[level] and encoder.receivers.max() < upper
+    assert decoder.weights is not None and decoder.senders.max() < upper
+    np.testing.assert_array_equal(decoder.receivers, np.repeat(np.arange(lower_sizes[level]), 3))
+    np.testing.assert_allclose(decoder.weights.reshape(-1, 3).sum(axis=1), 1.0)
+
+
+def test_encoder_edges_are_the_points_within_the_radius_of_each_vertex(mask):
+  """The encoder connects a grid node to a mesh vertex exactly when their distance (straight line) is at most the
+  fraction of the longest triangle edge at the vertex; edges are sorted by receiver, then sender."""
+  mesh = icosahedral_mesh.get_multi_mesh_graph(2)
+  grid = Grid(lat=LAT, lon=LON, mask=mask)
+  points = model_graphs.grid_node_positions(grid)
+  encoder = model_graphs.encoder(points, mesh, 0.6)
+  radius = 0.6 * longest_incident_edges(mesh.vertices, mesh.faces)
+  distances = np.linalg.norm(points[:, None, :] - mesh.vertices[None, :, :], axis=-1)
+  expected_receivers, expected_senders = np.nonzero((distances <= radius[None, :]).T)
+  np.testing.assert_array_equal(encoder.receivers, expected_receivers)
+  np.testing.assert_array_equal(encoder.senders, expected_senders)
+
+
+def test_grid_nodes_are_the_unmasked_points_from_float32_coordinates(mask):
+  """The grid nodes are the unmasked points in row-major order, positioned from the float32 coordinates the model
+  uses."""
+  lat = np.array([0.1, 10.1], np.float64)
+  lon = np.array([0.1, 20.1, 40.1], np.float64)
+  small = np.array([[True, False, True], [False, True, True]])
+  positions = model_graphs.grid_node_positions(Grid(lat=lat, lon=lon, mask=small))
+  assert positions.shape == (4, 3)
+  node_lat, node_lon = cartesian_to_lat_lon(positions)
+  np.testing.assert_allclose(node_lat, np.array([0.1, 0.1, 10.1, 10.1], np.float32), atol=1e-6)
+  np.testing.assert_allclose(node_lon, np.array([0.1, 40.1, 20.1, 40.1], np.float32), atol=1e-6)
+
+
+def test_a_model_needs_a_mesh(mask):
+  """Building the graphs of no mesh is an error."""
+  with pytest.raises(ValueError, match="at least one mesh"):
+    model_graphs.build([], Grid(lat=LAT, lon=LON, mask=mask), 0.6)
