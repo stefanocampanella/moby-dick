@@ -1987,3 +1987,5 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Verification: on the hierarchy × [16, 16, 16] every kept value equals the previous run's, except mesh_2's sampled
   path metrics (other sources: the smaller components of mesh_1 no longer draw from the generator); 31 s instead of
   56 s, JSON 44 KB instead of 160 KB.
+- Request (15 Dec): the JSON output becomes optional, `--json FILE` (as `make-ocean-mesh --msh`); without it the
+  command only prints the tables.

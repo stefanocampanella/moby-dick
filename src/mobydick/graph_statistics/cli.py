@@ -138,34 +138,42 @@ def compute(
 @click.command("graph-statistics")
 @click.argument("config_path", type=click.Path(path_type=pathlib.Path, exists=True, dir_okay=False))
 @click.argument("regions_path", type=click.Path(path_type=pathlib.Path, exists=True, dir_okay=False))
-@click.argument("output_path", type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True))
-@click.option("--overwrite/--no-overwrite", default=False, help="Whether to overwrite existing outputs", is_flag=True)
+@click.option(
+  "--json",
+  "json_path",
+  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True),
+  help="Also write the values of the tables, with their descriptions, to this JSON file",
+)
+@click.option(
+  "--overwrite/--no-overwrite", default=False, help="Whether to overwrite an existing JSON file", is_flag=True
+)
 @cli_utils.LOG_LEVEL_OPTION
 def graph_statistics_command(
   config_path: pathlib.Path,
   regions_path: pathlib.Path,
-  output_path: pathlib.Path,
+  json_path: pathlib.Path | None = None,
   overwrite: bool = False,
   log_level: str = "info",
 ):
   """Statistics of the graphs of the model described by CONFIG_PATH: its graph file (written by moby-dick
   make-ocean-mesh or make-icosahedral-mesh: grid, meshes and graphs) with the message passing steps of each mesh, and
   the settings of the statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name.
-  Prints summary tables and writes their values, with descriptions, to OUTPUT_PATH (JSON)."""
+  Prints summary tables, and with --json writes their values, with descriptions, to a JSON file."""
   cli_utils.configure_logging(log_level)
   config, regions_config = read_settings(config_path, regions_path)
-  if output_path.exists() and not overwrite:
-    raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
+  if json_path is not None and json_path.exists() and not overwrite:
+    raise click.ClickException(f"{json_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {config!r}")
   model_graphs = read_graph_file(config.graph)
   results = compute(model_graphs, config, regions_config)
-  # The JSON first: the results are kept even if printing fails.
-  output_path.parent.mkdir(parents=True, exist_ok=True)
-  output = {
-    "settings": config.model_dump(mode="json"),
-    "regions_file": str(regions_path),
-    "radius_query_fraction_edge_length": model_graphs.radius_query_fraction_edge_length,
-  }
-  output_path.write_text(json.dumps(finite_or_null({**output, **results}), indent=1, allow_nan=False))
-  logger.info(f"Wrote {output_path}")
+  if json_path is not None:
+    # The JSON first: the results are kept even if printing fails.
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    output = {
+      "settings": config.model_dump(mode="json"),
+      "regions_file": str(regions_path),
+      "radius_query_fraction_edge_length": model_graphs.radius_query_fraction_edge_length,
+    }
+    json_path.write_text(json.dumps(finite_or_null({**output, **results}), indent=1, allow_nan=False))
+    logger.info(f"Wrote {json_path}")
   print_summary(results, Console())

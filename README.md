@@ -101,7 +101,7 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.nc [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a NetCDF-4 graph file |
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | the same for the icosahedral multi-mesh (experimental) |
 | `moby-dick make-ocean-mesh configs/mesh/hierarchy_50_120_300km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one graph file, with the graphs between levels |
-| `moby-dick graph-statistics CONFIG REGIONS OUTPUT.json` | statistics of the graphs of a graph file (`configs/analysis/`) |
+| `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph file (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader

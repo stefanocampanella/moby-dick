@@ -450,9 +450,10 @@ def test_positions_name_their_hemispheres():
 
 
 def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, write_config):
-  """moby-dick graph-statistics reads a graph file, prints the summary tables to stdout and writes every quantity with
-  a description; the icosahedral mesh covers every unmasked point of the synthetic grid in the encoder and the decoder.
-  An existing output is kept, and settings with steps for another number of meshes are refused."""
+  """moby-dick graph-statistics reads a graph file, prints the summary tables to stdout and, with --json, writes every
+  quantity with a description; the icosahedral mesh covers every unmasked point of the synthetic grid in the encoder and
+  the decoder. Without --json no file is written; an existing JSON file is kept, and settings with steps for another
+  number of meshes are refused."""
   graph_path = tmp_path / "graphs.nc"
   grid = get_grid(mask_path)
   write_graph_file(graph_path, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], grid, 0.6))
@@ -475,7 +476,7 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
     name="regions.toml",
   )
   output = tmp_path / "stats.json"
-  arguments = [str(config_path), str(regions_path), str(output), "--log-level", "warning"]
+  arguments = [str(config_path), str(regions_path), "--json", str(output), "--log-level", "warning"]
   result = CliRunner().invoke(cli.graph_statistics_command, arguments)
   assert result.exit_code == 0, result.output
   titles = [
@@ -521,9 +522,13 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   assert halves["basin"] == "west" and halves["basin_nodes"]["value"] > 0 and halves["ocean_nodes"]["value"] > 0
   result = CliRunner().invoke(cli.graph_statistics_command, arguments)
   assert result.exit_code != 0 and "exists" in result.output
+  files = sorted(tmp_path.iterdir())
+  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  assert "Quality targets" in result.output and sorted(tmp_path.iterdir()) == files
   two_meshes = config_path.read_text().replace("message_passing_steps = [1]", "message_passing_steps = [1, 1]")
   config_path.write_text(two_meshes)
-  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], str(tmp_path / "other.json")])
+  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], "--json", str(tmp_path / "other.json")])
   assert result.exit_code != 0 and "1 meshes for 2 message passing steps" in str(result.exception)
 
 

@@ -42,7 +42,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   processor's edges, and GraphCast's mesh size (longest finest edge) at every node. Trained on 8
   Nov 2026 against the ocean meshes (see "Icosahedral multi-mesh vs ocean mesh" below), from
   `data/geometry/icosahedral_6.msh` (to be regenerated as `.nc`).
-- Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml OUTPUT.json` (package
+- Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml [--json OUTPUT.json]` (package
   `mobydick.graph_statistics`: `config`, `graphs`, `structure`, `geometry`, `squashed`, `quantities`, `report`, `cli`;
   `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph file (an absolute container
   path as in the training configs, so run it in the image with `--bind data/geometry:/data/geometry`), and
@@ -75,7 +75,8 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   may cross the antimeridian, CC BY-NC-SA 4.0 as partly based on IHO data; the command checks that every connection
   names regions of it): exact shares of each region's nodes whose input reaches the other, from one column per region
   marking all its nodes, and the fewest steps on every mesh linking them, by bisection up to `max_steps_to_connect`.
-  Prints rich tables to stdout and writes the same values, each with a description, to the JSON (with the settings).
+  Prints rich tables to stdout; with `--json` (optional since 15 Dec 2026) it also writes the same values, each with a
+  description, to a JSON file (with the settings).
   Simplified on 15 Dec 2026: networkx (and the `graph-gpu` extra with nx-cugraph) removed from the project; dropped
   the distances in km along the mesh, the geodesic distances and the detour, the path metrics of components other
   than the largest, aspect ratio and volume-length, the histograms, the per-degree node counts, the decoder's
