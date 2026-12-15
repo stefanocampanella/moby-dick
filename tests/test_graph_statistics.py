@@ -28,9 +28,9 @@ import click
 import haiku as hk
 import jax
 import jax.numpy as jnp
-import networkx as nx
 import numpy as np
 import pytest
+import scipy.sparse
 import xarray as xr
 from click.testing import CliRunner
 from rich.console import Console
@@ -76,9 +76,8 @@ def _quantities(entry: dict, path: str = "") -> list[str]:
       missing += _quantities(value, f"{path}{key}.")
     elif not isinstance(value, dict) or "description" not in value:
       missing.append(f"{path}{key}")
-    elif key == "components":
-      for i, component in enumerate(value["value"]):
-        missing += _quantities(component, f"{path}{key}[{i}].")
+    elif key == "largest_component" and "value" not in value:
+      missing += _quantities({k: v for k, v in value.items() if k != "description"}, f"{path}{key}.")
   return missing
 
 
@@ -181,30 +180,46 @@ def test_summarize_gives_mean_std_and_quartiles():
   assert np.isnan(quantities.summarize(np.array([]))["mean"])
 
 
-def test_exact_path_statistics_match_networkx():
-  """With every node as a source the values are exact: on a cycle of 6 nodes the diameter is 3 and the mean shortest
-  path length equals networkx's average_shortest_path_length (1.8)."""
-  graph = nx.cycle_graph(6)
-  nodes = list(range(6))
-  stats = structure.path_statistics(graph, nodes, structure.sample_sources(nodes, 0, np.random.default_rng(0)))
-  assert stats["diameter"]["value"] == 3 and stats["diameter_exact"]["value"] and stats["sources"]["value"] == 6
+def _chain(edges: list[tuple[int, int]], num_nodes: int) -> scipy.sparse.csr_array:
+  """The adjacency matrix of undirected `edges` given in one direction only: the path metrics read it as undirected."""
+  senders, receivers = zip(*edges, strict=True)
+  return scipy.sparse.csr_array((np.ones(len(edges), bool), (receivers, senders)), shape=(num_nodes, num_nodes))
+
+
+@pytest.mark.parametrize(
+  ("edges", "num_nodes", "diameter", "mean"),
+  [
+    ([(i, (i + 1) % 6) for i in range(6)], 6, 3, 1.8),  # Cycle: 2 × (1 + 2) + 3 over 5 other nodes.
+    ([(i, i + 1) for i in range(4)], 5, 4, 2.0),  # Path: 2 × (4·1 + 3·2 + 2·3 + 1·4) / 20 ordered pairs.
+  ],
+  ids=["cycle", "path"],
+)
+def test_exact_path_statistics_are_the_known_values(edges, num_nodes, diameter, mean):
+  """With every node as a source the values are exact: the diameter and mean shortest path length of a cycle of 6
+  nodes (3, 1.8) and of a path of 5 nodes (4, 2.0), with edges given in one direction (read as undirected) and sources
+  searched in chunks smaller than their number."""
+  nodes = np.arange(num_nodes)
+  sources = structure.sample_sources(nodes, 0, np.random.default_rng(0))
+  with pytest.MonkeyPatch.context() as patch:
+    patch.setattr(structure, "SOURCES_PER_SEARCH", 2)
+    stats = structure.path_statistics(_chain(edges, num_nodes), nodes, sources)
+  assert stats["diameter"]["value"] == diameter and stats["diameter_exact"]["value"]
+  assert stats["sources"]["value"] == num_nodes
   path = stats["shortest_path_length"]
-  assert path["mean"] == pytest.approx(nx.average_shortest_path_length(graph)) == pytest.approx(1.8)
-  assert path["min"] == 1 and path["max"] == 3
+  assert path["mean"] == pytest.approx(mean) and path["min"] == 1 and path["max"] == diameter
 
 
 def test_sampled_diameter_is_a_two_sweep_lower_bound():
   """From one source at the end of a path graph's middle, the farthest node is an end, whose eccentricity is the
   diameter: the 2-sweep finds it although the source's own eccentricity is smaller."""
-  graph = nx.path_graph(11)
-  stats = structure.path_statistics(graph, list(range(11)), [5])
+  stats = structure.path_statistics(_chain([(i, i + 1) for i in range(10)], 11), np.arange(11), np.array([5]))
   assert stats["diameter"]["value"] == 10 and not stats["diameter_exact"]["value"]
   assert stats["shortest_path_length"]["max"] == 5
 
 
-def test_processor_statistics_per_component():
-  """Every component of more than one node gets its own path metrics (largest first); nodes without edges count as
-  isolated; one-way edges (the boundary of an open mesh) are counted."""
+def test_processor_statistics_measure_the_largest_component():
+  """Components count every node, and nodes without edges count as isolated; the path metrics are those of the
+  largest component only (the path, not the triangle); one-way edges (the boundary of an open mesh) are counted."""
   # A triangle (0-1-2) and a path (3-4-5-6), edges in both directions, and an isolated node 7.
   undirected = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 6)]
   senders, receivers = zip(*(undirected + [(b, a) for a, b in undirected]), strict=True)
@@ -212,20 +227,12 @@ def test_processor_statistics_per_component():
   stats = structure.processor_statistics(graph, 0, np.random.default_rng(0))
   assert stats["connected_components"]["value"] == 3 and stats["isolated_nodes"]["value"] == 1
   assert stats["edges_without_reverse"]["value"] == 0 and stats["density"]["value"] == pytest.approx(12 / 56)
-  components = stats["components"]["value"]
-  assert [c["nodes"]["value"] for c in components] == [4, 3]
-  assert [c["diameter"]["value"] for c in components] == [3, 1]
+  largest = stats["largest_component"]
+  assert largest["nodes"]["value"] == 4 and largest["diameter"]["value"] == 3
   # Degree 0: node 7; 1: the path's ends; 2: the triangle and the path's middle.
-  assert stats["out_degree"]["nodes_by_degree"] == [1, 2, 5]
-  assert stats["duplicate_edges"]["value"] == 0
-  duplicated = _graph((*senders, 0), (*receivers, 1), 8, 8, kind="processor")
-  assert graph_statistics_duplicates(duplicated) == 1
+  assert stats["out_degree"]["mean"] == pytest.approx(12 / 8) and stats["out_degree"]["min"] == 0
   one_way = _graph(senders[:-1], receivers[:-1], 8, 8, kind="processor")
   assert structure.processor_statistics(one_way, 0, np.random.default_rng(0))["edges_without_reverse"]["value"] == 1
-
-
-def graph_statistics_duplicates(graph) -> int:
-  return structure.processor_statistics(graph, 0, np.random.default_rng(0))["duplicate_edges"]["value"]
 
 
 def test_summary_tables_handle_graphs_without_paths_or_receivers():
@@ -234,7 +241,7 @@ def test_summary_tables_handle_graphs_without_paths_or_receivers():
   processor = _graph([], [], 3, 3, kind="processor")
   encoder = _graph([], [], 4, 0)
   processor_stats = structure.processor_statistics(processor, 0, np.random.default_rng(0))
-  assert processor_stats["components"]["value"] == []
+  assert processor_stats["largest_component"]["value"] is None
   stats: dict[str, Any] = {
     "g": {"kind": "processor", **processor_stats},
     "e": {"kind": "encoder", **structure.encoder_statistics(encoder)},
@@ -247,40 +254,35 @@ def test_summary_tables_handle_graphs_without_paths_or_receivers():
 
 
 def test_json_output_has_no_nan_or_infinity():
-  """JSON has no NaN or Infinity: they are written as null (e.g. the summary of no values, the aspect ratio of a
+  """JSON has no NaN or Infinity: they are written as null (e.g. the summary of no values, the edge ratio of a
   degenerate triangle), so strict parsers read the output."""
   value = {"a": float("nan"), "b": [1.0, float("inf"), {"c": -float("inf")}], "d": 2}
   assert cli.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
 
 
-def test_volume_length_histogram_counts_inverted_faces():
-  """The volume-length histogram spans [-1, 1], so inverted faces (negative values) are counted: its counts add up to
-  the faces."""
+def test_inverted_faces_are_counted():
+  """Faces whose vertex order makes their normal point to the Earth's centre are counted as inverted, and only
+  they."""
   mesh = icosahedral_mesh.get_multi_mesh_data(1).mesh_graph
   faces = np.asarray(mesh.faces).copy()
   faces[:3] = faces[:3, ::-1]  # Three inverted faces.
   flipped = dataclasses.replace(mesh, faces=faces)
-  triangles = geometry.triangle_statistics(flipped, 20)
-  assert triangles["inverted"]["value"] == 3
-  assert sum(triangles["volume_length"]["histogram"]["counts"]) == len(faces)
+  assert geometry.triangle_statistics(flipped)["inverted"]["value"] == 3
+  assert geometry.triangle_statistics(mesh)["inverted"]["value"] == 0
 
 
 def test_encoder_degrees_count_nodes_without_edges():
-  """Degrees include nodes without edges (zeros), so the mean is edges / nodes; the histogram counts nodes by degree."""
+  """Degrees include nodes without edges (zeros), so the mean is edges / nodes."""
   stats = structure.encoder_statistics(_graph([0, 0, 1], [2, 2, 2], 4, 3))
   out_degree, in_degree = stats["sender_out_degree"], stats["receiver_in_degree"]
-  assert out_degree["mean"] == pytest.approx(3 / 4) and out_degree["min"] == 0
-  assert out_degree["nodes_by_degree"] == [2, 1, 1]
+  assert out_degree["mean"] == pytest.approx(3 / 4) and out_degree["min"] == 0 and out_degree["max"] == 2
   assert in_degree["max"] == 3 and in_degree["p50"] == 0
 
 
-def test_decoder_checks_three_edges_per_receiver():
-  """A decoder sends exactly 3 edges to each receiver (the vertices of its face); a receiver with fewer is flagged."""
+def test_decoder_statistics_count_nodes_and_edges():
+  """A decoder reports its node sets and edges, from which the graphs table gives the edges per receiver."""
   stats = structure.decoder_statistics(_graph([0, 1, 2, 1, 2, 3], [0, 0, 0, 1, 1, 1], 4, 2, kind="decoder"))
-  assert stats["expected_edges"]["value"] == stats["edges"]["value"] == 6
-  assert stats["three_edges_per_receiver"]["value"]
-  stats = structure.decoder_statistics(_graph([0, 1, 2, 1, 2], [0, 0, 0, 1, 1], 4, 2, kind="decoder"))
-  assert not stats["three_edges_per_receiver"]["value"]
+  assert [stats[key]["value"] for key in ("sender_nodes", "receiver_nodes", "edges")] == [4, 2, 6]
 
 
 def test_coverage_counts_nodes_of_both_levels():
@@ -306,22 +308,22 @@ def test_geodesic_lengths_on_the_ellipsoid():
 
 
 def test_triangle_quality_of_equilateral_and_degenerate_triangles():
-  """An equilateral triangle scores 1 in every metric and has 60° angles; a sliver scores close to 0 (gamma,
-  volume-length) or large (aspect ratio); reversing the orientation (normal towards the Earth's centre) makes the
-  volume-length metric negative. `angle` has the three angles of every face."""
+  """An equilateral triangle scores 1 in gamma and edge ratio and has 60° angles; a sliver has gamma close to 0;
+  reversing the orientation (normal towards the Earth's centre) inverts a face without changing its metrics. `angle`
+  has the three angles of every face."""
   r = 6.4e6
   vertices = np.array([[r, 0, 0], [r, 1e3, 0], [r, 5e2, 5e2 * np.sqrt(3)], [r, 5e2, 1.0]])
   faces = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 1]])
   quality = geometry.triangle_quality(vertices, faces)
-  assert set(quality) == set(geometry.TRIANGLE_QUALITY)
-  for name in ("aspect_ratio", "gamma", "volume_length", "edge_ratio"):
+  assert set(quality) == {*geometry.TRIANGLE_QUALITY, "inverted"}
+  for name in ("gamma", "edge_ratio"):
     assert quality[name][0] == pytest.approx(1.0), name
   assert quality["min_angle"][0] == pytest.approx(60.0) and quality["max_angle"][0] == pytest.approx(60.0)
   assert quality["angle"].shape == (9,)
   np.testing.assert_allclose(quality["angle"].reshape(3, 3).sum(1), 180.0)
   assert quality["area_km2"][0] == pytest.approx(np.sqrt(3) / 4)
-  assert quality["gamma"][1] < 0.01 and quality["volume_length"][1] < 0.01 and quality["aspect_ratio"][1] > 100
-  assert quality["volume_length"][2] == pytest.approx(-1.0)
+  assert quality["gamma"][1] < 0.01 and quality["edge_ratio"][1] > 1.9
+  assert quality["inverted"].tolist() == [False, False, True] and quality["gamma"][2] == pytest.approx(1.0)
 
 
 def test_icosahedral_triangles_are_nearly_equilateral():
@@ -329,7 +331,7 @@ def test_icosahedral_triangles_are_nearly_equilateral():
   faces of a closed mesh are oriented outwards)."""
   mesh = icosahedral_mesh.get_multi_mesh_data(3).mesh_graph
   quality = geometry.triangle_quality(np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces))
-  assert quality["volume_length"].min() > 0.9
+  assert not quality["inverted"].any()
   assert quality["gamma"].min() > 0.9
   assert quality["min_angle"].min() > 45
 
@@ -373,7 +375,7 @@ def test_threshold_shares_poor_locations_and_targets():
   neighbour flattens its faces: the worst-gamma and smallest-angle targets fail, the faces count below the thresholds
   they cross, and each poor face is located once, none of them at the boundary. Targets come from the settings."""
   vertices, faces = _strip(6, 6)
-  stats = geometry.triangle_statistics(_mesh(vertices, faces), 20)
+  stats = geometry.triangle_statistics(_mesh(vertices, faces))
   assert stats["targets"]["passed"]["value"]
   assert stats["thresholds"]["gamma_below_0.8"]["count"] == 0
   assert stats["thresholds"]["min_angle_below_30"]["count"] == 0
@@ -381,7 +383,7 @@ def test_threshold_shares_poor_locations_and_targets():
   squeezed = vertices.copy()
   v = 2 + 2 * 7
   squeezed[v] = 0.98 * vertices[v + 8] + 0.02 * vertices[v]
-  stats = geometry.triangle_statistics(_mesh(squeezed, faces), 20)
+  stats = geometry.triangle_statistics(_mesh(squeezed, faces))
   targets = stats["targets"]
   assert not targets["passed"]["value"]
   assert not targets["min_gamma"]["passed"] and not targets["min_angle"]["passed"]
@@ -393,7 +395,7 @@ def test_threshold_shares_poor_locations_and_targets():
   assert located["touching_boundary"]["count"] == 0 and located["one_row_in"]["count"] > 0
   lenient = config.QualityTargetsConfig(min_gamma=0.0, max_percent_poor=100.0, min_angle=0.0)
   graph = _mesh(squeezed, faces)
-  assert geometry.triangle_statistics(graph, 20, lenient)["targets"]["passed"]["value"]
+  assert geometry.triangle_statistics(graph, lenient)["targets"]["passed"]["value"]
 
 
 def test_degenerate_and_inverted_faces_fail_the_targets():
@@ -402,7 +404,7 @@ def test_degenerate_and_inverted_faces_fail_the_targets():
   target of its own. A share limit of 100 % accepts a mesh whose faces are all poor."""
   vertices, faces = _strip(3, 3)
   degenerate = np.concatenate([faces, [[0, 0, 1]]])
-  stats = geometry.triangle_statistics(_mesh(vertices, degenerate), 20)
+  stats = geometry.triangle_statistics(_mesh(vertices, degenerate))
   targets = stats["targets"]
   assert not targets["min_gamma"]["passed"] and not targets["min_angle"]["passed"]
   assert np.isfinite(targets["min_gamma"]["value"]) and targets["min_gamma"]["value"] > 0.8
@@ -412,35 +414,33 @@ def test_degenerate_and_inverted_faces_fail_the_targets():
   assert stats["poor_faces"]["touching_boundary"]["count"] == 1
   inverted = faces.copy()
   inverted[4] = inverted[4, ::-1]
-  targets = geometry.triangle_statistics(_mesh(vertices, inverted), 20)["targets"]
+  targets = geometry.triangle_statistics(_mesh(vertices, inverted))["targets"]
   assert targets["no_inverted"]["value"] == 1 and not targets["no_inverted"]["passed"]
   assert not targets["passed"]["value"] and targets["min_gamma"]["passed"]
   # Flatten every cell: all faces poor, accepted only by a 100 % limit.
   flat = vertices * np.array([1.0, 1.0, 0.0]) + np.array([0.0, 0.0, 1.0]) * vertices[:, 2:] * 0.2
   lenient = config.QualityTargetsConfig(min_gamma=0.0, max_percent_poor=100.0, min_angle=0.0)
-  share = geometry.triangle_statistics(_mesh(flat, faces), 20, lenient)["targets"]["max_percent_poor"]
+  share = geometry.triangle_statistics(_mesh(flat, faces), lenient)["targets"]["max_percent_poor"]
   assert share["value"] == 100.0 and share["passed"]
 
 
 def test_small_components_are_listed_and_logged(caplog):
   """A lone triangle far from the main patch (an enclosed sea meshed as one element) is a component of one face: it is
-  listed with its position and logged as a warning; the patch itself is not."""
+  logged as a warning with its position; the patch itself is not."""
   vertices, faces = _strip(4, 4)
   lone = lat_lon_to_cartesian(np.array([43.0, 43.0, 43.9]), np.array([34.0, 35.0, 34.5]))
   vertices = np.concatenate([vertices, lone])
   faces = np.concatenate([faces, [[25, 26, 27]]])
   with caplog.at_level("WARNING"):
-    stats = geometry.triangle_statistics(_mesh(vertices, faces), 20, name="mesh_1")
-  (component,) = stats["small_components"]["value"]
-  assert component["faces"] == 1 and component["vertices"] == 3
-  assert component["lat"] == pytest.approx(43.3, abs=0.05) and component["lon"] == pytest.approx(34.5, abs=0.05)
+    geometry.triangle_statistics(_mesh(vertices, faces), name="mesh_1")
+  assert caplog.text.count("connected component") == 1
   assert "mesh_1: a connected component of 1 face(s) and 3 vertices at 43.30° N, 34.50° E" in caplog.text
   assert len(small_components(vertices, faces, 1000)) == 2
   # 0 turns the check off.
-  assert (
-    geometry.triangle_statistics(_mesh(vertices, faces), 20, small_component_max_faces=0)["small_components"]["value"]
-    == []
-  )
+  caplog.clear()
+  with caplog.at_level("WARNING"):
+    geometry.triangle_statistics(_mesh(vertices, faces), small_component_max_faces=0)
+  assert "connected component" not in caplog.text
 
 
 def test_positions_name_their_hemispheres():
@@ -461,7 +461,6 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
       "graph": str(graph_path),
       "message_passing_steps": [1],
       "num_sources": 8,
-      "length_bin_width_km": 100.0,
       "squashed": {"num_sources": 16, "max_steps_to_connect": 8},
       "basin_connections": [{"basin": "west", "ocean": "east"}],
     }
@@ -484,7 +483,6 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
     "Edge lengths",
     "Degrees",
     "Processors",
-    "Distances",
     "Coverage",
     "Squashed",
     "Basin connectivity",
@@ -509,13 +507,14 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
     assert _quantities(entry) == [], name
   processor = stats["graphs"]["mesh_0"]
   assert processor["nodes"]["value"] == 162 and processor["connected_components"]["value"] == 1
-  assert stats["graphs"]["mesh_0_to_grid"]["three_edges_per_receiver"]["value"]
+  assert (
+    processor["largest_component"]["nodes"]["value"] == 162 and processor["largest_component"]["sources"]["value"] == 8
+  )
   assert stats["coverage"][0]["lower_in_encoder"]["percent"] == 100.0
   assert stats["coverage"][0]["lower_in_decoder"]["percent"] == 100.0
-  assert sum(processor["edge_length_km"]["histogram"]["counts"]) == processor["edges"]["value"]
+  assert 0 < processor["edge_length_km"]["min"] <= processor["edge_length_km"]["max"]
   assert processor["triangles"]["inverted"]["value"] == 0
   assert processor["triangles"]["targets"]["passed"]["value"]
-  assert processor["triangles"]["small_components"]["value"] == []
   assert stats["squashed"]["message_passing_steps"]["value"] == [1] and stats["squashed"]["out_degree"]["max"] > 0
   assert stats["settings"]["graph"] == str(graph_path) and stats["radius_query_fraction_edge_length"] == 0.6
   (halves,) = stats["basin_connections"]
@@ -683,7 +682,7 @@ def test_sampled_horizon_weights_senders_by_their_out_degree():
   nodes = np.arange(built[0].sender_nodes.size)
   exact = squashed.squashed_statistics(built, [2], nodes, 10_000, 64, np.random.default_rng(0))
   sampled = squashed.squashed_statistics(built, [2], nodes, 8, 64, np.random.default_rng(0))
-  assert sampled["measured_edges"]["value"] < exact["measured_edges"]["value"]
+  assert exact["out_degree"]["max"] > 8  # Some senders have more edges than the 8 measured.
   assert sampled["horizon_km"]["mean"] == pytest.approx(exact["horizon_km"]["mean"], rel=0.05)
 
 
@@ -694,22 +693,6 @@ def test_weighted_summary_counts_each_value_by_its_weight():
   for key in ("mean", "std", "min", "p50", "max"):
     assert weighted[key] == pytest.approx(repeated[key])
   assert np.isnan(quantities.weighted_summarize(np.array([]), np.array([]))["mean"])
-
-
-def test_distances_compare_paths_along_the_mesh_with_geodesics():
-  """Along a chain of nodes on the equator (a geodesic) the path along the mesh equals the geodesic distance (detour
-  1); a node moved off the equator lengthens the path through it, so the detour exceeds 1."""
-
-  def chain(lat):
-    nodes = graphs.NodeSet("mesh_0", np.array(lat, dtype=float), np.array([0.0, 10.0, 20.0]))
-    return graphs.Graph("mesh_0", "processor", np.array([0, 1, 1, 2]), np.array([1, 0, 2, 1]), nodes, nodes)
-
-  straight = structure.distance_statistics(chain([0, 0, 0]), [0, 1, 2], [0, 1, 2])
-  assert straight["detour"]["max"] == pytest.approx(1.0)
-  assert straight["geodesic_distance_km"]["max"] == pytest.approx(2 * 1113.19, rel=1e-4)
-  bent = structure.distance_statistics(chain([0, 10, 0]), [0, 1, 2], [0])
-  assert bent["detour"]["max"] > 1.1
-  assert bent["path_length_km"]["max"] > bent["geodesic_distance_km"]["max"]
 
 
 def test_regions_are_the_nodes_inside_their_polygons():
@@ -725,8 +708,8 @@ def test_regions_are_the_nodes_inside_their_polygons():
 
 @pytest.mark.parametrize(("splits", "steps"), [((2,), [1]), ((2, 1), [1, 1])])
 def test_basin_connectivity_matches_the_matrix_product(splits, steps):
-  """The shares of each region's nodes linked to the other equal those of the squashed adjacency (dense matrix
-  product), and the fewest steps that connect the regions are the smallest n whose adjacency with n steps on every
+  """The shares of each region's nodes whose input reaches the other equal those of the squashed adjacency (dense
+  matrix product), and the fewest steps that connect the regions are the smallest n whose adjacency with n steps on every
   mesh links them, in each direction; regions too far apart for the largest number of steps tried give None."""
   grid = _grid()
   built = _built([icosahedral_mesh.get_multi_mesh_data(s) for s in splits], grid, 0.6)
@@ -736,9 +719,7 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
   stats = squashed.basin_connectivity(built, steps, "south", basin, "north", ocean, max_steps=8)
   adjacency = _reach_matrix(built, steps)  # Receivers × senders.
   assert stats["basin_nodes_reaching_ocean"]["count"] == adjacency[np.ix_(ocean, basin)].any(axis=0).sum()
-  assert stats["ocean_nodes_reached_from_basin"]["count"] == adjacency[np.ix_(ocean, basin)].any(axis=1).sum()
   assert stats["ocean_nodes_reaching_basin"]["count"] == adjacency[np.ix_(basin, ocean)].any(axis=0).sum()
-  assert stats["basin_nodes_reached_from_ocean"]["count"] == adjacency[np.ix_(basin, ocean)].any(axis=1).sum()
 
   def fewest(sources, targets):
     for n in range(9):
@@ -756,14 +737,14 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
 
 def test_nodes_in_both_regions_count_for_the_basin():
   """Regions that overlap (polygons meeting at a strait) would be linked with no step: the shared nodes count for the
-  basin only, so the ocean is the rest of its region, and the overlap is reported."""
+  basin only, so the ocean is the rest of its region."""
   built = _built([icosahedral_mesh.get_multi_mesh_data(2)], _grid(), 0.6)
   nodes = built[0].sender_nodes
   basin = nodes.lat < -50
   ocean = (nodes.lat < -50) & (nodes.lon < 100) | (nodes.lat > 40)
   overlapping = squashed.basin_connectivity(built, [1], "south", basin, "ocean", ocean, max_steps=8)
   separate = squashed.basin_connectivity(built, [1], "south", basin, "ocean", ocean & ~basin, max_steps=8)
-  assert overlapping["shared_nodes"]["value"] == (basin & ocean).sum() > 0
+  assert (basin & ocean).any()
   assert overlapping["ocean_nodes"]["value"] == (ocean & ~basin).sum()
   for key in ("steps_basin_to_ocean", "steps_ocean_to_basin", "basin_nodes_reaching_ocean"):
     assert overlapping[key] == separate[key]
@@ -800,16 +781,6 @@ def test_compute_rejects_connections_without_regions():
   settings = _config([1], basin_connections=[{"basin": "a", "ocean": "b"}])
   with pytest.raises(ValueError, match="undefined regions"):
     cli.compute(model_graphs.build(meshes, _grid(), 0.6), settings)
-
-
-def test_distances_use_at_most_max_distance_sources():
-  """In exact mode every node is a path source, but the distances in km (arrays of sources × nodes) come from at most
-  MAX_DISTANCE_SOURCES of them, so their memory stays linear in the nodes."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(2)], _grid(), 0.6)
-  processor = next(g for g in built if g.kind == "processor")
-  (component,) = structure.processor_statistics(processor, 0, np.random.default_rng(0))["components"]["value"]
-  assert component["sources"]["value"] == processor.sender_nodes.size == 162
-  assert component["distance_sources"]["value"] == structure.MAX_DISTANCE_SOURCES == 64
 
 
 def test_regions_across_the_antimeridian():
@@ -877,4 +848,4 @@ def test_shipped_settings_are_valid():
   directory = pathlib.Path(__file__).parents[1] / "configs" / "analysis"
   settings, regions_read = cli.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
   assert settings.message_passing_steps == [16] and str(settings.graph) == "/data/geometry/uniform_50km.nc"
-  assert len(settings.basin_connections) == 30 and len(regions_read.regions) == 42
+  assert len(settings.basin_connections) == 11 and len(regions_read.regions) == 18

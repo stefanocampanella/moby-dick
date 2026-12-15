@@ -14,17 +14,13 @@
 # limitations under the License.
 """`compute` (all statistics of a model's graphs) and the command moby-dick graph-statistics."""
 
-import contextlib
 import json
 import logging
 import math
 import pathlib
-import time
-from collections.abc import Generator
 from typing import Any
 
 import click
-import networkx as nx
 import numpy as np
 from rich.console import Console
 
@@ -33,7 +29,7 @@ from mobydick.graph_file import read_graph_file
 from mobydick.graph_statistics import geometry, regions, squashed, structure
 from mobydick.graph_statistics.config import GraphStatisticsConfig, RegionsConfig, undefined_regions
 from mobydick.graph_statistics.graphs import Graph, graph_list
-from mobydick.graph_statistics.quantities import described, histogram, summarize
+from mobydick.graph_statistics.quantities import described, summarize
 from mobydick.graph_statistics.report import print_summary
 from mobydick.model_graphs import ModelGraphs
 
@@ -52,15 +48,6 @@ def finite_or_null(value: Any) -> Any:
   return value
 
 
-@contextlib.contextmanager
-def _timed(message: str) -> Generator[None]:
-  """Logs `message` with the time the block took: the log has sizes and timings only, the results go to stdout and
-  the JSON."""
-  start = time.perf_counter()
-  yield
-  logger.info(f"{message} in {time.perf_counter() - start:.1f} s")
-
-
 def read_settings(config_path: pathlib.Path, regions_path: pathlib.Path) -> tuple[GraphStatisticsConfig, RegionsConfig]:
   """The settings and the regions, checking that every basin connection names regions of the regions file."""
   config = cli_utils.read_configs(config_path, schema=GraphStatisticsConfig)
@@ -72,7 +59,7 @@ def read_settings(config_path: pathlib.Path, regions_path: pathlib.Path) -> tupl
 
 def graph_statistics(graph: Graph, config: GraphStatisticsConfig, rng: np.random.Generator) -> dict[str, Any]:
   """The statistics of one graph: those of its kind (`structure`, plus the triangle quality of a processor's mesh),
-  and the geodesic edge lengths with their histogram."""
+  and the geodesic edge lengths."""
   stats: dict[str, Any] = {
     "kind": graph.kind,
     "senders": graph.sender_nodes.name,
@@ -86,14 +73,10 @@ def graph_statistics(graph: Graph, config: GraphStatisticsConfig, rng: np.random
     assert graph.mesh is not None
     stats.update(structure.processor_statistics(graph, config.num_sources, rng))
     stats["triangles"] = geometry.triangle_statistics(
-      graph.mesh, config.quality_bins, config.quality_targets, config.small_component_max_faces, graph.name
+      graph.mesh, config.quality_targets, config.small_component_max_faces, graph.name
     )
-  lengths = geometry.edge_lengths_km(graph)
-  # Bins of `length_bin_width_km` from 0 to past the longest edge.
-  width = config.length_bin_width_km
-  bins = np.arange(0.0, (np.floor(lengths.max(initial=0.0) / width) + 1) * width + width / 2, width)
   stats["edge_length_km"] = described(
-    "Geodesic edge lengths on the WGS84 ellipsoid (km)", {**summarize(lengths), "histogram": histogram(lengths, bins)}
+    "Geodesic edge lengths on the WGS84 ellipsoid (km)", summarize(geometry.edge_lengths_km(graph))
   )
   return stats
 
@@ -116,8 +99,7 @@ def compute(
   rng = np.random.default_rng(config.seed)
   results: dict[str, Any] = {"graphs": {}, "coverage": []}
   for graph in graphs:
-    with _timed(f"{graph.name}: statistics of the {graph.kind} ({len(graph.senders):,} edges)"):
-      results["graphs"][graph.name] = graph_statistics(graph, config, rng)
+    results["graphs"][graph.name] = graph_statistics(graph, config, rng)
   # Each encoder lower -> upper has a decoder upper -> lower.
   decoders = {(g.receiver_nodes.name, g.sender_nodes.name): g for g in graphs if g.kind == "decoder"}
   for encoder in (g for g in graphs if g.kind == "encoder"):
@@ -130,30 +112,26 @@ def compute(
   steps = list(config.message_passing_steps)
   # The sparse matrices of every graph, built once for the squashed graph and the basins.
   operations = squashed.graph_operations(graphs)
-  with _timed(f"Squashed grid-to-grid graph with {steps} steps, from {len(sampled):,} grid nodes"):
-    results["squashed"] = squashed.squashed_statistics(
-      graphs, steps, sampled, config.squashed.max_targets, config.squashed.batch_size, squashed_rng, operations
-    )
+  results["squashed"] = squashed.squashed_statistics(
+    graphs, steps, sampled, config.squashed.max_targets, config.squashed.batch_size, squashed_rng, operations
+  )
   grid_nodes = graphs[0].sender_nodes
   polygons = regions_config.polygons()
   results["basin_connections"] = []
   for connection in config.basin_connections:
     basin, ocean = (regions.in_region(grid_nodes, polygons[name]) for name in (connection.basin, connection.ocean))
-    with _timed(
-      f"Connectivity of {connection.basin} and {connection.ocean} ({basin.sum():,} and {ocean.sum():,} nodes)"
-    ):
-      results["basin_connections"].append(
-        squashed.basin_connectivity(
-          graphs,
-          steps,
-          connection.basin,
-          basin,
-          connection.ocean,
-          ocean,
-          config.squashed.max_steps_to_connect,
-          operations,
-        )
+    results["basin_connections"].append(
+      squashed.basin_connectivity(
+        graphs,
+        steps,
+        connection.basin,
+        basin,
+        connection.ocean,
+        ocean,
+        config.squashed.max_steps_to_connect,
+        operations,
       )
+    )
   return results
 
 
@@ -172,17 +150,14 @@ def graph_statistics_command(
 ):
   """Statistics of the graphs of the model described by CONFIG_PATH: its graph file (written by moby-dick
   make-ocean-mesh or make-icosahedral-mesh: grid, meshes and graphs) with the message passing steps of each mesh, and
-  the settings of the statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name. Prints a summary
-  and writes every value, with its description, to OUTPUT_PATH (JSON). The environment variable
-  NETWORKX_BACKEND_PRIORITY selects a networkx backend for the path metrics (e.g. cugraph, with the graph-gpu
-  extra)."""
+  the settings of the statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name.
+  Prints summary tables and writes their values, with descriptions, to OUTPUT_PATH (JSON)."""
   cli_utils.configure_logging(log_level)
   config, regions_config = read_settings(config_path, regions_path)
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
-  logger.info(f"Using settings: {config!r}, networkx backend priority {nx.config.backend_priority}")
-  with _timed(f"Read the graphs of {config.graph}"):
-    model_graphs = read_graph_file(config.graph)
+  logger.info(f"Using settings: {config!r}")
+  model_graphs = read_graph_file(config.graph)
   results = compute(model_graphs, config, regions_config)
   # The JSON first: the results are kept even if printing fails.
   output_path.parent.mkdir(parents=True, exist_ok=True)

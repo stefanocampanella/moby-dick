@@ -24,7 +24,6 @@ from pydantic import (
   ConfigDict,
   Field,
   NonNegativeInt,
-  PositiveFloat,
   PositiveInt,
   field_validator,
   model_validator,
@@ -146,16 +145,10 @@ class GraphStatisticsConfig(BaseModel):
   )
   num_sources: NonNegativeInt = Field(
     default=32,
-    description="Nodes per connected component from which the shortest paths are computed (0: all nodes, exact, "
-    "one breadth-first search per node)",
+    description="Nodes of each processor's largest connected component from which the shortest paths are computed "
+    "(0: all nodes, exact, one breadth-first search per node)",
   )
   seed: int = Field(default=0, description="Seed of the sampled nodes")
-  length_bin_width_km: PositiveFloat = Field(default=5.0, description="Width of the edge length histogram bins")
-  quality_bins: PositiveInt = Field(
-    default=20,
-    description="Bins of the triangle quality histograms per unit (gamma over [0, 1], volume-length over [-1, 1] "
-    "with twice as many, angles over [0°, 180°])",
-  )
   quality_targets: QualityTargetsConfig = Field(
     default_factory=QualityTargetsConfig, description="Quality targets of the processor meshes' triangles"
   )
