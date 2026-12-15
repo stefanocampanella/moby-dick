@@ -51,16 +51,15 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   on: encoders grid → mesh 0
   and mesh i−1 → mesh i, processors, decoders mesh i → mesh i−1 and mesh 0 → grid (mesh-to-mesh graphs follow the
   grid's rules until hierarchical models define theirs). Every graph: nodes, edges, geodesic edge lengths; encoders:
-  degrees; decoders: the 3-edges-per-receiver check; processors: degrees, density, one-way edges, connected
-  components with, per component, the diameter (2-sweep lower bound) and shortest path lengths from `num_sources`
-  sampled nodes (0 = exact), from the same sources the geodesic distances and the path lengths along the mesh in km
-  (scipy Dijkstra) and their ratio (detour), and triangle quality (aspect ratio, `gamma` = 2 × inradius /
-  circumradius as in gmsh and seamsh's tests, `radius_ratio` until 27 Nov 2026, volume-length, angles, edge ratio),
-  with the shares of faces beyond thresholds (gamma < 0.5 and < 0.8, smallest angle < 15° and < 30°, largest > 90°),
-  where the faces with gamma < 0.8 are (touching the boundary, one row in, deeper), pass/fail against
-  `[quality_targets]` (agreed 12 Nov 2026 for 25–400 km: worst gamma ≥ 0.4, under 1 % of faces below 0.8, smallest
-  angle ≥ 15°; the degree-6 target was dropped as too strict), and the components of at most
-  `small_component_max_faces` faces, each logged as a warning (an enclosed sea meshed as one triangle);
+  degrees; processors: degrees, density, one-way edges, connected components and isolated nodes (scipy `csgraph`),
+  and in the largest component the diameter (2-sweep lower bound) and shortest path lengths in hops from
+  `num_sources` sampled nodes (0 = exact; breadth-first searches in chunks of 64 sources), and triangle quality (area,
+  `gamma` = 2 × inradius / circumradius as in gmsh and seamsh's tests, angles, edge ratio, inverted faces), with the
+  shares of faces beyond thresholds (gamma < 0.5 and < 0.8, smallest angle < 15° and < 30°, largest > 90°), where the
+  faces with gamma < 0.8 are (touching the boundary, one row in, deeper), pass/fail against `[quality_targets]`
+  (agreed 12 Nov 2026 for 25–400 km: worst gamma ≥ 0.4, under 1 % of faces below 0.8, smallest angle ≥ 15°; the
+  degree-6 target was dropped as too strict), and a warning in the log for each component of at most
+  `small_component_max_faces` faces (an enclosed sea meshed as one triangle);
   coverage of each pair of levels; the squashed grid-to-grid graph (`[squashed]`; i → j when the input at i reaches
   the output at j through encoders, steps and decoders; a hierarchy is a V-cycle, as the planned hierarchical
   processor: steps on each mesh on the way down, then each decoder ORs the coarser result into the finer mesh's state
@@ -73,19 +72,21 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   connectivity (`[[basin_connections]]` of the settings, basin and nearby ocean by name, nodes in both counting for
   the basin; the regions are in REGIONS.toml, `configs/analysis/ocean_regions.toml`, `RegionsConfig`: `[[regions]]`
   with a name and a list of polygons of (longitude, latitude) vertices each, longitudes in [-180, 360] so that a region
-  may cross the antimeridian, CC BY-NC-SA 4.0 as partly based on IHO
-  data; the command checks that every connection names regions of it): exact shares of each region's nodes linked to the other, from one column per region marking all its
-  nodes, and the fewest steps on every mesh linking them, by bisection up to `max_steps_to_connect`). Prints rich tables to stdout and writes every quantity with a description to the
-  JSON; the log has only sizes and timings. networkx runs only the processors' path metrics: 28 s (120 km) to 147 s
-  (25 km) per mesh on a login node; all statistics of a mesh, squashed graphs (1,024 grid nodes, 8 and 16 steps)
-  included: 53 s (200 km) to 6.7 min (25 km) on a booster node. networkx's `NETWORKX_BACKEND_PRIORITY=cugraph` would run them on the GPU with
-  nx-cugraph (`pip install .[graph-gpu]`, 3.2 GB with its dependencies; not in the image, untested).
+  may cross the antimeridian, CC BY-NC-SA 4.0 as partly based on IHO data; the command checks that every connection
+  names regions of it): exact shares of each region's nodes whose input reaches the other, from one column per region
+  marking all its nodes, and the fewest steps on every mesh linking them, by bisection up to `max_steps_to_connect`.
+  Prints rich tables to stdout and writes the same values, each with a description, to the JSON (with the settings).
+  Simplified on 15 Dec 2026: networkx (and the `graph-gpu` extra with nx-cugraph) removed from the project; dropped
+  the distances in km along the mesh, the geodesic distances and the detour, the path metrics of components other
+  than the largest, aspect ratio and volume-length, the histograms, the per-degree node counts, the decoder's
+  3-edges check, duplicate edges, the timings in the log, and 19 of the 30 basin connections (with their regions).
+  The 50/120/300 km hierarchy × [16, 16, 16] takes 31 s on the laptop (56 s before), 1.4 GB, a 44 KB JSON (160 KB).
   - **Path metrics scale with the mesh** (11 Nov 2026, all uniform meshes, 32 sources): the mean shortest path is
     L = 0.517 · N^0.504 hops (N nodes, within 2.3 % on every mesh), i.e. L × median edge length ≈ 11,400–11,900 km at
     every resolution (13 Nov 2026: that is the length of the paths along the mesh, 11,230–12,000 km, not the
     distance between the points: the mean geodesic distance between two ocean nodes is 9,880–10,030 km on every
     uniform mesh, πR/2 = 10,008 km as on a whole sphere; mean detour 1.14–1.22, median 1.06–1.09, from the zig-zag
-    along edges and paths around continents); diameter ≥ 1.37 · N^0.49 (233 hops at 120 km, 515 at 50 km, 1,034 at 25 km). Average
+    along edges and paths around continents; distances in km and the detour are no longer computed since 15 Dec 2026); diameter ≥ 1.37 · N^0.49 (233 hops at 120 km, 515 at 50 km, 1,034 at 25 km). Average
     betweenness is exactly (L − 1)/(N − 2) and closeness ≈ 1/L (checked with exact networkx values on small
     meshes), so both scale as N^−0.5 and were dropped. The icosahedral M6 multi-mesh: L = 7.8, diameter ≥ 14.
   - **Horizon of the squashed graph** (13 Nov 2026, job 2881277, `docs/jupiter-hackathon/results/graph_horizon-2026-11-13`):
@@ -107,7 +108,11 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
     https://claude.ai/artifact/CTpqbrKCmtQkMzpuiKjgnq. Lake Maracaibo (2 grid points) and the Gulf of Corinth (8) are
     outside the mesh domain (no encoder edges, decoded from the neighbouring gulf); Gulf of Boothia–Foxe Basin needs
     62 steps at 50 km (Fury and Hecla Strait closed, path round Baffin Island); Indonesian seas–Pacific 12, Baffin
-    Bay–Labrador Sea 20; most other new pairs meet at wide openings (0 steps).
+    Bay–Labrador Sea 20; most other new pairs meet at wide openings (0 steps). Since 15 Dec 2026, 11 connections
+    remain: Mediterranean, Black Sea–Aegean, Red Sea, Persian Gulf, Baltic, Hudson Bay–Labrador Sea, Baffin
+    Bay–Labrador Sea, Indonesian seas–Pacific, Gulf of Boothia–Baffin Bay and –Foxe Basin, Foxe Basin–Hudson Strait
+    (dropped: those outside the mesh domain, those meeting at wide openings in 0–1 steps on every mesh, and the
+    Marmara and Azov pairs, which Black Sea–Aegean covers).
 - Training run on JUPITER: `sbatch [--account=… --nodes=N] clusters/jupiter/slurm/train.slurm [--env-file F]
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
   (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
@@ -779,7 +784,6 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       exception; Spack's and Ubuntu's readline (GPL-3.0) are not linked by GDAL; OpenCASCADE (with gmsh) LGPL-2.1.
     - The base image `nvcr.io/nvidia/jax` is governed by the NVIDIA Software License Agreement and Product-Specific
       Terms for AI Products (`/workspace/license.txt`): check them before sharing `moby-dick.sif` outside the project.
-      The `graph-gpu` extra (nx-cugraph, Apache-2.0) pulls proprietary CUDA libraries.
     - `configs/analysis/ocean_regions.toml` (all ocean regions of graph-statistics, passed to the command as an
       argument) is partly adapted from the IHO Sea Areas v3 (Flanders Marine Institute 2018,
       https://doi.org/10.14284/323, CC BY-NC-SA 4.0), so the whole file is CC BY-NC-SA 4.0 (non-commercial,
