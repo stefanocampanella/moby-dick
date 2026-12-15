@@ -55,7 +55,7 @@ def _grid() -> Grid:
 
 @pytest.fixture(scope="module")
 def hierarchy() -> ModelGraphs:
-  return model_graphs.build([_ocean_like(2), _ocean_like(1)], _grid(), 0.6)
+  return model_graphs.build([_ocean_like(2), _ocean_like(1)], _grid(), 0.6, 1.5)
 
 
 def _assert_same_bipartite(got: Bipartite, want: Bipartite) -> None:
@@ -77,6 +77,7 @@ def test_the_graphs_read_back_as_written(hierarchy, tmp_path):
   graph_file.write_graph_file(path, hierarchy, fields)
   read = graph_file.read_graph_file(path)
   assert read.num_levels == 2 and read.radius_query_fraction_edge_length == 0.6
+  assert read.decoder_circumradius_factor == 1.5
   for got, want in zip(read.grid, hierarchy.grid, strict=True):
     np.testing.assert_array_equal(got, want)
   assert read.grid.mask.dtype == bool and read.grid.lat.dtype == np.float32
@@ -118,7 +119,7 @@ def test_one_group_per_node_set_and_graph(hierarchy, tmp_path):
 def test_empty_graphs_are_written(tmp_path):
   """A graph without edges (e.g. an encoder whose mesh is far from every grid node) is written and read back."""
   mesh = icosahedral_mesh.get_multi_mesh_data(1)
-  graphs = model_graphs.build([mesh], _grid(), 0.6)
+  graphs = model_graphs.build([mesh], _grid(), 0.6, 1.5)
   empty = Bipartite(senders=np.zeros(0, np.int64), receivers=np.zeros(0, np.int64))
   graphs = dataclasses.replace(graphs, encoders=[empty])
   path = tmp_path / "graphs.nc"
@@ -131,32 +132,44 @@ def test_empty_graphs_are_written(tmp_path):
   [
     ("encoder_sender", "grid -> mesh0 graph has senders outside the 5 nodes of grid"),
     ("decoder_receiver", "mesh0 -> grid graph has receivers outside"),
-    ("missing_receiver", "decoder reaches 4 of the 5 nodes of grid"),
     ("mask_shape", "grid mask has shape"),
   ],
 )
 def test_graphs_that_do_not_fit_their_nodes_are_refused(change, message):
   """Graphs whose indices leave their node sets (a stale or edited file, edges built for another mask) are refused
-  when built or read, as the model would clamp or drop such indices without an error; so are a decoder that leaves a
-  node without edges (it would never be predicted) and a mask that is not (lat, lon)."""
+  when built or read, as the model would clamp or drop such indices without an error; so is a mask that is not
+  (lat, lon)."""
   grid = Grid(lat=np.array([0.0, 10.0]), lon=np.array([0.0, 40.0, 80.0]), mask=np.array([[1, 1, 1], [1, 1, 0]], bool))
-  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6)
+  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6, 1.5)
   encoder, decoder = graphs.encoders[0], graphs.decoders[0]
   assert decoder.weights is not None
   changes = {
     "encoder_sender": {"encoders": [Bipartite(encoder.senders + 5, encoder.receivers)]},
     "decoder_receiver": {"decoders": [Bipartite(decoder.senders, decoder.receivers + 1, decoder.weights)]},
-    "missing_receiver": {"decoders": [Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])]},
     "mask_shape": {"grid": Grid(lat=grid.lat, lon=grid.lon, mask=grid.mask.T)},
   }
   with pytest.raises(ValueError, match=message):
     dataclasses.replace(graphs, **changes[change])
 
 
+def test_decoders_may_leave_nodes_out(tmp_path):
+  """A decoder that gives some nodes no edges (too far from the mesh, `model_graphs.decoder`) is accepted and written
+  as it is."""
+  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], _grid(), 0.6, 1.5)
+  decoder = graphs.decoders[0]
+  assert decoder.weights is not None
+  partial = Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
+  path = tmp_path / "graphs.nc"
+  graph_file.write_graph_file(path, dataclasses.replace(graphs, decoders=[partial]))
+  np.testing.assert_array_equal(graph_file.read_graph_file(path).decoders[0].receivers, partial.receivers)
+
+
 def test_only_earth_centred_metres_are_written(tmp_path):
   """Graph files hold WGS84 Earth-centred coordinates in metres (the graphs are built in them): a mesh on the unit
   sphere is refused."""
   graph = icosahedral_mesh.get_multi_mesh_graph(1, crs=cartesian_unit_sphere_crs)
-  graphs = model_graphs.build([MeshData(mesh_graph=graph, mesh_size=None, description=[], license=[])], _grid(), 0.6)
+  graphs = model_graphs.build(
+    [MeshData(mesh_graph=graph, mesh_size=None, description=[], license=[])], _grid(), 0.6, 1.5
+  )
   with pytest.raises(ValueError, match="Earth-centred WGS84"):
     graph_file.write_graph_file(tmp_path / "unit.nc", graphs)

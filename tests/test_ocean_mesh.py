@@ -48,7 +48,7 @@ COAST_LATITUDE = -70.0
 
 def _graph_table(directory: pathlib.Path) -> str:
   """The [graph] settings of the test configs: the mask the coastline fixtures copy into their directory."""
-  return f'[graph]\nmask = "{directory / "mask"}"\nradius_query_fraction_edge_length = 0.6\n'
+  return f'[graph]\nmask = "{directory / "mask"}"\nradius_query_fraction_edge_length = 0.6\ndecoder_circumradius_factor = 1.5\n'
 
 
 def read_mesh(path: pathlib.Path, level: int = 0) -> MeshData:
@@ -358,7 +358,8 @@ def _hierarchy_config(coastline: pathlib.Path, levels: list[tuple[str, float, fl
 def test_one_config_makes_a_hierarchy(channel_coastline):
   """A config with levels makes every mesh from one coastline and writes them, with the links, to one file: the fine
   level keeps the channel open (one connected ocean), the coarse one coarsens the coastline at its own size, so the
-  sea is a piece of its own, kept by its seed; with --msh each level gets a gmsh file."""
+  sea is a piece of its own, kept by its seed, and the channel's fine vertices are not decoded from it; with --msh each
+  level gets a gmsh file."""
   config = _hierarchy_config(
     channel_coastline,
     [("fine", 200_000.0, 300_000.0, "[[90.0, 0.0]]"), ("coarse", 400_000.0, 800_000.0, "[[90.0, 0.0], [0.0, 20.0]]")],
@@ -373,10 +374,13 @@ def test_one_config_makes_a_hierarchy(channel_coastline):
   assert face_components(fine.faces, len(fine.vertices))[0] == 1
   assert face_components(coarse.faces, len(coarse.vertices))[0] == 2
   assert len(fine.vertices) > len(coarse.vertices)
-  # The coarse mesh decodes to every fine vertex, 3 edges each, with weights summing to 1.
+  # The coarse mesh decodes to the fine vertices, 3 edges each, with weights summing to 1, except the few in the channel
+  # that the coarse mesh closes (too far from its faces).
   decoder = graphs.decoders[1]
   assert decoder.weights is not None and np.allclose(decoder.weights.reshape(-1, 3).sum(axis=1), 1.0)
-  np.testing.assert_array_equal(decoder.receivers, np.repeat(np.arange(len(fine.vertices)), 3))
+  decoded = decoder.receivers[::3]
+  np.testing.assert_array_equal(decoder.receivers, np.repeat(decoded, 3))
+  assert np.all(np.diff(decoded) > 0) and 0 < len(fine.vertices) - len(decoded) < 0.05 * len(fine.vertices)
   assert decoder.senders.max() < len(coarse.vertices)
   assert sorted(path.name for path in channel_coastline.glob("hierarchy_level*.msh")) == [
     "hierarchy_level0.msh",

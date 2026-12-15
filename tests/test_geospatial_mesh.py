@@ -38,7 +38,7 @@ def _write_config(tmp_path: pathlib.Path, mask_path: str, extra: str = "") -> pa
   path.write_text(
     f'description = "A test mesh"\nlicense = "A test license"\nsplits = {SPLITS}\n'
     + extra
-    + f'[graph]\nmask = "{mask_path}"\nradius_query_fraction_edge_length = 0.6\n'
+    + f'[graph]\nmask = "{mask_path}"\nradius_query_fraction_edge_length = 0.6\ndecoder_circumradius_factor = 1.5\n'
   )
   return path
 

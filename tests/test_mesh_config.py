@@ -30,7 +30,7 @@ from mobydick.mesh_config import (
 
 MESH_CONFIGS = pathlib.Path(__file__).parents[1] / "configs" / "mesh"
 UNIFORM_COARSENING = {"name": "uniform", "value": 200_000.0}
-GRAPH = {"mask": "/data/mask", "radius_query_fraction_edge_length": 0.6}
+GRAPH = {"mask": "/data/mask", "radius_query_fraction_edge_length": 0.6, "decoder_circumradius_factor": 1.5}
 MINIMAL = {
   "graph": GRAPH,
   "domain": {"filepath": "coast.shp"},

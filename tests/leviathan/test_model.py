@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from mobydick import icosahedral_mesh, model_graphs
+from mobydick import icosahedral_mesh, model_graphs, xarray_jax
 from mobydick.dataloader_utils import Grid
 from mobydick.leviathan.model import Leviathan, TaskConfig, _check_rollout_inputs
 
@@ -85,7 +85,9 @@ def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
 def test_a_hierarchy_is_refused(tiny_model):
   """Leviathan has one processor: graphs of several meshes (a hierarchy) are refused rather than run on the finest."""
   meshes = [icosahedral_mesh.get_multi_mesh_data(splits) for splits in (2, 1)]
-  graphs = model_graphs.build(meshes, Grid(lat=tiny_model.lat, lon=tiny_model.lon, mask=tiny_model.mask.values), 0.6)
+  graphs = model_graphs.build(
+    meshes, Grid(lat=tiny_model.lat, lon=tiny_model.lon, mask=tiny_model.mask.values), 0.6, 1.5
+  )
 
   def build():
     Leviathan(_model_config=tiny_model.model_config, _task_config=tiny_model.task, _graphs=graphs)
@@ -112,6 +114,39 @@ def test_forcings_without_grid_dimensions(tiny_model):
   params = transformed.init(jax.random.key(0), inputs, targets, forcings)
   predictions = transformed.apply(params, None, inputs, targets, forcings)
   assert predictions["zos"].shape == targets["zos"].shape
+
+
+def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
+  """A grid node that the decoder leaves out (too far from the mesh) still gets a finite prediction, from the update of
+  its own state, and the other nodes are predicted as before."""
+  inputs, targets, forcings = tiny_model.batch
+  graphs = tiny_model.graphs()
+  decoder = graphs.decoders[0]
+  assert decoder.weights is not None
+  partial = model_graphs.Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
+
+  def predict(inputs, targets, forcings, decoder):
+    model = Leviathan(
+      _model_config=tiny_model.model_config,
+      _task_config=tiny_model.task,
+      _graphs=dataclasses.replace(graphs, decoders=[decoder]),
+    )
+    return model(inputs, targets, forcings)
+
+  full = hk.transform(lambda i, t, f: predict(i, t, f, decoder))
+  params = full.init(jax.random.key(0), inputs, targets, forcings)
+  partial_predictions = hk.transform(lambda i, t, f: predict(i, t, f, partial)).apply(
+    params, None, inputs, targets, forcings
+  )
+  full_predictions = np.asarray(xarray_jax.unwrap_data(full.apply(params, None, inputs, targets, forcings)["zos"]))
+  partial_zos = np.asarray(xarray_jax.unwrap_data(partial_predictions["zos"]))
+  assert np.isfinite(partial_zos).all()
+  # Grid node 0 is the first unmasked point (row-major): only its prediction changes.
+  mask = np.asarray(graphs.grid.mask)
+  changed = np.zeros(mask.shape, bool)
+  changed[np.unravel_index(graphs.grid_points[0], mask.shape)] = True
+  np.testing.assert_allclose(partial_zos[..., ~changed], full_predictions[..., ~changed], rtol=1e-6, atol=1e-6)
+  assert not np.allclose(partial_zos[..., changed], full_predictions[..., changed])
 
 
 # Two equivalent computations in float32 (scanned or unrolled processor) compile to different

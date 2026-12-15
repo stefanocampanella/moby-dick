@@ -41,7 +41,7 @@ EARTH_RADIUS = 6.371e6
 def _basis(mesh: Mesh, points: np.ndarray) -> sparse.csr_matrix:
   """The decoder from `mesh` to the points as a [num_points, num_vertices] matrix of its weights: the values of the
   mesh's linear basis functions at the points."""
-  decoder = model_graphs.decoder(mesh, np.asarray(points, np.float64))
+  decoder = model_graphs.decoder(mesh, np.asarray(points, np.float64), 1.5)
   assert decoder.weights is not None
   return sparse.csr_matrix(
     (decoder.weights, (decoder.receivers, decoder.senders)), shape=(len(points), len(mesh.vertices))
@@ -255,12 +255,47 @@ def test_points_closest_to_a_degenerate_face_get_its_nearest_vertex():
   np.testing.assert_array_equal(weights, [[0.0, 0.0, 1.0]])
 
 
+def _equilateral(radius: float) -> np.ndarray:
+  """An equilateral triangle in the plane z = 0, with circumcentre at the origin and the given circumradius: vertices at
+  90°, 210° and 330°, so that its edge between the last two is the line y = -radius / 2."""
+  angles = np.deg2rad([90.0, 210.0, 330.0])
+  return np.column_stack([radius * np.cos(angles), radius * np.sin(angles), np.zeros(3)])
+
+
+def test_circumcircle_distances_are_in_circumradii():
+  """The distance from the circumcentre to the projection of each point onto its triangle's plane, in circumradii: 0 at
+  the centre, 1 at a vertex and on the circumcircle beyond an edge, 2 at twice the circumradius; a point above the
+  plane counts as its projection, and a degenerate triangle (no circumcircle) gives NaN."""
+  radius = 1e5
+  points = np.array([[0.0, 0.0, 0.0], [0.0, radius, 0.0], [0.0, -radius, 0.0], [2 * radius, 0.0, 0.0], [0, 0, 5e4]])
+  triangles = np.repeat(_equilateral(radius)[None], len(points), axis=0)
+  np.testing.assert_allclose(basis_utils.circumcircle_distances(triangles, points), [0, 1, 1, 2, 0], atol=1e-12)
+  degenerate = np.array([[[0.0, 0.0, 0.0], [1e5, 0.0, 0.0], [2e5, 0.0, 0.0]]])
+  assert np.isnan(basis_utils.circumcircle_distances(degenerate, np.zeros((1, 3)))).all()
+
+
+def test_decoder_leaves_out_points_far_from_the_mesh():
+  """A point inside a face keeps its 3 edges and barycentric weights; a point beyond the mesh's edge but within
+  `circumradius_factor` circumradii of its face's circumcentre keeps the clamped weights of the closest point on that
+  edge (here its midpoint); a farther one (e.g. in a basin that the mesh leaves out) gets no edges, unless the factor is
+  infinite."""
+  radius = 1e5
+  mesh = TriangleMesh(vertices=_equilateral(radius), faces=np.array([[0, 1, 2]]))
+  points = np.array([[0.0, 0.0, 0.0], [0.0, -0.8 * radius, 0.0], [0.0, -2 * radius, 0.0]])
+  decoder = model_graphs.decoder(mesh, points, 1.5)
+  np.testing.assert_array_equal(decoder.receivers, [0, 0, 0, 1, 1, 1])
+  np.testing.assert_array_equal(decoder.senders, [0, 1, 2, 0, 1, 2])
+  assert decoder.weights is not None
+  np.testing.assert_allclose(decoder.weights.reshape(-1, 3), [[1 / 3] * 3, [0.0, 0.5, 0.5]], atol=1e-12)
+  np.testing.assert_array_equal(model_graphs.decoder(mesh, points, np.inf).receivers, np.repeat([0, 1, 2], 3))
+
+
 def test_build_connects_every_pair_of_consecutive_levels(mask):
   """A model on a hierarchy has, per mesh, an encoder from the level below (the grid nodes, the unmasked points, for
   mesh 0; the finer mesh's vertices otherwise) and a decoder back to it with 3 edges per receiver; every sender and
   receiver is a node of its level."""
   meshes = [icosahedral_mesh.get_multi_mesh_data(3), icosahedral_mesh.get_multi_mesh_data(1)]
-  graphs = model_graphs.build(meshes, Grid(lat=LAT, lon=LON, mask=mask), 0.6)
+  graphs = model_graphs.build(meshes, Grid(lat=LAT, lon=LON, mask=mask), 0.6, 1.5)
   assert graphs.num_levels == 2 and len(graphs.encoders) == len(graphs.decoders) == 2
   np.testing.assert_array_equal(graphs.grid_points, np.flatnonzero(mask))
   lower_sizes = [int(mask.sum()), len(meshes[0].mesh_graph.vertices)]
@@ -303,4 +338,4 @@ def test_grid_nodes_are_the_unmasked_points_from_float32_coordinates(mask):
 def test_a_model_needs_a_mesh(mask):
   """Building the graphs of no mesh is an error."""
   with pytest.raises(ValueError, match="at least one mesh"):
-    model_graphs.build([], Grid(lat=LAT, lon=LON, mask=mask), 0.6)
+    model_graphs.build([], Grid(lat=LAT, lon=LON, mask=mask), 0.6, 1.5)

@@ -58,7 +58,8 @@ def summary_table(title: str, rows: list[tuple[str, dict[str, Any]]]) -> Table:
 
 
 def graphs_table(graphs: dict[str, Any]) -> Table:
-  """Node and edge counts of every graph; edges per receiver is 3 for decoders and the mean in-degree otherwise."""
+  """Node and edge counts of every graph; edges per receiver is the mean in-degree (below 3 for a decoder that leaves
+  nodes too far from the mesh out)."""
   table = _table("Graphs", ["graph", "kind", "senders", "receivers", "edges", "edges per receiver"], left=2)
   for name, stats in graphs.items():
     if stats["kind"] == "processor":

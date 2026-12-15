@@ -15,7 +15,8 @@
 """Graph files: the grid, the meshes and every graph of a model (`model_graphs.ModelGraphs`), in NetCDF-4, one group
 per node set or graph, read and written with xarray's DataTree.
 
-- root attributes: `levels` (the number of meshes) and `radius_query_fraction_edge_length` (of the encoders);
+- root attributes: `levels` (the number of meshes), `radius_query_fraction_edge_length` (of the encoders) and
+  `decoder_circumradius_factor` (of the decoders);
 - `/grid`: coordinates `lat`, `lon` and the boolean `mask` (lat, lon), whose unmasked points are the grid nodes
   (row-major);
 - `/mesh<l>`, l = 0 the finest: `vertices` [node, 3] (WGS84 Earth-centred, metres), `faces` [face, 3], `edges`
@@ -98,6 +99,7 @@ def write_graph_file(
       attrs={
         "levels": np.int32(graphs.num_levels),
         "radius_query_fraction_edge_length": graphs.radius_query_fraction_edge_length,
+        "decoder_circumradius_factor": graphs.decoder_circumradius_factor,
       }
     ),
     "grid": xr.Dataset(
@@ -162,6 +164,7 @@ def read_graph_file(path: pathlib.Path | str) -> ModelGraphs:
       encoders=encoders,
       decoders=decoders,
       radius_query_fraction_edge_length=float(tree.attrs["radius_query_fraction_edge_length"]),
+      decoder_circumradius_factor=float(tree.attrs["decoder_circumradius_factor"]),
     )
   for level, mesh in enumerate(meshes):
     logger.info(
