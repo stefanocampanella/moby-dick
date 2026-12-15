@@ -25,7 +25,6 @@ import itertools
 from collections.abc import Sequence
 
 import chex
-import networkx as nx
 import numpy as np
 from scipy import sparse
 from scipy.sparse import csgraph
@@ -393,28 +392,3 @@ def typed_to_latlon(graph: typed_graph.TypedGraph, edge_set_name: str) -> Equire
   wgs_graph = graph_to_latlon(Graph(vertices=vertices, edges=edges))
 
   return wgs_graph
-
-
-def latlon_to_nx(wgs_graph: EquirectangularGraph) -> nx.DiGraph:
-  graph = nx.DiGraph()
-  latitudes, longitudes = wgs_graph.vertices
-  vertices = [
-    (node, {"latitude": latitude, "longitude": longitude})
-    for node, (latitude, longitude) in enumerate(zip(latitudes, longitudes, strict=True))
-  ]
-  graph.add_nodes_from(vertices)
-  senders, receivers = wgs_graph.edges
-  edges = [(sender, receiver) for sender, receiver in zip(senders, receivers, strict=False)]
-  graph.add_edges_from(edges)
-
-  return graph
-
-
-def graph_summary(graph: nx.Graph) -> str:
-  summary = (
-    f"Nodes: {graph.number_of_nodes()}, "
-    f"Edges: {graph.number_of_edges()}, "
-    f"Average degree: {sum(d for _, d in graph.degree()) / graph.number_of_nodes()}"
-  )
-
-  return summary

@@ -20,11 +20,12 @@ import itertools
 import pathlib
 import shutil
 
-import networkx as nx
 import numpy as np
 import pytest
+import scipy.sparse
 from click.testing import CliRunner
 from osgeo import ogr, osr
+from scipy.sparse import csgraph
 
 pytest.importorskip("seamsh", reason="mesh generation needs the mesh extra")
 pytest.importorskip("gmsh", reason="mesh generation needs the mesh extra")
@@ -200,7 +201,10 @@ def test_a_narrow_channel_needs_refinement_to_keep_the_sea_behind_it(channel_coa
   assert in_sea.any() == refined
   if refined:
     # One mesh: the sea is connected to the ocean through the channel.
-    assert nx.number_connected_components(nx.Graph(zip(*graph.edges, strict=True))) == 1
+    senders, receivers = graph.edges
+    num_vertices = len(graph.vertices)
+    edges = scipy.sparse.coo_array((np.ones(len(senders)), (senders, receivers)), shape=(num_vertices, num_vertices))
+    assert csgraph.connected_components(edges, directed=False)[0] == 1
 
 
 def test_make_ocean_mesh_refuses_existing_output(coastline):
