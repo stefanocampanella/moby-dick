@@ -26,7 +26,7 @@ from mobydick import cli_utils, icosahedral_mesh, model_graphs
 from mobydick.dataloader_utils import Grid, get_grid
 from mobydick.graph_file import write_graph_file
 from mobydick.mesh_config import GraphConfig, IcosahedralMeshConfig
-from mobydick.mesh_graph import MeshData, MeshGraph
+from mobydick.mesh_graph import MeshData
 
 logger = logging.getLogger(__name__)
 
@@ -94,11 +94,3 @@ def write_graphs(
     meshes, grid, configs.radius_query_fraction_edge_length, configs.decoder_circumradius_factor
   )
   write_graph_file(output_path, graphs, size_fields)
-
-
-def median_edge_length(mesh: MeshGraph) -> float:
-  """Median length of the triangle edges (straight line, metres)."""
-  faces = np.asarray(mesh.faces)
-  vertices = np.asarray(mesh.vertices, np.float64)
-  lengths = np.linalg.norm(vertices[faces] - vertices[np.roll(faces, -1, axis=1)], axis=-1)
-  return float(np.median(lengths)) if lengths.size else float("nan")

@@ -258,7 +258,12 @@ class GraphConfig(ApplicationConfig):
 class LevelConfig(ApplicationConfig):
   """One mesh of a hierarchy: its coastline coarsening (with its own seeds) and its size fields."""
 
-  name: str = Field(default="", description="A label for the logs, e.g. 120km")
+  name: str = Field(
+    default="",
+    pattern=r"^[A-Za-z0-9_.-]*$",
+    description="A label for the logs and for the level's gmsh file of --msh (<stem>_<name>.msh; without a name "
+    "<stem>_level<number>.msh), e.g. 120km",
+  )
   coarsen_boundaries: CoarsenBoundariesConfig
   fields: list[FieldConfig] = Field(min_length=1)
 
@@ -285,9 +290,8 @@ class MeshGenerationConfig(ApplicationConfig):
   levels: list[LevelConfig] | None = Field(
     default=None,
     min_length=2,
-    description="A hierarchy, finest first. Typically the finest keeps narrow straits open with point refinement "
-    "(one connected ocean) and the coarser ones coarsen the coastline at their own size, with a seed in each sea to "
-    "keep (separate pieces)",
+    description="A hierarchy, finest first, each level with its own coastline coarsening (and seeds for the seas to "
+    "keep) and size fields. Names, where given, are unique",
   )
 
   @model_validator(mode="after")
@@ -299,6 +303,9 @@ class MeshGenerationConfig(ApplicationConfig):
       raise ValueError("one mesh needs both coarsen_boundaries and fields")
     if self.fields is not None:
       _check_unique_field_types(self.fields, "mesh")
+    names = [level.name for level in self.levels or [] if level.name]
+    if len(set(names)) != len(names):
+      raise ValueError(f"the names of the levels must be unique (they name the gmsh files), not {names}")
     return self
 
   def mesh_levels(self) -> list[LevelConfig]:
