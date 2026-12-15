@@ -222,7 +222,8 @@ def test_field_arguments():
 def test_one_mesh_or_a_hierarchy():
   """A config describes one mesh (coarsen_boundaries and fields) or a hierarchy (levels, at least two), not both and
   not neither; mesh_levels() gives the meshes to make in either form. Level names name the gmsh files of --msh, so
-  they are unique and fit in a file name."""
+  they fit in a file name and are unique, ignoring case (file systems may) and counting the default level<number> of
+  a level without a name, so that no level's gmsh file overwrites another's."""
   level = {"coarsen_boundaries": {"fields": [UNIFORM_COARSENING]}, "fields": [{"name": "uniform", "value": 1e6}]}
   hierarchy = {"graph": GRAPH, "domain": {"filepath": "coast.shp"}, "levels": [{**level, "name": "fine"}, level]}
   configs = MeshGenerationConfig.model_validate(hierarchy)
@@ -233,6 +234,8 @@ def test_one_mesh_or_a_hierarchy():
     ({"graph": GRAPH, "domain": {"filepath": "coast.shp"}}, "either"),
     ({**hierarchy, "levels": [level]}, "at least 2"),
     ({**hierarchy, "levels": [{**level, "name": "fine"}, {**level, "name": "fine"}]}, "names of the levels must be"),
+    ({**hierarchy, "levels": [{**level, "name": "fine"}, {**level, "name": "FINE"}]}, "names of the levels must be"),
+    ({**hierarchy, "levels": [{**level, "name": "level1"}, level]}, "names of the levels must be"),
     ({**hierarchy, "levels": [{**level, "name": "../fine"}, level]}, "should match pattern"),
     (
       {"graph": GRAPH, "domain": {"filepath": "coast.shp"}, "fields": MINIMAL["fields"]},

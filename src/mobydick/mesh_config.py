@@ -291,7 +291,7 @@ class MeshGenerationConfig(ApplicationConfig):
     default=None,
     min_length=2,
     description="A hierarchy, finest first, each level with its own coastline coarsening (and seeds for the seas to "
-    "keep) and size fields. Names, where given, are unique",
+    "keep) and size fields. The names (level<number> for a level without one) are unique, ignoring case",
   )
 
   @model_validator(mode="after")
@@ -303,9 +303,14 @@ class MeshGenerationConfig(ApplicationConfig):
       raise ValueError("one mesh needs both coarsen_boundaries and fields")
     if self.fields is not None:
       _check_unique_field_types(self.fields, "mesh")
-    names = [level.name for level in self.levels or [] if level.name]
-    if len(set(names)) != len(names):
-      raise ValueError(f"the names of the levels must be unique (they name the gmsh files), not {names}")
+    # The stems of the levels' gmsh files (as `geospatial_mesh.msh_paths` names them), compared without case, as
+    # file systems may ignore it: a level named `level1` and an unnamed second level would share a file.
+    stems = [level.name or f"level{number}" for number, level in enumerate(self.levels or [])]
+    if len({stem.casefold() for stem in stems}) != len(stems):
+      raise ValueError(
+        f"the names of the levels must be unique, also ignoring case and the default level<number> of a level without "
+        f"a name (they name the gmsh files), not {stems}"
+      )
     return self
 
   def mesh_levels(self) -> list[LevelConfig]:
