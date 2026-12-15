@@ -118,16 +118,18 @@ def test_forcings_without_grid_dimensions(tiny_model):
 
 def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
   """A grid node that the decoder leaves out (too far from the mesh) still gets a finite prediction, from the update of
-  its own state, and the other nodes are predicted as before."""
+  its own state, and the other nodes are predicted as before. The decoder's edge lengths are normalized by a fixed
+  factor: by default they are divided by the longest decoder edge, which leaving a node out may change."""
   inputs, targets, forcings = tiny_model.batch
   graphs = tiny_model.graphs()
   decoder = graphs.decoders[0]
   assert decoder.weights is not None
   partial = model_graphs.Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
+  model_config = dataclasses.replace(tiny_model.model_config, mesh2grid_edge_normalization_factor=1.0)
 
   def predict(inputs, targets, forcings, decoder):
     model = Leviathan(
-      _model_config=tiny_model.model_config,
+      _model_config=model_config,
       _task_config=tiny_model.task,
       _graphs=dataclasses.replace(graphs, decoders=[decoder]),
     )

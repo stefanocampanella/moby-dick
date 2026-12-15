@@ -621,7 +621,11 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     costs 0.1 s per decoder against 11 s for the closest-face query. The long edges were shortcuts: with them the
     hierarchy × [16, 16, 16] linked the Black Sea to the Aegean and the Gulf of Boothia to Foxe Basin in 0–4 steps;
     without them 20–29 and 62 steps (the uniform meshes' values), and Baltic–North Sea ocean → basin falls from 99.8 %
-    to 49.5 %. Graph files written before then lack the attribute: regenerate them.
+    to 49.5 %. Graph files written before then lack the attribute: regenerate them. With the default
+    `mesh2grid_edge_normalization_factor` (none) Leviathan divides decoder edge lengths by the longest decoder edge,
+    which the cutoff shortens: a model trained on a graph file from before the cutoff gets other edge features on a
+    file from after (do not mix them). `ModelGraphs` checks that each decoder gives every node 0 or 3 edges and
+    reaches some node.
 - **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the

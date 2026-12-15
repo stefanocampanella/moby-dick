@@ -66,7 +66,8 @@ class ModelGraphs:
 
   def __post_init__(self):
     """Checks that the graphs fit their nodes (a model gathers and scatters with their indices, which out of range
-    would be clamped or dropped without an error)."""
+    would be clamped or dropped without an error) and that each decoder gives every node of the level below 0 or 3
+    edges (the vertices of a face), and some node 3."""
     lat, lon, mask = (np.asarray(array) for array in self.grid)
     if mask.shape != (lat.size, lon.size):
       raise ValueError(f"The grid mask has shape {mask.shape}, not (lat, lon) = ({lat.size}, {lon.size})")
@@ -90,6 +91,11 @@ class ModelGraphs:
         for indices, nodes, end in ((graph.senders, senders, "senders"), (graph.receivers, receivers, "receivers")):
           if len(indices) and (indices.min() < 0 or indices.max() >= sizes[nodes]):
             raise ValueError(f"The {name} graph has {end} outside the {sizes[nodes]} nodes of {names[nodes]}")
+      edges_per_node = np.bincount(self.decoders[level].receivers, minlength=sizes[lower])
+      if not np.isin(edges_per_node, (0, 3)).all() or not edges_per_node.any():
+        raise ValueError(
+          f"The {names[upper]} -> {names[lower]} decoder must give each node 0 or 3 edges, and some node 3"
+        )
 
   @property
   def num_levels(self) -> int:

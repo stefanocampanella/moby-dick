@@ -132,12 +132,15 @@ def test_empty_graphs_are_written(tmp_path):
   [
     ("encoder_sender", "grid -> mesh0 graph has senders outside the 5 nodes of grid"),
     ("decoder_receiver", "mesh0 -> grid graph has receivers outside"),
+    ("partial_receiver", "decoder must give each node 0 or 3 edges"),
+    ("empty_decoder", "decoder must give each node 0 or 3 edges"),
     ("mask_shape", "grid mask has shape"),
   ],
 )
 def test_graphs_that_do_not_fit_their_nodes_are_refused(change, message):
   """Graphs whose indices leave their node sets (a stale or edited file, edges built for another mask) are refused
-  when built or read, as the model would clamp or drop such indices without an error; so is a mask that is not
+  when built or read, as the model would clamp or drop such indices without an error; so are a decoder node with
+  other than 0 or 3 edges (not the vertices of a face), a decoder that reaches no node and a mask that is not
   (lat, lon)."""
   grid = Grid(lat=np.array([0.0, 10.0]), lon=np.array([0.0, 40.0, 80.0]), mask=np.array([[1, 1, 1], [1, 1, 0]], bool))
   graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6, 1.5)
@@ -146,6 +149,8 @@ def test_graphs_that_do_not_fit_their_nodes_are_refused(change, message):
   changes = {
     "encoder_sender": {"encoders": [Bipartite(encoder.senders + 5, encoder.receivers)]},
     "decoder_receiver": {"decoders": [Bipartite(decoder.senders, decoder.receivers + 1, decoder.weights)]},
+    "partial_receiver": {"decoders": [Bipartite(decoder.senders[1:], decoder.receivers[1:], decoder.weights[1:])]},
+    "empty_decoder": {"decoders": [Bipartite(decoder.senders[:0], decoder.receivers[:0], decoder.weights[:0])]},
     "mask_shape": {"grid": Grid(lat=grid.lat, lon=grid.lon, mask=grid.mask.T)},
   }
   with pytest.raises(ValueError, match=message):
@@ -168,8 +173,8 @@ def test_only_earth_centred_metres_are_written(tmp_path):
   """Graph files hold WGS84 Earth-centred coordinates in metres (the graphs are built in them): a mesh on the unit
   sphere is refused."""
   graph = icosahedral_mesh.get_multi_mesh_graph(1, crs=cartesian_unit_sphere_crs)
-  graphs = model_graphs.build(
-    [MeshData(mesh_graph=graph, mesh_size=None, description=[], license=[])], _grid(), 0.6, 1.5
-  )
+  # The grid (in metres) is far from every face: without a cutoff every point is still decoded.
+  meshes = [MeshData(mesh_graph=graph, mesh_size=None, description=[], license=[])]
+  graphs = model_graphs.build(meshes, _grid(), 0.6, np.inf)
   with pytest.raises(ValueError, match="Earth-centred WGS84"):
     graph_file.write_graph_file(tmp_path / "unit.nc", graphs)
