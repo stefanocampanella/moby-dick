@@ -593,7 +593,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   of 27 Nov–14 Dec opened in QGIS and ParaView only with workarounds, dropped as fruitless): everything a model's
   graphs need, built once by `mobydick.model_graphs.build` (`ModelGraphs`: grid, meshes, `encoders[l]` level l−1 → mesh
   l, `decoders[l]` mesh l → level l−1, the grid being level −1):
-  - root attributes `levels` and `radius_query_fraction_edge_length`; `/grid`: `lat`, `lon`, boolean `mask` (the
+  - root attributes `levels`, `radius_query_fraction_edge_length` and `decoder_circumradius_factor`; `/grid`: `lat`, `lon`, boolean `mask` (the
     unmasked points, row-major, are the grid nodes);
   - `/mesh<l>`, finest first: `vertices` (Earth-centred metres), `faces`, `edges` (the processor's, directed, sender
     first), `mesh_size`, `size_<field>`, attributes `description` and `license`;
@@ -602,13 +602,26 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: decoders, the 3 vertices of each receiver's closest face, with the
     barycentric `weights` of the closest point (float32; `basis_utils.barycentric_coordinates`, one trimesh query),
     the weights of the planned interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
-    `inside` flag (unused).
-  The mask and the radius are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the mesh commands
-  read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
+    `inside` flag (unused). **Decoder cutoff** (15 Dec 2026, same rule for every decoder): a receiver whose orthogonal
+    projection onto its closest face's plane is more than `decoder_circumradius_factor` circumradii (1.5 in every
+    shipped config, ≥ 1 so that a node inside a face is never dropped) from the face's circumcentre gets no edges
+    (`basis_utils.circumcircle_distances`): a node in a basin or channel the mesh leaves out is no longer decoded
+    from a face hundreds of km away. Kept nodes keep the clamped weights of the closest point. Such a grid node gets
+    only Leviathan's update of its own latent (the mesh2grid GNN updates every grid node); in the V-cycle the finer
+    mesh keeps its own state there.
+  The mask, the radius and the cutoff are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the
+  mesh commands read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
   built themselves before (a test; and on 14 Dec 2026 on the laptop for `uniform_120km` and every level of
   `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, an older copy than the training
   mask's 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB peak (0.9 GB without them),
   11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
+  - **Cutoff at 1.5 on `hierarchy_50_120_300km`** (15 Dec 2026, laptop, local mask of 693,310 points): left out
+    1,213 grid nodes (0.17 %), 6,343 mesh0 nodes (3.5 %) and 1,790 mesh1 nodes (5.8 %); the longest decoder edge goes
+    from 196 to 75 km (to the grid), 1,546 to 186 km (mesh1 → mesh0) and 2,007 to 480 km (mesh2 → mesh1). The test
+    costs 0.1 s per decoder against 11 s for the closest-face query. The long edges were shortcuts: with them the
+    hierarchy × [16, 16, 16] linked the Black Sea to the Aegean and the Gulf of Boothia to Foxe Basin in 0–4 steps;
+    without them 20–29 and 62 steps (the uniform meshes' values), and Baltic–North Sea ocean → basin falls from 99.8 %
+    to 49.5 %. Graph files written before then lack the attribute: regenerate them.
 - **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the
