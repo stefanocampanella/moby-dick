@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# A hierarchy of three global ocean meshes, finest first, for hierarchical (multigrid-like) models, written to one graph
+# file with the links between consecutive levels:
+#   moby-dick make-ocean-mesh configs/mesh/hierarchy_20km_coast10.toml OUTPUT.nc [--msh OUTPUT.msh]
+# Every level coarsens the coastline at 10 km and meshes it at 10 km; away from the coast the mesh size grows to the
+# level's own size (20, 80 or 320 km). All levels have the same coastline, so the nodes of a finer level lie in the
+# next coarser mesh, but for a few. Straits narrower than 10 km close (the Bosporus, the Dardanelles and the Kerch
+# Strait): the seas behind them have seeds and are separate pieces of every level.
+description = """
+  Hierarchy of global ocean triangular meshes, finest first: target mesh sizes 20 km, 80 km and 320 km away from \
+  the coast. At every level the coastline is coarsened at 10 km, and the mesh size grows from 10 km at the coast to \
+  the target size; the Black Sea, the Sea of Azov and the Sea of Marmara are separate pieces. \
+  All units are meters. \
+  The meshes were made with the seamsh Python package by Jonathan Lambrechts; \
+  a description of the algorithm can be found at \
+  https://doi.org/10.1007/s10236-008-0148-3. \
+  The coastline is taken from the Natural Earth \
+  physical vector 1:10m coastline files \
+  (version 4.1.0, accessed on 21/01/2026).
+  """
+license = """
+  The mesh is licensed under the Creative Commons \
+  Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0). You \
+  may obtain a copy of the License at: \
+  https://creativecommons.org/licenses/by-nc-sa/4.0/. \
+  Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com
+  """
+
+[mesh]
+smoothness = 0.3
+
+# The grid of the model (the mask written by moby-dick download-mask), the encoder radius and the decoder cutoff of its
+# graphs: the graph file holds them with the mesh.
+[graph]
+mask = "/data/mask"
+radius_query_fraction_edge_length = 0.6
+decoder_circumradius_factor = 1.5
+
+[domain]
+filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
+physical_name_field = "featurecla"
+curve_type = "bspline"
+
+# Mesh size at every level: the smaller of a uniform field (the level's size) and a shore-proximity field, which grows
+# linearly from 10 km at the coast (size_min, the same at every level) to the level's size (size_max) at field_max from
+# it. field_max is the width of six rows of triangles whose sizes grow geometrically from 10 km to the level's size:
+#   def field_max(size_at_coast, size, n_max=5):
+#     return size_at_coast * sum((size / size_at_coast) ** (n / n_max) for n in range(n_max + 1))
+# i.e. 85 km at 20 km, 215 km at 80 km and 630 km at 320 km (rounded to 5 km). With the linear growth of the
+# field, the transition takes about 6 to 7 rows of triangles.
+#
+# Seeds (latitude, longitude), the same at every level: the ocean, and the seas behind straits narrower than 10 km.
+# Without them the Black Sea, the Sea of Azov and the Sea of Marmara are lost at every level; every other sea is part of
+# the ocean (15 Dec 2026, seamsh 0.6.0+fork). Channels narrower than 10 km stay out of the mesh, e.g. in the Strait of
+# Magellan and the Strait of Georgia.
+
+# Level 0, 20 km.
+[[levels]]
+name = "20km"
+
+[levels.coarsen_boundaries]
+x0_projection = "equirectangular"
+x0 = [
+  [90.0, 0.0],   # North Pole (the ocean)
+  [43.5, 34.0],  # Black Sea
+  [46.0, 36.5],  # Sea of Azov
+  [40.8, 28.0],  # Sea of Marmara
+]
+
+[[levels.coarsen_boundaries.fields]]
+name = "uniform"
+value = 10_000.0
+
+[[levels.fields]]
+name = "shore_proximity"
+filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
+physical_name_field = "featurecla"
+curve_type = "bspline"
+sampling = 5_000.0
+field_min = 0.0
+field_max = 85_000.0
+size_min = 10_000.0
+size_max = 20_000.0
+
+[[levels.fields]]
+name = "uniform"
+value = 20_000.0
+
+# Level 1, 80 km.
+[[levels]]
+name = "80km"
+
+[levels.coarsen_boundaries]
+x0_projection = "equirectangular"
+x0 = [
+  [90.0, 0.0],   # North Pole (the ocean)
+  [43.5, 34.0],  # Black Sea
+  [46.0, 36.5],  # Sea of Azov
+  [40.8, 28.0],  # Sea of Marmara
+]
+
+[[levels.coarsen_boundaries.fields]]
+name = "uniform"
+value = 10_000.0
+
+[[levels.fields]]
+name = "shore_proximity"
+filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
+physical_name_field = "featurecla"
+curve_type = "bspline"
+sampling = 5_000.0
+field_min = 0.0
+field_max = 215_000.0
+size_min = 10_000.0
+size_max = 80_000.0
+
+[[levels.fields]]
+name = "uniform"
+value = 80_000.0
+
+# Level 2, 320 km.
+[[levels]]
+name = "320km"
+
+[levels.coarsen_boundaries]
+x0_projection = "equirectangular"
+x0 = [
+  [90.0, 0.0],   # North Pole (the ocean)
+  [43.5, 34.0],  # Black Sea
+  [46.0, 36.5],  # Sea of Azov
+  [40.8, 28.0],  # Sea of Marmara
+]
+
+[[levels.coarsen_boundaries.fields]]
+name = "uniform"
+value = 10_000.0
+
+[[levels.fields]]
+name = "shore_proximity"
+filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
+physical_name_field = "featurecla"
+curve_type = "bspline"
+sampling = 5_000.0
+field_min = 0.0
+field_max = 630_000.0
+size_min = 10_000.0
+size_max = 320_000.0
+
+[[levels.fields]]
+name = "uniform"
+value = 320_000.0
