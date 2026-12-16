@@ -12,7 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the command group (mobydick.cli): every command is found, and none is imported before it is used."""
+"""Tests of the command group (mobydick.cli): every command is found and runs through the group, and none is
+imported before it is used."""
 
 import importlib
 import os
@@ -21,6 +22,8 @@ import sys
 
 import click
 import pytest
+from absl import flags
+from click.testing import CliRunner
 
 from mobydick.cli import COMMANDS, cli
 
@@ -45,3 +48,29 @@ def test_importing_the_cli_imports_no_command():
   environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
   result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True, env=environment)
   assert result.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize("name", sorted(COMMANDS))
+def test_every_command_runs_through_the_group(name):
+  """`moby-dick NAME --help` runs the group's callback, which sets Grain's flags: in a fresh interpreter, where only
+  the commands that read data import Grain (and so define its flags), the others must not fail on them (they did,
+  with UnrecognizedFlagError, once the commands were imported lazily)."""
+  environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "MOBYDICK_NO_BANNER": "1"}
+  result = subprocess.run(
+    [sys.executable, "-m", "mobydick", name, "--help"], check=False, capture_output=True, text=True, env=environment
+  )
+  assert result.returncode == 0, result.stderr
+  assert "Usage:" in result.stdout
+
+
+def test_grain_options_reach_grain(monkeypatch):
+  """The group's Grain options set Grain's flags for the commands that read data (train imports Grain before the
+  group's callback runs)."""
+  monkeypatch.setenv("MOBYDICK_NO_BANNER", "1")
+  flags.FLAGS.mark_as_parsed()
+  try:
+    result = CliRunner().invoke(cli, ["--grain-debug-mode", "train", "--help"])
+    assert result.exit_code == 0, result.output
+    assert flags.FLAGS.grain_py_debug_mode is True
+  finally:
+    flags.FLAGS["grain_py_debug_mode"].value = flags.FLAGS["grain_py_debug_mode"].default

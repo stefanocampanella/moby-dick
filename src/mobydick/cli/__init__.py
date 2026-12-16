@@ -117,6 +117,13 @@ def cli(
   """Moby-Dick: data preparation, meshes and training of deep-learning ocean circulation models."""
   # Grain reads absl flags, which raise if accessed before parsing (normally done by absl.app.run).
   flags.FLAGS.mark_as_parsed()
-  flags.FLAGS.grain_enable_multiprocess_worker_profiling = grain_worker_profiling
-  flags.FLAGS.grain_py_traceback_filtering = grain_traceback_filtering
-  flags.FLAGS.grain_py_debug_mode = grain_debug_mode
+  # Grain defines its flags when imported, which only the commands that read data do; click imports the command
+  # before calling this group, so they are defined for those commands and irrelevant to the others.
+  grain_flags = {
+    "grain_enable_multiprocess_worker_profiling": grain_worker_profiling,
+    "grain_py_traceback_filtering": grain_traceback_filtering,
+    "grain_py_debug_mode": grain_debug_mode,
+  }
+  for name, value in grain_flags.items():
+    if name in flags.FLAGS:
+      setattr(flags.FLAGS, name, value)
