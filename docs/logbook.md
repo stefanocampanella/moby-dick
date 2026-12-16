@@ -2040,3 +2040,28 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Request: is the coastline file the latest, and does it match the documented version? It is the latest (file version
   5.0.0-pre9, the same from release 5.0.0 to 5.1.2 and on `master`); the configs said 4.1.0, the newest entry of the
   bundled README's version history. Fixed in the 20 tracked mesh configs; the JUPITER copy is still to be checked.
+
+
+## 2026-12-16 15:18: mesh configs with one coastline each, bathymetry meshes (`feature/mesh-configs-coastline`)
+
+- Request: revise the mesh configs: one coastline coarsening per config (20 km for the uniform configs and
+  `hierarchy_*_coast_20km`, 10 km for `hierarchy_*_coast_10km`), `shore_proximity` everywhere with `field_max` from the
+  maintainer's derivation (n rows of triangles whose sizes grow geometrically), seeds for the Mediterranean, Baltic,
+  Red Sea, Marmara, Black Sea and Azov (20 km) or Marmara, Black Sea and Azov (10 km); the 50 km hierarchies with two
+  levels, 50 and 200 km; `lambrechts.toml` as in the paper (PDF provided by the maintainer), without strait refinement
+  or extra seeds; `bathymetry_{25,50,100,200}km` mirroring the uniform configs; `lambrechts_coarse`, `lambrechts_mini`,
+  `uniform_mini` and the local `lambrechts_fine` removed. Decided: n = 6 (5 tried in the plan, revised), the 50 km
+  hierarchy at 20 km, bathymetry meshes matching the uniform vertex counts, the Hessian field included in
+  `lambrechts`, its coastline at 10 km.
+- The derivation: rows of equilateral triangles are a triangle's height apart, √3/2 times the size (the draft had
+  √(3/2)), so field_max = (√3/2)(size_max − size_min) / ((size_max/size_min)^(1/n) − 1). A level whose size equals the
+  coastline's gets no shore-proximity field (constant; 0/0 in the formula).
+- Configs written by a generator script (scratch), so that the shared comments and values agree; meshed on the laptop
+  (1–4.4 min, at most 4.1 GB each). Findings: at 20 km the Red Sea stays connected to the ocean (its seed changes
+  nothing) and the north of the Gulf of California is lost (not seeded); the 20 km coastline makes the coarse meshes
+  coastal (uniform 200 km: 90,630 vertices); `uniform_50km` now meets every quality target.
+- Bathymetry configs: with 20 km on the shallowest tenth of the ocean (`q_low = 0.1`) the 100 and 200 km meshes cannot
+  match the uniform vertex counts (estimate of ∫ dA / s² on the depth grid); decided: the field grows from zero depth
+  (`q_low = 0`). S = 26 / 60 / 151 / 350 km matches within 1.4 %.
+- `lambrechts`: 397,676 triangles (paper 436,409); the Hessian field improves the triangles (without it: smallest angle
+  10.4° instead of 14.3°); short edges come from the 10 km coastline. Numbers in CLAUDE.md.

@@ -100,7 +100,7 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.nc [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a NetCDF-4 graph file |
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | the same for the icosahedral multi-mesh (experimental) |
-| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one graph file, with the graphs between levels |
+| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one graph file, with the graphs between levels |
 | `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph file (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
 
