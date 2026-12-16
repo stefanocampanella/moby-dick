@@ -33,7 +33,7 @@ import seamsh
 import xarray as xr
 from osgeo import osr
 from scipy.interpolate import RectBivariateSpline
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from mobydick.gis_utils import (
   CoordinateReferenceSystem,
@@ -129,13 +129,12 @@ class BoundedStereoMeshSizeField(StereoMeshSizeField):
 
 
 class BoundaryProximityField(BoundedStereoMeshSizeField):
-  """Stereographic mesh size field based on the distance from the coast."""
+  """Stereographic mesh size field based on the distance from the coast: the boundary of `domain`, the coastline that
+  is meshed (coarsened, without the islands and seas the coarsening removes), sampled every `sampling` meters."""
 
   def __init__(
     self,
-    filepath: str | pathlib.Path,
-    physical_name_field: str,
-    curve_type: str,
+    domain: seamsh.geometry.Domain,
     sampling: float,
     field_min: float,
     field_max: float,
@@ -143,10 +142,6 @@ class BoundaryProximityField(BoundedStereoMeshSizeField):
     size_max,
   ):
     super().__init__(size_min, size_max)
-    if isinstance(filepath, str):
-      filepath = pathlib.Path(filepath)
-    domain = load_domain(filepath, physical_name_field=physical_name_field, curve_type=curve_type)
-
     self.field_min = field_min
     self.field_max = field_max
     self.distance_from_boundary = seamsh.field.Distance(domain, sampling, projection=cartesian_crs)
@@ -256,10 +251,14 @@ class BathymetryHessianField(RasterField):
 
     spline_kwargs = spline_kwargs or {}
     filter_kwargs = filter_kwargs or {}
-    # Use canonical coordinates order and fill missing values.
+    # Use canonical coordinates order, and fill land with the depth of the nearest sea point: a fill with a constant
+    # (e.g. 0) would put a step at every coastline, whose curvature would refine every coast whatever the bathymetry.
     da = da.transpose(latitude_dim, longitude_dim)
-    da = da.fillna(0.0)
     data = da.to_numpy()
+    land = np.isnan(data)
+    if land.any() and not land.all():
+      nearest = distance_transform_edt(land, return_distances=False, return_indices=True)
+      data = data[tuple(nearest)]
     sigma = filter_kwargs.pop("sigma", 1.0)
     data = gaussian_filter(data, sigma, **filter_kwargs)
     latitudes = da[latitude_dim].to_numpy()
@@ -354,12 +353,15 @@ FieldsRegistry = {
 class CompositeMeshSizeField(MinimumField):
   """The minimum of the fields of a config, by name (`fields`: each is also written as a view of the mesh)."""
 
-  def __init__(self, fields_config: Iterable[FieldConfig]):
-    """Build each field from its validated settings (mesh_config)."""
+  def __init__(self, fields_config: Iterable[FieldConfig], domain: seamsh.geometry.Domain):
+    """Build each field from its validated settings (mesh_config); distances from the coast are measured from the
+    boundary of `domain`."""
     fields = {}
     for config in fields_config:
       arguments = field_arguments(config)
       logger.info("Creating field %s with config %s.", config.name, arguments)
+      if config.name == "shore_proximity":
+        arguments["domain"] = domain
       fields[config.name] = FieldsRegistry[config.name](**arguments)
     self.fields = fields
     super().__init__(fields.values())
@@ -385,5 +387,5 @@ def coarsen_boundaries(
   seamsh logs a warning for each point whose basin the coarsening loses. A single uniform field gives exactly the
   coarsening of the configs with one size (the minimum of one field is that field)."""
   x0_projection = CRSRegistry[x0_projection_name]
-  size = CompositeMeshSizeField(fields)
+  size = CompositeMeshSizeField(fields, domain)
   return seamsh.geometry.coarsen_boundaries(domain, x0=x0, x0_projection=x0_projection, mesh_size=size)

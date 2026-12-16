@@ -3,7 +3,7 @@
 
 # The smaller of a bathymetry field and a shore-proximity field, for comparison with uniform_200km.toml: its largest
 # size (size_max, the same in both fields) is chosen so that the mesh has about as many vertices as the uniform 200 km
-# mesh, with the same coastline and seeds: 350 km gives 89,339 vertices, against 90,630 (16 Dec 2026).
+# mesh, with the same coastline and seeds: 350 km gives 77,256 vertices, against 76,670 (16 Dec 2026).
 description = """
   Global ocean triangular mesh, \
   with a target mesh size equal to the smaller of two fields: one growing linearly with the square root \
@@ -82,9 +82,6 @@ value = 20_000.0
 # here 470 km from 20 km to 350 km (rounded to 5 km).
 [[fields]]
 name = "shore_proximity"
-filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
-physical_name_field = "featurecla"
-curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
 field_max = 470_000.0

@@ -228,7 +228,7 @@ def test_invalid_config_is_a_click_error(coastline):
 
 
 SHORE_FIELD = (
-  '[[fields]]\nname = "shore_proximity"\nfilepath = "coast.shp"\ncurve_type = "polyline"\nsampling = 50_000.0\n'
+  '[[fields]]\nname = "shore_proximity"\nsampling = 50_000.0\n'
   "field_min = 0.0\nfield_max = 3_000_000.0\nsize_min = 500_000.0\nsize_max = 2_000_000.0\n"
 )
 
@@ -254,6 +254,29 @@ def test_the_size_fields_are_written_at_every_node(coastline):
     assert values.shape == (len(mesh_data.mesh_graph.vertices),)
   np.testing.assert_allclose(sizes["uniform"], 1_000_000.0)
   np.testing.assert_allclose(mesh_data.mesh_size, np.minimum(sizes["uniform"], sizes["shore_proximity"]))
+
+
+def test_distances_from_the_coast_are_from_the_coarsened_coastline(coastline):
+  """The shore-proximity field measures the distance from the coastline that is meshed: an islet of about 33 km, which
+  the 200 km coarsening removes, does not refine the ocean around it. Before 16 Dec 2026 the field read the shapefile
+  again, so islands and seas left out of the mesh still refined it for up to field_max around them."""
+  source = ogr.Open(str(coastline / "coast.shp"), update=1)
+  layer = source.GetLayer()
+  islet = ogr.Geometry(ogr.wkbLineString)
+  for lon, lat in [(100.0, 0.0), (100.3, 0.0), (100.3, 0.3), (100.0, 0.3), (100.0, 0.0)]:
+    islet.AddPoint_2D(lon, lat)
+  feature = ogr.Feature(layer.GetLayerDefn())
+  feature.SetField("featurecla", "Coastline")
+  feature.SetGeometry(islet)
+  layer.CreateFeature(feature)
+  source = None  # Closes and writes the shapefile.
+  output = _mesh(coastline, "islet", extra=SHORE_FIELD)
+  vertices = np.asarray(read_mesh(output).mesh_graph.vertices, np.float64)
+  islet_centre = lat_lon_to_cartesian(np.array([0.15]), np.array([100.15]))
+  near = np.linalg.norm(vertices - islet_centre, axis=-1) < 2_000_000.0
+  assert near.any()
+  # The ring at 70°S is more than field_max (3,000 km) from these nodes: the field is size_max there.
+  np.testing.assert_allclose(read_size_fields(output)["shore_proximity"][near], 2_000_000.0)
 
 
 def test_the_msh_option_writes_the_mesh_for_gmsh(coastline):

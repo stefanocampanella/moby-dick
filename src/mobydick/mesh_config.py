@@ -91,12 +91,11 @@ class UniformFieldConfig(ApplicationConfig):
 
 
 class ShoreProximityFieldConfig(_BoundedFieldConfig):
-  """size_min at field_min from the coast, growing linearly to size_max at field_max or farther (meters)."""
+  """size_min at field_min from the coast, growing linearly to size_max at field_max or farther (meters). The coast
+  is the coastline of the domain: the coarsened one in the mesh's fields (without the islands and seas the coarsening
+  removes), the domain's own in the coarsening's."""
 
   name: Literal["shore_proximity"]
-  filepath: str
-  physical_name_field: str = "featurecla"
-  curve_type: CurveType = "bspline"
   sampling: PositiveFloat = Field(description="Sampling distance of the coastline for the distance field")
   field_min: NonNegativeFloat
   field_max: PositiveFloat

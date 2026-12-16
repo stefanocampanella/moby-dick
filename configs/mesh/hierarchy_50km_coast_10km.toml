@@ -6,8 +6,8 @@
 #   moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_10km.toml OUTPUT.nc [--msh OUTPUT.msh]
 # Every level coarsens the coastline at 10 km and meshes it at 10 km; away from the coast the mesh size grows to the
 # level's own size (50 and 200 km). All levels have the same coastline, so the nodes of a finer level lie in the next
-# coarser mesh, but for a few. Made on 16 Dec 2026 (seamsh 0.6.0+fork): 342,259 / 185,107 vertices; 6,547 grid points
-# too far from the finest mesh to be decoded, 8 nodes left out by the mesh-to-mesh decoder.
+# coarser mesh, but for a few. Made on 16 Dec 2026 (seamsh 0.6.0+fork): 323,882 / 164,264 vertices; 6,466 grid points
+# too far from the finest mesh to be decoded, 12 nodes left out by the mesh-to-mesh decoder.
 description = """
   Hierarchy of global ocean triangular meshes, finest first: \
   target mesh sizes 50 km and 200 km away from the coast. \
@@ -83,9 +83,6 @@ value = 10_000.0
 
 [[levels.fields]]
 name = "shore_proximity"
-filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
-physical_name_field = "featurecla"
-curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
 field_max = 115_000.0
@@ -115,9 +112,6 @@ value = 10_000.0
 
 [[levels.fields]]
 name = "shore_proximity"
-filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
-physical_name_field = "featurecla"
-curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
 field_max = 255_000.0

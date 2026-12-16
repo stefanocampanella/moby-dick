@@ -75,9 +75,6 @@ value = 20_000.0
 # here 140 km from 20 km to 40 km (rounded to 5 km).
 [[fields]]
 name = "shore_proximity"
-filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
-physical_name_field = "featurecla"
-curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
 field_max = 140_000.0

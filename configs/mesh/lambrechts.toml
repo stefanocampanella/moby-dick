@@ -11,9 +11,10 @@
 # section 3.1. It used the GSHHS coastline and the ETOPO1 relief, coarsening the coastline by a size field it does not
 # give for this mesh; here the Natural Earth coastline coarsened at 10 km and the GLORYS12 depth. No strait refinement
 # and no seeds besides the ocean: the Black Sea, the Sea of Azov and the Sea of Marmara, behind straits narrower than 10
-# km, are lost. Made on 16 Dec 2026 (seamsh 0.6.0+fork): 397,676 triangles (the paper's mesh: 436,409) and 207,016
-# vertices; without the Hessian field 115,284 vertices and worse triangles (smallest angle 10.4° against 14.3°): the
-# Hessian field smooths the size, while the shortest edges (about 3 km) come from the 10 km coastline.
+# km, are lost. Made on 16 Dec 2026 (seamsh 0.6.0+fork): 393,980 triangles (the paper's mesh: 436,409) and 205,118
+# vertices; worst gamma 0.34 and smallest angle 13.8°, below the quality targets, with most poor triangles away from the
+# coast, where the Hessian changes the size sharply (seamounts, trenches). Without the Hessian field: 109,534 vertices,
+# worst gamma 0.32, smallest angle 10.1° (the shortest edges, about 2.5 km, come from the coastline).
 description = """
   Global ocean triangular mesh after Lambrechts et al. (2008), section 3.3, \
   with a target mesh size equal to the smallest of three fields: one growing with the distance from the coast, \
@@ -66,9 +67,6 @@ value = 10_000.0
 
 [[fields]]
 name = "shore_proximity"
-filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
-physical_name_field = "featurecla"
-curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
 field_max = 500_000.0

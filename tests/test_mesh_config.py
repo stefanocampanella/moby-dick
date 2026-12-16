@@ -23,9 +23,9 @@ from pydantic import ValidationError
 
 from mobydick import cli_utils
 from mobydick.mesh_config import (
+  BathymetryFieldConfig,
   IcosahedralMeshConfig,
   MeshGenerationConfig,
-  ShoreProximityFieldConfig,
   field_arguments,
 )
 
@@ -219,7 +219,7 @@ def test_invalid_settings(settings, message):
     MeshGenerationConfig.model_validate(settings)
 
 
-SHORE = {"name": "shore_proximity", "filepath": "coast.shp", "sampling": 5000.0, "field_min": 0.0}
+SHORE = {"name": "shore_proximity", "sampling": 5000.0, "field_min": 0.0}
 BATHYMETRY = {"name": "bathymetry", "filepath": "static", "var_name": "deptho"}
 
 
@@ -245,12 +245,12 @@ def test_invalid_field_settings(field, message):
 
 def test_field_arguments():
   """A field's keyword arguments exclude its name, and its file path is used as it is (a container path)."""
-  field = ShoreProximityFieldConfig.model_validate(
-    {**SHORE, "filepath": "/data/geometry/coast.shp", "field_max": 500_000.0, "size_min": 1.0, "size_max": 2.0}
+  field = BathymetryFieldConfig.model_validate(
+    {**BATHYMETRY, "filepath": "/data/bathymetry/static", "size_min": 1.0, "size_max": 2.0}
   )
   arguments = field_arguments(field)
   assert "name" not in arguments
-  assert arguments["filepath"] == "/data/geometry/coast.shp"
+  assert arguments["filepath"] == "/data/bathymetry/static"
 
 
 def test_one_mesh_or_a_hierarchy():

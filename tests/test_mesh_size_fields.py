@@ -112,6 +112,19 @@ def test_norm_of_hessian_of_a_quadratic():
   np.testing.assert_allclose(norm.isel(lat=slice(2, -2)).values, 0.02, rtol=1e-6)
 
 
+def test_norm_of_hessian_has_no_curvature_at_the_coast():
+  """Land is filled with the depth of the nearest sea point before the smoothing, so a flat sea floor next to land has
+  no curvature at the coast: filling land with 0 made a step at every coastline, whose curvature refined every coast
+  to the field's smallest size whatever the bathymetry."""
+  lat = np.arange(-60.0, 61.0, 1.0)
+  lon = np.arange(0.0, 360.0, 1.0)
+  depth = np.full((lat.size, lon.size), 0.5)
+  depth[:, 100:150] = np.nan  # a continent from 100 to 149 degrees east
+  grid = xr.DataArray(depth, dims=("lat", "lon"), coords={"lat": lat, "lon": lon})
+  norm = BathymetryHessianField.norm_of_hessian(grid, filter_kwargs={"sigma": 3.0})
+  np.testing.assert_allclose(norm.values[np.isfinite(depth)], 0.0, atol=1e-9)
+
+
 def test_bathymetry_hessian_field(bathymetry_path):
   """Sizes from the inverse square root of the Hessian norm lie between size_min and size_max."""
   field = BathymetryHessianField(bathymetry_path, "depth", SIZE_MIN, SIZE_MAX)

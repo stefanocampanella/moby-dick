@@ -168,7 +168,8 @@ def mesh_level(
       x0=level.coarsen_boundaries.seeds(),
       x0_projection_name=level.coarsen_boundaries.x0_projection,
     )
-    mesh_size = CompositeMeshSizeField(level.fields)
+    # Distances from the coast are measured from the coastline that is meshed, the coarsened one.
+    mesh_size = CompositeMeshSizeField(level.fields, boundary)
     cartesian = CRSRegistry["cartesian"]
     seamsh.gmsh.mesh(
       boundary, mesh_size, output_srs=cartesian, smoothness=configs.mesh.smoothness, optimize=configs.mesh.optimize
