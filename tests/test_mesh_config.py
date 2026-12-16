@@ -15,6 +15,7 @@
 """Tests of the settings of the ocean mesh generator (mesh_config.py) and of the shipped mesh configs (no mesh
 generator needed: mesh generation is tested in test_ocean_mesh.py)."""
 
+import math
 import pathlib
 
 import pytest
@@ -102,40 +103,73 @@ def test_equirectangular_seeds_are_latitude_then_longitude():
   assert stereographic.seeds() == [(0.0, 0.0)]
 
 
-# A seed in the Black Sea (latitude, longitude), as in the hierarchy configs.
+# A seed in the Black Sea (latitude, longitude), as in the configs, and the ocean's seed.
 BLACK_SEA_SEED = (43.5, 34.0)
+NORTH_POLE_SEED = (90.0, 0.0)
+
+
+def _shore_proximity_field_max(size_min: float, size_max: float, rows: int = 6) -> float:
+  """The distance over which the size grows from size_min to size_max in `rows` rows of triangles, as derived in the
+  configs: rows a triangle's height apart, sizes growing geometrically."""
+  return math.sqrt(3) / 2 * (size_max - size_min) / ((size_max / size_min) ** (1 / rows) - 1)
 
 
 @pytest.mark.parametrize(
   "path", sorted(set(MESH_CONFIGS.glob("*.toml")) - set(MESH_CONFIGS.glob("icosahedral_*.toml"))), ids=lambda p: p.name
 )
 def test_shipped_configs_are_valid(path):
-  """Every shipped ocean mesh config validates, a uniform config's name and description give its value in km, and the
-  meshes keep the Black Sea: a single mesh refines the coastline at the Turkish straits and Kerch, so that the Black
-  Sea is part of the ocean; every level of a hierarchy has a seed in it (a piece of its own) and a uniform field
-  giving the level's size."""
+  """Every shipped ocean mesh config validates and follows the conventions of its family, so that meshes of a family
+  differ only in what their names say:
+  - `uniform_<N>km`: a uniform field of N km, given in the description; `bathymetry_<N>km`: a bathymetry field and no
+    uniform field; `hierarchy_<N>km_coast_<C>km`: levels finest first, the finest of N km, each with one uniform field;
+  - one coastline per config: the same uniform coarsening at every level (C km for a hierarchy), no strait refinement,
+    and a shore-proximity field from the coarsening size whose field_max spans six rows of triangles (within the 5 km
+    rounding), in every level coarser than the coastline;
+  - the Black Sea is kept, as a piece of its own, by a seed at every level.
+  `lambrechts.toml` reproduces the paper instead: the ocean's seed only, and the paper's sizes."""
   configs = cli_utils.read_configs(path, schema=MeshGenerationConfig)
   levels = configs.mesh_levels()
-  if path.name.startswith("uniform_") and path.stem.endswith("km"):
-    (field,) = [field for field in levels[0].fields if field.name == "uniform"]
-    km = int(path.stem.removeprefix("uniform_").removesuffix("km"))
-    assert field.value == km * 1000
-    assert f"value of {km} km" in " ".join(configs.description.split())
   # Paths are container paths, used as they are; every model's grid is the training mask, with the encoder radius of
   # the production model.
   assert configs.domain.filepath.startswith("/data/")
   assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
-  if len(levels) == 1:
-    for fields in (levels[0].coarsen_boundaries.fields, levels[0].fields):
-      (refinement,) = [field for field in fields if field.name == "point_refinement"]
-      assert len(refinement.points) == 3
-    (coarsening,) = [field for field in levels[0].coarsen_boundaries.fields if field.name == "uniform"]
-    assert coarsening.value == 10_000.0
-    assert "Black Sea" in configs.description
+  if path.stem == "lambrechts":
+    (level,) = levels
+    assert level.coarsen_boundaries.x0 == [NORTH_POLE_SEED]
+    assert {field.name for field in level.fields} == {"shore_proximity", "bathymetry", "bathymetry_hessian"}
+    return
+  family, size_km, *rest = path.stem.split("_")
+  assert family in ("uniform", "bathymetry", "hierarchy") and size_km.endswith("km"), path.name
+  size = int(size_km.removesuffix("km")) * 1000
+  names = [[field.name for field in level.fields] for level in levels]
+  if family == "uniform":
+    (field,) = [field for field in levels[0].fields if field.name == "uniform"]
+    assert len(levels) == 1 and field.value == size
+    assert f"value of {size // 1000} km" in " ".join(configs.description.split())
+  elif family == "bathymetry":
+    assert len(levels) == 1 and "bathymetry" in names[0] and "uniform" not in names[0]
   else:
-    for level in levels:
-      assert BLACK_SEA_SEED in level.coarsen_boundaries.x0, level.name
-      assert [field.name for field in level.fields].count("uniform") == 1, level.name
+    assert rest[0] == "coast" and len(levels) > 1, path.name
+    assert all(level_names.count("uniform") == 1 for level_names in names)
+    uniform = [next(field.value for field in level.fields if field.name == "uniform") for level in levels]
+    assert uniform[0] == size and uniform == sorted(uniform)
+  (coarsening,) = {
+    field.value for level in levels for field in level.coarsen_boundaries.fields if field.name == "uniform"
+  }
+  if family == "hierarchy":
+    assert coarsening == int(rest[1].removesuffix("km")) * 1000
+  for level in levels:
+    assert BLACK_SEA_SEED in level.coarsen_boundaries.x0, level.name
+    assert all(field.name != "point_refinement" for field in level.coarsen_boundaries.fields + level.fields)
+    shore = [field for field in level.fields if field.name == "shore_proximity"]
+    finest = min(
+      [field.value for field in level.fields if field.name == "uniform"]
+      + [field.size_max for field in level.fields if field.name == "bathymetry"]
+    )
+    assert len(shore) == (finest > coarsening), level.name
+    for field in shore:
+      assert field.size_min == coarsening and field.field_min == 0.0
+      assert field.field_max == pytest.approx(_shore_proximity_field_max(field.size_min, field.size_max), abs=2_500.0)
 
 
 @pytest.mark.parametrize("path", sorted(MESH_CONFIGS.glob("icosahedral_*.toml")), ids=lambda path: path.name)

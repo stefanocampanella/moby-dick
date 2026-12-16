@@ -1,17 +1,20 @@
 # SPDX-FileCopyrightText: 2026 Stefano Campanella
 # SPDX-License-Identifier: Apache-2.0
 
-# A hierarchy of three global ocean meshes, finest first, for hierarchical (multigrid-like) models, written to one graph
+# A hierarchy of 3 global ocean meshes, finest first, for hierarchical (multigrid-like) models, written to one graph
 # file with the links between consecutive levels:
-#   moby-dick make-ocean-mesh configs/mesh/hierarchy_20km_coast10.toml OUTPUT.nc [--msh OUTPUT.msh]
+#   moby-dick make-ocean-mesh configs/mesh/hierarchy_20km_coast_10km.toml OUTPUT.nc [--msh OUTPUT.msh]
 # Every level coarsens the coastline at 10 km and meshes it at 10 km; away from the coast the mesh size grows to the
-# level's own size (20, 80 or 320 km). All levels have the same coastline, so the nodes of a finer level lie in the
-# next coarser mesh, but for a few. Straits narrower than 10 km close (the Bosporus, the Dardanelles and the Kerch
-# Strait): the seas behind them have seeds and are separate pieces of every level.
+# level's own size (20, 80 and 320 km). All levels have the same coastline, so the nodes of a finer level lie in the
+# next coarser mesh, but for a few. Made on 16 Dec 2026 (seamsh 0.6.0+fork): 1,226,980 / 243,160 / 170,622 vertices;
+# 6,956 grid points too far from the finest mesh to be decoded, 6 and 10 nodes left out by the mesh-to-mesh decoders.
 description = """
-  Hierarchy of global ocean triangular meshes, finest first: target mesh sizes 20 km, 80 km and 320 km away from \
-  the coast. At every level the coastline is coarsened at 10 km, and the mesh size grows from 10 km at the coast to \
-  the target size; the Black Sea, the Sea of Azov and the Sea of Marmara are separate pieces. \
+  Hierarchy of global ocean triangular meshes, finest first: \
+  target mesh sizes 20 km, 80 km and 320 km away from the coast. \
+  The coastline is coarsened at 10 km at every level, and the mesh size grows from 10 km at the coast \
+  to the target size. \
+  Seas behind straits narrower than 10 km are separate pieces of every level: \
+  the Black Sea, the Sea of Azov and the Sea of Marmara. \
   All units are meters. \
   The meshes were made with the seamsh Python package by Jonathan Lambrechts; \
   a description of the algorithm can be found at \
@@ -43,18 +46,23 @@ filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
 physical_name_field = "featurecla"
 curve_type = "bspline"
 
-# Mesh size at every level: the smaller of a uniform field (the level's size) and a shore-proximity field, which grows
-# linearly from 10 km at the coast (size_min, the same at every level) to the level's size (size_max) at field_max from
-# it. field_max is the width of six rows of triangles whose sizes grow geometrically from 10 km to the level's size:
-#   def field_max(size_at_coast, size, n_max=5):
-#     return size_at_coast * sum((size / size_at_coast) ** (n / n_max) for n in range(n_max + 1))
-# i.e. 85 km at 20 km, 215 km at 80 km and 630 km at 320 km (rounded to 5 km). With the linear growth of the
-# field, the transition takes about 6 to 7 rows of triangles.
-#
-# Seeds (latitude, longitude), the same at every level: the ocean, and the seas behind straits narrower than 10 km.
-# Without them the Black Sea, the Sea of Azov and the Sea of Marmara are lost at every level; every other sea is part of
-# the ocean (15 Dec 2026, seamsh 0.6.0+fork). Channels narrower than 10 km stay out of the mesh, e.g. in the Strait of
-# Magellan and the Strait of Georgia.
+# Mesh size: the smaller of a uniform field (the level's size) and a shore-proximity field, which grows linearly from
+# the coastline's coarsening size at the coast (size_min) to size_max at the distance field_max from it. field_max is
+# chosen so that the transition takes about n = 6 rows of triangles. Consider a half-plane meshed with equilateral
+# triangles whose size grows linearly with the distance x from the edge, from s_0 at the edge to s_n at x = L. The
+# triangles form rows parallel to the edge; row k starts at x_k (x_0 = 0), where the size is
+#   s_k = s_0 + (s_n - s_0) x_k / L.
+# Consecutive rows are a triangle's height apart, x_(k+1) - x_k = h s_k with h = sqrt(3) / 2, so
+#   s_(k+1) = s_k + h (s_n - s_0) s_k / L = s_k (1 + h (s_n - s_0) / L):
+# the sizes grow geometrically, s_k = s_0 (1 + h (s_n - s_0) / L)^k. Row n starts at x_n = L, where the size is s_n, so
+# (1 + h (s_n - s_0) / L)^n = s_n / s_0, and
+#   field_max = L = h (size_max - size_min) / ((size_max / size_min)^(1 / n) - 1),
+# here 70 km at 20 km, 145 km at 80 km and 345 km at 320 km (rounded to 5 km).
+
+# Seeds (latitude, longitude): the ocean, and one in each sea behind straits narrower than the 10 km coarsening (the
+# Black Sea, the Sea of Azov and the Sea of Marmara), which would be lost without it and is a separate piece of the
+# mesh. Not seeded, and lost (16 Dec 2026, seamsh 0.6.0+fork): channels narrower than 10 km, e.g. the Strait of Magellan
+# and the Strait of Georgia. The same seeds at every level.
 
 # Level 0, 20 km.
 [[levels]]
@@ -80,7 +88,7 @@ physical_name_field = "featurecla"
 curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
-field_max = 85_000.0
+field_max = 70_000.0
 size_min = 10_000.0
 size_max = 20_000.0
 
@@ -112,7 +120,7 @@ physical_name_field = "featurecla"
 curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
-field_max = 215_000.0
+field_max = 145_000.0
 size_min = 10_000.0
 size_max = 80_000.0
 
@@ -144,7 +152,7 @@ physical_name_field = "featurecla"
 curve_type = "bspline"
 sampling = 5_000.0
 field_min = 0.0
-field_max = 630_000.0
+field_max = 345_000.0
 size_min = 10_000.0
 size_max = 320_000.0
 
