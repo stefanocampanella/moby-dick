@@ -59,6 +59,13 @@
 * Long-range edges on the ocean mesh: merge a hierarchy of coarser ocean meshes into the 50 km processor, as the
   icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over 50 km × 16 (8 Nov 2026) while losing
   10-31 % on the other targets for lack of ocean resolution. **HIGH PRIORITY**
+* Parked (16 Dec 2026): drop encoder edges that cross land, so that a node does not see across an isthmus, peninsula
+  or island. Feasible (Natural Earth land polygons, shapely, south-polar stereographic plane, 36 s per hierarchy), but
+  on `hierarchy_50km` edges across land at least 20 km wide are rare (17 of 1.02 M grid → mesh0 edges, 0.8 % of the
+  coarsest encoder); method and numbers in CLAUDE.md (Meshes, "Encoder edges across land"). Reconsider for the
+  hierarchical processor. (Low priority)
+* Check the coastline copy on JUPITER (`data/geometry/ne_10m_coastline`): `VERSION.txt` 5.0.0-pre9, as on the laptop
+  (CLAUDE.md, Meshes, "Coastline version"). (Low priority)
 * Icosahedral M7 (163,842 nodes, ~55 km, ~125,000 ocean-connected) × 16 against 50 km × 16, to separate resolution
   from coastline alignment. (Medium priority)
 * Ablate the edge-direction fix (`0473751`): the baselines improved by ~8 % between the mesh study (Oct 2026) and

@@ -718,6 +718,33 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   until 16 Dec 2026: the newest entry of the version history in the bundled README, which was not updated for 5.0
   (release 4.1.0 shipped file version 4.0.0, a different file). Graph and mesh files made before then carry the old
   text in their `description`. To do: check the JUPITER copy in `data/geometry/ne_10m_coastline` the same way.
+- **Encoder edges across land: parked** (16 Dec 2026, maintainer's decision after a feasibility study). Idea: drop an
+  encoder edge when land (an isthmus, a peninsula, an island) lies between its ends, so that a node does not see
+  across it. Prototype (scratch, `hierarchy_50km`, laptop): Natural Earth's `ne_10m_land` (version 5.1.1, the same
+  file from release 5.0.0 to 5.1.2) in the south-polar stereographic plane, where the point at infinity is the North
+  Pole (water): every land mass, Antarctica included, is a bounded polygon, and `shapely.union_all` dissolves the
+  seams of land split at ±180° and Antarctica's slit to the pole (no stitching of coastline lines, which the
+  north-polar plane needs: pieces, 100 m gaps at the antimeridian, Antarctica a ring around the land); an STRtree of
+  the rings in pieces of 50 points finds the edges that touch land; each such edge is intersected with those land
+  polygons, and a land part touching neither end is a crossing (an end on land is a coastal node, not a crossing:
+  22 % of mesh0's boundary vertices lie on Natural Earth land, so no end may be assumed at sea). Edges are straight in
+  the plane, not great circles: up to ~4.5 km off for 200 km edges at 70° S, ~0.8 km at the equator, under 0.2 km for
+  grid → mesh0 edges; exact crossings would need gnomonic projections (six cube faces). Cost: 36 s and 1.5 GB for the
+  three encoders. Edges dropped by the width of the land crossed (median 2.9 / 5.0 / 8.9 km for the three encoders):
+
+  | Encoder (edges) | any land | ≥ 1 km | ≥ 5 km | ≥ 20 km |
+  |---|---|---|---|---|
+  | grid → mesh0 (1.02 M) | 2,348 (0.23 %) | 1,974 | 633 | 17 |
+  | mesh0 → mesh1 (361 k) | 5,699 (1.58 %) | 5,167 | 2,845 | 301 (0.08 %) |
+  | mesh1 → mesh2 (81 k) | 2,595 (3.20 %) | 2,450 | 1,780 | 646 (0.80 %) |
+
+  With any land, 962 grid points and 637 mesh0 vertices (archipelagos: Bahamas, Cuba, Indonesia) lose all their
+  grid → mesh0 edges, 1,888 mesh0 and 899 mesh1 nodes all their mesh-to-mesh edges; with ≥ 20 km, none, 33 and 142. A
+  threshold on the land mass's area does not help (a 2 km cape of Eurasia is Eurasia). Most crossings are capes,
+  islets and coastline wiggles of a few km; real barriers (≥ 20 km) are rare, so the feature was parked. If taken up:
+  a minimum land width (~20 km), the encoders only, shapely in the `mesh` extra, and land and coastline from the same
+  release (`ne_10m_land` has 2,741 small islands the coastline lacks). Earlier variants measured: grid-mask sampling
+  (rule ocean…land…ocean, ~1 s per encoder) and the coastline lines with 3D arc intersections (4.3 s for grid → mesh0).
 - **seamsh limits the domain** (11 Nov 2026, read from the fork's `develop` at `f1ab87d` and measured with the
   standalone `validate_seamsh.py`): `coarsen_boundaries` keeps only the water reachable from the single seed `x0`
   (moby-dick: the stereographic origin, the North Pole) by a flood fill over a Delaunay triangulation of the coastline
