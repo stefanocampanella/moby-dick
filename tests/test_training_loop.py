@@ -50,21 +50,6 @@ def test_output_path_may_be_an_existing_file(tmp_path):
     train.make_context("train", [str(PRODUCTION_CONFIG), str(train_dir), str(train_dir)])
 
 
-def test_save_interval_must_be_a_multiple_of_the_validation_interval():
-  configs = read_configs(PRODUCTION_CONFIG)
-  configs["checkpoints"]["save_interval_steps"] = 300
-  configs["validation"]["interval_steps"] = 250
-  with pytest.raises(ValueError, match="multiple of"):
-    TrainingConfig.model_validate(configs)
-  del configs["validation"]
-  TrainingConfig.model_validate(configs)
-
-
-def test_unknown_checkpoint_settings_are_rejected():
-  with pytest.raises(ValueError, match="max_to_keep"):
-    CheckpointConfig.model_validate({"max_to_keep": 3})
-
-
 def _save(ckpt_mngr: ocp.CheckpointManager, step: int, valid_loss: float | None) -> None:
   metrics = None if valid_loss is None else {orbax_utils.VALID_LOSS: valid_loss}
   ckpt_mngr.save(

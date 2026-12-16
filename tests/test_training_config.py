@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS-IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Tests of the training settings (mobydick.training.config): the shipped configs and the sections they no longer
+accept."""
+
+import pathlib
+
+import pytest
+
+from mobydick.config import read_configs
+from mobydick.training.config import CheckpointConfig, TrainingConfig
+
+PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
+
+
+def test_shipped_training_configs_are_valid():
+  """The training configs validate and read the store bound by scripts/train.sh and a graph file of the geometry
+  directory (which holds the grid mask: scripts/train.sh binds no mask)."""
+  for path in PRODUCTION_CONFIG.parent.glob("*.toml"):
+    configs = read_configs(path, schema=TrainingConfig)
+    assert configs.dataset.path == "/data/dataset"
+    assert configs.graph.path.startswith("/data/geometry/") and configs.graph.path.endswith(".nc")
+
+
+@pytest.mark.parametrize("section", ["climatology", "anomaly_std"])
+def test_statistics_of_the_old_dataloader_are_rejected(training_configs, section):
+  """The raw-data statistics of the previous dataloader are no longer accepted in training configs."""
+  with pytest.raises(ValueError, match=section):
+    TrainingConfig.model_validate({**training_configs.model_dump(), section: {"path": "/data/" + section}})
+
+
+def test_save_interval_must_be_a_multiple_of_the_validation_interval():
+  """Checkpoints are ranked by validation loss, so with [validation] every regular save must fall on a validation step;
+  without it any interval is fine."""
+  configs = read_configs(PRODUCTION_CONFIG)
+  configs["checkpoints"]["save_interval_steps"] = 300
+  configs["validation"]["interval_steps"] = 250
+  with pytest.raises(ValueError, match="multiple of"):
+    TrainingConfig.model_validate(configs)
+  del configs["validation"]
+  TrainingConfig.model_validate(configs)
+
+
+def test_unknown_checkpoint_settings_are_rejected():
+  """Orbax's own retention keys (max_to_keep) are not settings of ours: retention is keep_latest and keep_best."""
+  with pytest.raises(ValueError, match="max_to_keep"):
+    CheckpointConfig.model_validate({"max_to_keep": 3})

@@ -19,7 +19,7 @@ import pytest
 import xarray as xr
 
 from mobydick.data import stores
-from mobydick.training.config import SourceConfig
+from mobydick.data.config import SourceConfig
 
 
 def test_tendency_std_of_the_store(training_configs, tendency_std_path):

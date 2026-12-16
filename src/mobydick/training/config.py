@@ -15,11 +15,9 @@
 """Validated training settings, independent of the training runtime."""
 
 import warnings
-from typing import Annotated, Any, Literal
+from typing import Annotated
 
-import pandas as pd
 from pydantic import (
-  AfterValidator,
   BaseModel,
   ConfigDict,
   Field,
@@ -30,115 +28,9 @@ from pydantic import (
   model_validator,
 )
 
+from mobydick.data.config import GrainDatasetConfig, SourceConfig, StoreConfig, TaskConfig
+from mobydick.graphs.config import GraphFileConfig
 from mobydick.leviathan.config import LeviathanConfig
-
-
-def _check_duration(value: str) -> str:
-  # Deprecated units (e.g. "d" for days, an error in pandas 4) are rejected now rather than when the first sample is read.
-  with warnings.catch_warnings():
-    warnings.simplefilter("error")
-    try:
-      pd.Timedelta(value)
-    except (ValueError, Warning) as error:
-      raise ValueError(f"{value!r} is not a valid duration (e.g. '1D', '24h'): {error}") from error
-  return value
-
-
-# A pandas duration, e.g. "1D" or "24h".
-Duration = Annotated[str, AfterValidator(_check_duration)]
-
-
-class ReadConfig(BaseModel):
-  """Options forwarded to xarray.open_dataset, including backend-specific keywords."""
-
-  model_config = ConfigDict(extra="allow")
-  engine: str | None = None
-  chunks: int | str | dict[str, int] | None = None
-  cache: bool | None = None
-  decode_cf: bool | None = None
-  mask_and_scale: bool | dict[str, bool] | None = None
-  decode_times: bool | dict[str, bool] | None = None
-  decode_timedelta: bool | dict[str, bool] | None = None
-  use_cftime: bool | None = None
-  concat_characters: bool | dict[str, bool] | None = None
-  decode_coords: bool | str | None = None
-  drop_variables: str | list[str] | None = None
-  inline_array: bool = False
-  chunked_array_type: str | None = None
-  from_array_kwargs: dict[str, Any] = Field(default_factory=dict)
-  backend_kwargs: dict[str, Any] = Field(default_factory=dict)
-  create_default_indexes: bool = True
-
-  @model_validator(mode="after")
-  def reject_path(self):
-    if "filename_or_obj" in (self.model_extra or {}):
-      raise ValueError("filename_or_obj must be specified using the source's path")
-    return self
-
-
-def source_read() -> ReadConfig:
-  return ReadConfig(engine="zarr", chunks=None)
-
-
-class LevelSliceConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  start: Annotated[int, Field(strict=True, ge=0)] | None = None
-  stop: Annotated[int, Field(strict=True, ge=0)] | None = None
-  step: Annotated[int, Field(strict=True, gt=0)] = 1
-
-  @model_validator(mode="after")
-  def check_bounds(self):
-    if self.start is not None and self.stop is not None and self.start > self.stop:
-      raise ValueError("level slice start must not exceed stop")
-    return self
-
-
-Levels = tuple[NonNegativeInt, ...] | Literal["all"] | LevelSliceConfig
-
-
-class TaskConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  input_variables: tuple[str, ...]
-  target_variables: tuple[str, ...]
-  forcing_variables: tuple[str, ...]
-  levels: Levels
-  input_duration: Duration
-
-
-class GraphFileConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  path: str = Field(
-    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs"
-  )
-
-
-class SourceConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  path: str
-  read: ReadConfig = Field(default_factory=source_read)
-
-  @model_validator(mode="before")
-  @classmethod
-  def read_defaults(cls, values):
-    if isinstance(values, dict) and isinstance(values.get("read"), dict):
-      defaults = source_read().model_dump(exclude_unset=True)
-      return {**values, "read": {**defaults, **values["read"]}}
-    return values
-
-
-class StoreConfig(BaseModel):
-  """A standardized anomaly store written by moby-dick download, read with TensorStore."""
-
-  model_config = ConfigDict(extra="forbid")
-
-  path: str
-  io_threads: PositiveInt = Field(
-    default=16, description="TensorStore concurrency of file I/O and decoding, per process (Grain worker)"
-  )
 
 
 class MaskConfig(BaseModel):
@@ -147,24 +39,6 @@ class MaskConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   fill_value: float
-
-
-class PerformanceConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  ram_budget_mb: PositiveInt | None = None
-  max_workers: NonNegativeInt | None = None
-  max_buffer_size: PositiveInt | None = None
-  samples_to_check: PositiveInt | None = None
-
-
-class GrainDatasetConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  target_lead_times: Duration
-  split_date: str
-  local_batch_size: PositiveInt = Field(default=1, description="Samples per local device")
-  pick_performance_config: PerformanceConfig | None = None
 
 
 class PolicyConfig(BaseModel):

@@ -17,7 +17,6 @@
 
 import multiprocessing
 import os
-import pathlib
 import signal
 
 import numpy as np
@@ -25,30 +24,11 @@ import pytest
 import xarray as xr
 from absl import flags
 
-from mobydick.config import read_configs
 from mobydick.data import pipeline, stores
 from mobydick.data.grain_runtime import GrainRuntimeConfig
 from mobydick.data.source import select_levels
 from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
-
-PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
-
-
-def test_shipped_training_configs_are_valid():
-  """The training configs validate and read the store bound by scripts/train.sh and a graph file of the geometry
-  directory (which holds the grid mask: scripts/train.sh binds no mask)."""
-  for path in PRODUCTION_CONFIG.parent.glob("*.toml"):
-    configs = read_configs(path, schema=TrainingConfig)
-    assert configs.dataset.path == "/data/dataset"
-    assert configs.graph.path.startswith("/data/geometry/") and configs.graph.path.endswith(".nc")
-
-
-@pytest.mark.parametrize("section", ["climatology", "anomaly_std"])
-def test_statistics_of_the_old_dataloader_are_rejected(training_configs, section):
-  """The raw-data statistics of the previous dataloader are no longer accepted in training configs."""
-  with pytest.raises(ValueError, match=section):
-    TrainingConfig.model_validate({**training_configs.model_dump(), section: {"path": "/data/" + section}})
 
 
 def test_map_dataset_yields_inputs_targets_forcings(training_configs):

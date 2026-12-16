@@ -17,9 +17,9 @@
 import numpy as np
 import pytest
 
+from mobydick.data.config import SourceConfig
 from mobydick.data.stores import get_tendency_std
 from mobydick.geometry.grid import get_grid
-from mobydick.training.config import SourceConfig
 from mobydick.training.loss_masks import get_loss_masks, points_outside_the_grid_mask
 
 

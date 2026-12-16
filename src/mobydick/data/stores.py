@@ -19,8 +19,9 @@ import logging
 import numpy as np
 import xarray as xr
 
+from mobydick.data.config import Levels, LevelSliceConfig
 from mobydick.data.source import LevelSelection, open_standardized_anomalies, select_levels
-from mobydick.training.config import Levels, LevelSliceConfig, TrainingConfig
+from mobydick.training.config import TrainingConfig
 
 logger = logging.getLogger(__name__)
 

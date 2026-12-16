@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Validated settings of the graphs of a model (the `[graph]` table of the mesh configs) and of moby-dick
-make-icosahedral-mesh."""
+"""Validated settings of the graphs of a model: how the mesh commands build them (the `[graph]` table of the mesh
+configs), the settings of moby-dick make-icosahedral-mesh, and the graph file a training config reads."""
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat
 
@@ -53,3 +53,11 @@ class IcosahedralMeshConfig(BaseModel):
   license: str = ""
   splits: NonNegativeInt
   graph: GraphConfig
+
+
+class GraphFileConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  path: str = Field(
+    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs"
+  )
