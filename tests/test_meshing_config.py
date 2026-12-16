@@ -24,7 +24,6 @@ from pydantic import ValidationError
 from mobydick.config import read_configs
 from mobydick.meshing.config import (
   BathymetryFieldConfig,
-  IcosahedralMeshConfig,
   MeshGenerationConfig,
   field_arguments,
 )
@@ -170,16 +169,6 @@ def test_shipped_configs_are_valid(path):
     for field in shore:
       assert field.size_min == coarsening and field.field_min == 0.0
       assert field.field_max == pytest.approx(_shore_proximity_field_max(field.size_min, field.size_max), abs=2_500.0)
-
-
-@pytest.mark.parametrize("path", sorted(MESH_CONFIGS.glob("icosahedral_*.toml")), ids=lambda path: path.name)
-def test_shipped_icosahedral_configs_are_valid(path):
-  """Every shipped icosahedral mesh config validates, and its name and description give its number of refinements."""
-  configs = read_configs(path, schema=IcosahedralMeshConfig)
-  assert configs.splits == int(path.stem.removeprefix("icosahedral_"))
-  assert f"refined {configs.splits} times" in " ".join(configs.description.split())
-  assert configs.license
-  assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
 
 
 @pytest.mark.parametrize(

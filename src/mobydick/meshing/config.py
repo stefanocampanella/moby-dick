@@ -12,7 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Validated settings of the mesh generators (moby-dick make-ocean-mesh and make-icosahedral-mesh)."""
+"""Validated settings of moby-dick make-ocean-mesh: the coastline, its coarsening, the size fields and the levels of a
+hierarchy. Pydantic only: importing it loads no gmsh or seamsh."""
 
 import numbers
 from typing import Annotated, Any, Literal, Self
@@ -27,6 +28,8 @@ from pydantic import (
   field_validator,
   model_validator,
 )
+
+from mobydick.graphs.config import GraphConfig
 
 CurveType = Literal["polyline", "strictpolyline", "spline", "bspline"]
 
@@ -231,29 +234,6 @@ class CoarsenBoundariesConfig(ApplicationConfig):
     return list(self.x0)
 
 
-class GraphConfig(ApplicationConfig):
-  """The grid of the model and its graphs to and from the meshes, written to the graph file with them
-  (`mobydick.graphs.model_graphs`)."""
-
-  mask: str = Field(
-    description="Boolean (lat, lon) mask written by moby-dick download-mask: its unmasked points are the grid nodes. "
-    "Used as it is: an absolute path where the data are mounted, as in the training configs"
-  )
-  radius_query_fraction_edge_length: PositiveFloat = Field(
-    description="Encoder radius at each mesh vertex, as a fraction of the longest triangle edge at it "
-    "(mesh_graph.longest_incident_edges; GraphCast used the longest edge of the whole finest mesh), for the encoder "
-    "from the grid and from each mesh to the next coarser one. 0.6 already connects every grid point inside a "
-    "triangle; GraphCast found that 1 gives better predictions, but it triples the encoder edges of the ocean meshes"
-  )
-  decoder_circumradius_factor: float = Field(
-    ge=1.0,
-    description="Decoder cutoff, for the decoder to the grid and from each mesh to the next finer one: a node whose "
-    "projection onto the plane of its closest face is farther than this many circumradii from the face's "
-    "circumcentre gets no decoder edges (e.g. a node in a basin that the mesh leaves out). At least 1, which keeps "
-    "every node inside a face; inf keeps every node",
-  )
-
-
 class LevelConfig(ApplicationConfig):
   """One mesh of a hierarchy: its coastline coarsening (with its own seeds) and its size fields."""
 
@@ -318,16 +298,6 @@ class MeshGenerationConfig(ApplicationConfig):
       return list(self.levels)
     assert self.coarsen_boundaries is not None and self.fields is not None
     return [LevelConfig(coarsen_boundaries=self.coarsen_boundaries, fields=self.fields)]
-
-
-class IcosahedralMeshConfig(ApplicationConfig):
-  """Settings of moby-dick make-icosahedral-mesh: the icosahedral multi-mesh refined `splits` times, written with the
-  grid and the graphs of `graph` to a graph file."""
-
-  description: str = ""
-  license: str = ""
-  splits: NonNegativeInt
-  graph: GraphConfig
 
 
 def field_arguments(field: BaseModel) -> dict[str, Any]:

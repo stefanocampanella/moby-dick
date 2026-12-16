@@ -27,9 +27,9 @@ from mobydick.config import read_configs
 from mobydick.geometry.grid import Grid, get_grid
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs import model_graphs
+from mobydick.graphs.config import GraphConfig, IcosahedralMeshConfig
 from mobydick.graphs.graph_file import write_graph_file
 from mobydick.graphs.mesh import MeshData
-from mobydick.meshing.config import GraphConfig, IcosahedralMeshConfig
 
 logger = logging.getLogger(__name__)
 
