@@ -13,5 +13,5 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """xarray helpers: xarray objects holding JAX arrays (`xarray_jax`) and tree operations on
-datasets (`xarray_tree`).
+datasets (`xarray_tree`). No other mobydick package.
 """

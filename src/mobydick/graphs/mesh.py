@@ -201,7 +201,7 @@ def longest_incident_edges(vertices: np.ndarray, faces: np.ndarray) -> np.ndarra
   # maximum ignores, so the deduplicated edges of faces_to_edges are not needed.
   faces = np.asarray(faces)
   senders, receivers = faces.reshape(-1), np.roll(faces, -1, axis=1).reshape(-1)
-  # CHORD DISTANCE (straight line through the Earth), as the encoder's radius query (mesh_connectivity.
+  # CHORD DISTANCE (straight line through the Earth), as the encoder's radius query (connectivity.
   # get_points_to_mesh_edges, a k-d tree in Earth-centred coordinates) and the triangles themselves: the two must use
   # the same metric. Using geodesic distances instead (planned) means changing both; at the mesh sizes in use the chord
   # is shorter than the geodesic by about d³ / (24 R²): 0.0003 % at 120 km.

@@ -30,7 +30,7 @@ class GraphConfig(BaseModel):
   )
   radius_query_fraction_edge_length: PositiveFloat = Field(
     description="Encoder radius at each mesh vertex, as a fraction of the longest triangle edge at it "
-    "(mesh_graph.longest_incident_edges; GraphCast used the longest edge of the whole finest mesh), for the encoder "
+    "(mobydick.graphs.mesh.longest_incident_edges; GraphCast used the longest edge of the whole finest mesh), for the encoder "
     "from the grid and from each mesh to the next coarser one. 0.6 already connects every grid point inside a "
     "triangle; GraphCast found that 1 gives better predictions, but it triples the encoder edges of the ocean meshes"
   )

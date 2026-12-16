@@ -18,7 +18,7 @@ graph file (`mobydick.graphs.graph_file`) by the mesh commands.
 The node sets are the grid nodes (the unmasked grid points, row-major over the flattened grid) and the vertices of each
 mesh. Between each level and the next (the grid and mesh 0, mesh l-1 and mesh l):
 - the encoder, lower -> upper: every node of the lower level within the radius of a vertex of the upper mesh, a
-  fraction of the longest triangle edge at that vertex (`mesh_graph.longest_incident_edges`);
+  fraction of the longest triangle edge at that vertex (`mobydick.graphs.mesh.longest_incident_edges`);
 - the decoder, upper -> lower: the 3 vertices of the upper mesh's face closest to each node of the lower level (the face
   containing it, or the nearest one for a node outside the mesh), with the barycentric weights of the closest point. A
   node whose projection onto the plane of that face is farther from the face's circumcentre than

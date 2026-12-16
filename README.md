@@ -105,7 +105,7 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
-reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.grain_utils.GrainRuntimeConfig`).
+reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
 
 ## Running on a cluster
 
@@ -122,14 +122,35 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model.npz tra
 
 | Path | Contents |
 |---|---|
-| `src/mobydick/` | shared code: command line, data download and loading, meshes, graph network blocks, losses, normalization, training loop |
-| `src/mobydick/leviathan/` | the Leviathan model and its settings |
+| `src/mobydick/` | the package, one subpackage per area (see "Code layout") |
 | `configs/` | download, mesh and training settings |
 | `scripts/` | portable launchers for Apptainer |
 | `clusters/` | cluster-specific environments, jobs and benchmarks |
 | `tests/` | pytest suite (synthetic data, CPU only) |
 | `notebooks/` | exploratory notebooks, not maintained with the code |
 | `docs/` | logbook, findings on the data, slides of the ESiWACE3 hackathon on JUPITER |
+
+## Code layout
+
+| Package | Contents |
+|---|---|
+| `mobydick.cli` | the `moby-dick` command group; each command is imported only when it runs |
+| `mobydick.config`, `mobydick.task` | reading TOML settings; the variables and levels of a task |
+| `mobydick.geometry` | coordinate systems, barycentric coordinates, the grid and its mask |
+| `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph files |
+| `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
+| `mobydick.graph_statistics` | statistics of the graphs of a model |
+| `mobydick.data` | the standardized anomaly stores (download) and the training samples (Grain pipeline) |
+| `mobydick.gnn` | typed graph networks (from GraphCast) |
+| `mobydick.predictors` | predictor interface, losses, normalization, masks, autoregressive rollouts |
+| `mobydick.leviathan`, `mobydick.models` | the Leviathan model; the registry of models |
+| `mobydick.training` | the training loop, checkpoints, saved models, data parallelism |
+| `mobydick.xarray_utils`, `mobydick.plotting` | xarray with JAX arrays; plots of fields and graphs |
+
+Packages follow the same conventions: settings in `config.py` (pydantic models that reject unknown keys), click
+commands in `commands.py` (they read the settings and call the package's functions), the rest named after what it does.
+Lower layers do not import higher ones: the graphs and the meshes load no JAX, the data pipeline no model or training
+code, and only `mobydick.meshing` imports gmsh and seamsh; `tests/test_dependencies.py` checks the rules.
 
 ## Development
 

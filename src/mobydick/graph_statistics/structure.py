@@ -120,7 +120,7 @@ def processor_statistics(graph: Graph, num_sources: int, rng: np.random.Generato
   """Structure of a mesh graph: degrees, density, one-way edges, connected components, and the path metrics of the
   largest component.
 
-  Paths are computed on the undirected graph: the processor's edges go both ways (`mesh_graph.faces_to_edges`), which
+  Paths are computed on the undirected graph: the processor's edges go both ways (`mobydick.graphs.mesh.faces_to_edges`), which
   `edges_without_reverse` = 0 confirms.
   """
   num_nodes = graph.sender_nodes.size
@@ -140,7 +140,7 @@ def processor_statistics(graph: Graph, num_sources: int, rng: np.random.Generato
       "Directed edges / (nodes × (nodes − 1))", num_edges / (num_nodes * (num_nodes - 1)) if num_nodes > 1 else 0.0
     ),
     "edges_without_reverse": described(
-      "Directed edges whose reverse is missing (0 since mesh_graph.faces_to_edges adds the reverses of boundary "
+      "Directed edges whose reverse is missing (0 since mobydick.graphs.mesh.faces_to_edges adds the reverses of boundary "
       "edges, Nov 2026)",
       int(reverse_is_missing(graph.senders, graph.receivers, num_nodes).sum()),
     ),
