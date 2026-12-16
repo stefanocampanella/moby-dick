@@ -62,10 +62,10 @@ curve_type = "bspline"
 
 # Seeds (latitude, longitude): the ocean, and one in each sea behind straits narrower than the 20 km coarsening (the
 # Mediterranean, Black, Azov, Marmara and Baltic Seas), which would be lost without it and is a separate piece of the
-# mesh. The Red Sea has a seed too, but Bab-el-Mandeb stays open at 20 km: it is part of the ocean. Not seeded, and lost
-# (16 Dec 2026, seamsh 0.6.0+fork): the north of the Gulf of California, behind its islands, and channels and fjords
-# narrower than the coarsening, e.g. around Svalbard, Franz Josef Land and Severnaya Zemlya, in the Canadian Arctic
-# Archipelago and Greenland, the Strait of Magellan and the Strait of Georgia. The same seeds at every level.
+# mesh. Not seeded, and lost (16 Dec 2026, seamsh 0.6.0+fork): the north of the Gulf of California, behind its islands,
+# and channels and fjords narrower than the coarsening, e.g. around Svalbard, Franz Josef Land and Severnaya Zemlya, in
+# the Canadian Arctic Archipelago and Greenland, the Strait of Magellan and the Strait of Georgia. The same seeds at
+# every level.
 
 # Level 0, 50 km.
 [[levels]]
@@ -80,7 +80,6 @@ x0 = [
   [46.0, 36.5],  # Sea of Azov
   [40.8, 28.0],  # Sea of Marmara
   [58.0, 20.0],  # Baltic Sea
-  [20.0, 38.5],  # Red Sea
 ]
 
 [[levels.coarsen_boundaries.fields]]
@@ -112,7 +111,6 @@ x0 = [
   [46.0, 36.5],  # Sea of Azov
   [40.8, 28.0],  # Sea of Marmara
   [58.0, 20.0],  # Baltic Sea
-  [20.0, 38.5],  # Red Sea
 ]
 
 [[levels.coarsen_boundaries.fields]]
