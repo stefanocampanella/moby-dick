@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from mobydick.data.download import compute_tendency_std
+from mobydick.data.commands import compute_tendency_std
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs import model_graphs

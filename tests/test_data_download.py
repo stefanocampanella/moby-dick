@@ -30,6 +30,7 @@ import xarray as xr
 import xarray_tensorstore
 from click.testing import CliRunner
 
+from mobydick.data import commands
 from mobydick.data import download as downloader
 from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 from mobydick.data.source import get_tensorstore_context
@@ -341,7 +342,7 @@ class TestCli:
 
   @staticmethod
   def _run(input_paths, output_path, *options):
-    return CliRunner().invoke(downloader.download, [*input_paths, str(output_path), "--log-level", "warning", *options])
+    return CliRunner().invoke(commands.download, [*input_paths, str(output_path), "--log-level", "warning", *options])
 
   @FORMATS
   def test_download(self, input_paths, output_path, reference, download_settings, write_config, settings):
@@ -417,18 +418,18 @@ class TestMask:
     """The mask CLI refuses to replace an existing store without --overwrite."""
     output = tmp_path / "mask"
     arguments = [input_paths[0], str(output), "--log-level", "warning"]
-    assert CliRunner().invoke(downloader.download_mask, arguments).exit_code == 0
-    result = CliRunner().invoke(downloader.download_mask, arguments)
+    assert CliRunner().invoke(commands.download_mask, arguments).exit_code == 0
+    result = CliRunner().invoke(commands.download_mask, arguments)
     assert result.exit_code != 0
     assert "--overwrite" in result.output
-    assert CliRunner().invoke(downloader.download_mask, [*arguments, "--overwrite"]).exit_code == 0
+    assert CliRunner().invoke(commands.download_mask, [*arguments, "--overwrite"]).exit_code == 0
 
   def test_cli_level_from_config(self, input_paths, inputs, tmp_path):
     """The mask level and Zarr format come from the config."""
     config_path = tmp_path / "mask.toml"
     config_path.write_text("level = 1\nzarr_format = 3\n")
     output = tmp_path / "mask"
-    result = CliRunner().invoke(downloader.download_mask, [input_paths[0], str(output), "--config", str(config_path)])
+    result = CliRunner().invoke(commands.download_mask, [input_paths[0], str(output), "--config", str(config_path)])
     assert result.exit_code == 0, result.output
     mask = xr.open_dataarray(output, engine="zarr").load()
     np.testing.assert_array_equal(mask.values, inputs[0]["glorys_mask"].isel(depth=1).values.astype(bool))
@@ -493,11 +494,11 @@ class TestTendencyStd:
     """The store has one chunk per depth level (stores.get_tendency_std reads it: test_data_stores.py)."""
     output = tmp_path / "tendency_std"
     arguments = [standardized_path, str(output), "--log-level", "warning"]
-    result = CliRunner().invoke(downloader.compute_tendency_std, arguments)
+    result = CliRunner().invoke(commands.compute_tendency_std, arguments)
     assert result.exit_code == 0, result.output
     metadata = json.loads((output / ".zmetadata").read_text())["metadata"]
     assert metadata["thetao/.zarray"]["chunks"] == [1, 4, 5]
     written = xr.open_zarr(output).load()
     expected = self._expected(xarray_tensorstore.read(standardized["thetao"]).values)
     np.testing.assert_allclose(written["thetao"].values, expected, rtol=1e-6)
-    assert CliRunner().invoke(downloader.compute_tendency_std, arguments).exit_code != 0
+    assert CliRunner().invoke(commands.compute_tendency_std, arguments).exit_code != 0

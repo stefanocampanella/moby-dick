@@ -16,7 +16,7 @@
 
 Time-dependent variables become anomaly z-scores with respect to a 365-day climatology and anomaly standard deviation,
 static variables are min-max normalized, missing values are filled with 0 and all variables are float32. Training
-reads these stores (dataloader.StandardizedAnomalySource), adding the batch dimension and relative time.
+reads these stores (mobydick.data.source.StandardizedAnomalySource), adding the batch dimension and relative time.
 """
 
 import logging
@@ -26,7 +26,6 @@ import time
 from collections.abc import Hashable
 
 import botocore.session
-import click
 import dask
 import dask.array
 import humanize
@@ -38,8 +37,6 @@ import xarray_tensorstore
 from dask.diagnostics import ProgressBar
 from zarr.codecs import BloscCodec, BytesCodec, ShardingCodec, TransposeCodec
 
-from mobydick.cli import options
-from mobydick.config import read_configs
 from mobydick.data.config import CompressorConfig, DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 from mobydick.data.source import get_tensorstore_context
 
@@ -400,88 +397,28 @@ def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dat
   return dataset
 
 
-_CONFIG_OPTION = click.option(
-  "--config",
-  "config_path",
-  type=click.Path(path_type=pathlib.Path, exists=True, dir_okay=False, resolve_path=True),
-  help="TOML settings; defaults are used without it.",
-)
-_OVERWRITE_OPTION = click.option("--overwrite", is_flag=True, default=False, help="Overwrite OUTPUT if it exists.")
-_OUTPUT_ARGUMENT = click.argument(
-  "output_path",
-  metavar="OUTPUT",
-  type=click.Path(path_type=pathlib.Path, file_okay=False, resolve_path=True),
-)
-
-
-def _set_up[Config: (DownloadConfig, MaskDownloadConfig, TendencyStdConfig)](
-  schema: type[Config],
-  config_path: pathlib.Path | None,
-  output_path: pathlib.Path,
-  overwrite: bool,
-  log_level: str,
-) -> Config:
-  """Configure logging, read the settings (defaults without a config file) and check the output path."""
-  options.configure_logging(log_level)
-  configs = schema() if config_path is None else read_configs(config_path, schema=schema)
-  if output_path.exists() and not overwrite:
-    raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
-  logger.info(f"Using settings: {configs!r}")
-  return configs
-
-
-def _input_context(io_threads: int, *paths: str) -> tensorstore.Context:
+def input_context(io_threads: int, *paths: str) -> tensorstore.Context:
   """TensorStore context of the inputs, with S3 credentials if any of them is on S3."""
   is_s3 = any(path.startswith("s3://") for path in paths)
   return get_tensorstore_context(io_threads, get_aws_credentials() if is_s3 else None)
 
 
-@click.command()
-@click.argument("dataset_path", metavar="DATASET", type=str)
-@_OUTPUT_ARGUMENT
-@_CONFIG_OPTION
-@_OVERWRITE_OPTION
-@options.LOG_LEVEL_OPTION
-def download_mask(
-  dataset_path: str,
-  output_path: pathlib.Path,
-  config_path: pathlib.Path | None = None,
-  overwrite: bool = False,
-  log_level: str = "info",
-):
-  """Write a mask of DATASET at one depth level to OUTPUT, a local Zarr store holding one boolean DataArray.
-
-  DATASET is a Zarr store with consolidated metadata, given as a local path or a URL (e.g. s3://bucket/path). The
-  mask variable and level come from the settings (mobydick.data.config.MaskDownloadConfig).
-  """
-  configs = _set_up(MaskDownloadConfig, config_path, output_path, overwrite, log_level)
-  dataset = open_input(dataset_path, _input_context(1, dataset_path))
+def write_mask_store(
+  dataset_path: str, output_path: pathlib.Path, configs: MaskDownloadConfig, overwrite: bool = False
+) -> None:
+  """Write the mask of the dataset at dataset_path (moby-dick download-mask) to output_path."""
+  dataset = open_input(dataset_path, input_context(1, dataset_path))
   mask = get_mask(dataset, configs)
   logger.info(f"Writing {configs.name} ({dict(mask.sizes)}, {int(mask.sum())} unmasked points) to {output_path}")
   mask.to_zarr(output_path, mode="w" if overwrite else "w-", zarr_format=configs.zarr_format, consolidated=True)
 
 
-@click.command()
-@click.argument("standardized_path", metavar="STANDARDIZED", type=str)
-@_OUTPUT_ARGUMENT
-@_CONFIG_OPTION
-@_OVERWRITE_OPTION
-@options.LOG_LEVEL_OPTION
-def compute_tendency_std(
-  standardized_path: str,
-  output_path: pathlib.Path,
-  config_path: pathlib.Path | None = None,
-  overwrite: bool = False,
-  log_level: str = "info",
-):
-  """Write the standard deviation of the one-step differences of STANDARDIZED to OUTPUT, a local Zarr store.
-
-  STANDARDIZED is a store written by moby-dick download, given as a local path or a URL (e.g. s3://bucket/path). The
-  output (tendency_std of the training configs) normalizes the residuals predicted by the model. Settings:
-  mobydick.data.config.TendencyStdConfig.
-  """
-  configs = _set_up(TendencyStdConfig, config_path, output_path, overwrite, log_level)
-  standardized = open_input(standardized_path, _input_context(configs.io_threads, standardized_path))
+def write_tendency_std_store(
+  standardized_path: str, output_path: pathlib.Path, configs: TendencyStdConfig, overwrite: bool = False
+) -> None:
+  """Write the tendency_std of the standardized store at standardized_path (moby-dick compute-tendency-std) to
+  output_path."""
+  standardized = open_input(standardized_path, input_context(configs.io_threads, standardized_path))
   result = tendency_std(standardized, configs)
   compressor = _compressor(configs.compressor, configs.zarr_format)
   encoding = {
@@ -507,30 +444,16 @@ def compute_tendency_std(
   logger.info(f"Done in {humanize.precisedelta(time.perf_counter() - start_time)}")
 
 
-@click.command()
-@click.argument("dataset_path", metavar="DATASET", type=str)
-@click.argument("climatology_path", metavar="CLIMATOLOGY", type=str)
-@click.argument("anomaly_std_path", metavar="ANOMALY_STD", type=str)
-@_OUTPUT_ARGUMENT
-@_CONFIG_OPTION
-@_OVERWRITE_OPTION
-@options.LOG_LEVEL_OPTION
-def download(
+def write_standardized_store(
   dataset_path: str,
   climatology_path: str,
   anomaly_std_path: str,
   output_path: pathlib.Path,
-  config_path: pathlib.Path | None = None,
+  configs: DownloadConfig,
   overwrite: bool = False,
-  log_level: str = "info",
-):
-  """Write the standardized anomalies of DATASET to OUTPUT, a local Zarr store with consolidated metadata.
-
-  DATASET, CLIMATOLOGY and ANOMALY_STD are Zarr stores with consolidated metadata, given as local paths or URLs
-  (e.g. s3://bucket/path). Settings: mobydick.data.config.DownloadConfig (Zarr v2 without a config file).
-  """
-  configs = _set_up(DownloadConfig, config_path, output_path, overwrite, log_level)
-  context = _input_context(configs.io_threads, dataset_path, climatology_path, anomaly_std_path)
+) -> None:
+  """Write the standardized anomalies of the dataset at dataset_path (moby-dick download) to output_path."""
+  context = input_context(configs.io_threads, dataset_path, climatology_path, anomaly_std_path)
   dataset = open_input(dataset_path, context)
   climatology = open_input(climatology_path, context)
   anomaly_std = open_input(anomaly_std_path, context)

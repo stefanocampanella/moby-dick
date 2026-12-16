@@ -28,9 +28,9 @@ from mobydick.cli.banner import print_banner
 
 # Every command: name -> (module, attribute, extra that provides its dependencies or None).
 COMMANDS = {
-  "compute-tendency-std": ("mobydick.data.download", "compute_tendency_std", None),
-  "download": ("mobydick.data.download", "download", None),
-  "download-mask": ("mobydick.data.download", "download_mask", None),
+  "compute-tendency-std": ("mobydick.data.commands", "compute_tendency_std", None),
+  "download": ("mobydick.data.commands", "download", None),
+  "download-mask": ("mobydick.data.commands", "download_mask", None),
   "graph-statistics": ("mobydick.graph_statistics.commands", "graph_statistics_command", None),
   "make-icosahedral-mesh": ("mobydick.graphs.commands", "make_icosahedral_mesh", None),
   # gmsh and seamsh (GPL) only in the `mesh` extra: see mobydick.meshing.

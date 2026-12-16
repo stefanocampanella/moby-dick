@@ -201,7 +201,7 @@ def standardized_path(input_paths, tmp_path_factory) -> str:
   """The inputs standardized by moby-dick download into a Zarr v2 store."""
   from click.testing import CliRunner
 
-  from mobydick.data.download import download
+  from mobydick.data.commands import download
 
   root = tmp_path_factory.mktemp("standardized")
   config = root / "download.toml"
@@ -217,7 +217,7 @@ def mask_path(input_paths, tmp_path_factory) -> str:
   """The surface mask of the inputs written by moby-dick download-mask."""
   from click.testing import CliRunner
 
-  from mobydick.data.download import download_mask
+  from mobydick.data.commands import download_mask
 
   path = tmp_path_factory.mktemp("mask") / "mask"
   result = CliRunner().invoke(download_mask, [input_paths[0], str(path), "--log-level", "warning"])
@@ -250,7 +250,7 @@ def tendency_std_path(standardized_path, tmp_path) -> str:
   """tendency_std of the synthetic store, written by moby-dick compute-tendency-std."""
   from click.testing import CliRunner
 
-  from mobydick.data.download import compute_tendency_std
+  from mobydick.data.commands import compute_tendency_std
 
   output = tmp_path / "tendency_std"
   result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(output), "--log-level", "warning"])
