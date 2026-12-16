@@ -257,11 +257,14 @@ def test_grid(mask_path, inputs):
 
 
 def test_loss_masks(training_configs, tendency_std_path, mask_path):
-  """Per target variable and level: grid points with a non-constant series."""
+  """Per target variable and level: grid points decoded from the mesh with a non-constant series. A grid point the
+  decoder leaves out (too far from the mesh) is predicted from its own input only, so it is out of every variable's
+  mask, at every level."""
   configs = training_configs.model_copy(update={"tendency_std": SourceConfig(path=tendency_std_path)})
   tendency_std = dataloader_utils.get_tendency_std(configs)
   grid = dataloader_utils.get_grid(mask_path)
-  masks = dataloader_utils.get_loss_masks(tendency_std, grid, ["thetao", "zos"])
+  decoded = np.ones_like(grid.mask, dtype=bool)
+  masks = dataloader_utils.get_loss_masks(tendency_std, grid, ["thetao", "zos"], decoded)
   # Volume variables get one mask per level, surface variables a (lat, lon) one.
   assert masks["thetao"].dtype == bool and masks["thetao"].dims == ("level", "lat", "lon")
   assert masks["zos"].dims == ("lat", "lon")
@@ -270,11 +273,17 @@ def test_loss_masks(training_configs, tendency_std_path, mask_path):
   # The land column is outside the grid mask and constant.
   assert not masks["zos"].isel(lat=3, lon=4) and not masks["thetao"].isel(lat=3, lon=4).any()
   assert int(masks["thetao"].sum()) == 2 * 20 - 3
+  # A grid point that is not decoded is out of the loss of every variable, at every level.
+  assert masks["zos"].isel(lat=0, lon=0) and masks["thetao"].isel(lat=0, lon=0).any()
+  decoded[0, 0] = False
+  undecoded = dataloader_utils.get_loss_masks(tendency_std, grid, ["thetao", "zos"], decoded)
+  assert not undecoded["zos"].isel(lat=0, lon=0) and not undecoded["thetao"].isel(lat=0, lon=0).any()
+  assert int(undecoded["zos"].sum()) == int(masks["zos"].sum()) - 1
   # A target variable without tendency_std, or a grid with other coordinates, is an error.
   with pytest.raises(ValueError, match="so"):
-    dataloader_utils.get_loss_masks(tendency_std, grid, ["thetao", "so"])
+    dataloader_utils.get_loss_masks(tendency_std, grid, ["thetao", "so"], decoded)
   with pytest.raises(ValueError, match="lat coordinates"):
-    dataloader_utils.get_loss_masks(tendency_std, grid._replace(lat=grid.lat + 1), ["thetao"])
+    dataloader_utils.get_loss_masks(tendency_std, grid._replace(lat=grid.lat + 1), ["thetao"], decoded)
 
 
 def test_varying_targets_outside_the_grid_mask_are_counted(training_configs, tendency_std_path, mask_path):
