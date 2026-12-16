@@ -69,7 +69,7 @@ classifiers = ["Development Status :: 3 - Alpha",
     "Topic :: Scientific/Engineering :: Physics"]
 
 [project.scripts]
-moby-dick = "mobydick:cli"
+moby-dick = "mobydick.cli:cli"
 
 [project.urls]
 Homepage = "https://github.com/stefanocampanella/moby-dick"
@@ -107,8 +107,8 @@ requires = ["setuptools (>= 67.0)"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.package-data]
-# The banner of the command line (mobydick.banner).
-mobydick = ["assets/*.txt"]
+# The banner of the command line (mobydick.cli.banner).
+"mobydick.cli" = ["assets/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

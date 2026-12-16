@@ -12,14 +12,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the banner the command line prints first (mobydick.banner)."""
+"""Tests of the banner the command line prints first (mobydick.cli.banner)."""
 
 import io
 
 import pytest
 from click.testing import CliRunner
 
-from mobydick import banner, cli
+from mobydick.cli import banner, cli
 
 
 @pytest.fixture(autouse=True)

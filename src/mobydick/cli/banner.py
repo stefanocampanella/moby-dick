@@ -40,7 +40,7 @@ def version() -> str:
 
 
 def banner() -> str:
-  template = importlib.resources.files("mobydick").joinpath("assets/banner.txt").read_text(encoding="utf-8")
+  template = importlib.resources.files("mobydick.cli").joinpath("assets/banner.txt").read_text(encoding="utf-8")
   lines = template.format(version=version()).splitlines()
   width = max((len(line) for line in lines if set(line) != {"~"}), default=0)
   return "\n".join("~" * width if set(line) == {"~"} else line for line in lines) + "\n"

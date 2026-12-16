@@ -818,7 +818,7 @@ def test_graph_statistics_is_imported_only_when_it_runs():
   other commands (training on every rank) do not import it; the command is still listed and runs through the group."""
   import subprocess
 
-  probe = "import sys, mobydick; print('mobydick.graph_statistics.cli' in sys.modules)"
+  probe = "import sys, mobydick.cli; print('mobydick.graph_statistics.cli' in sys.modules)"
   result = subprocess.run(
     [sys.executable, "-c", probe],
     capture_output=True,
@@ -827,10 +827,10 @@ def test_graph_statistics_is_imported_only_when_it_runs():
     env={**os.environ, "MOBYDICK_NO_BANNER": "1", "PYTHONPATH": os.pathsep.join(sys.path)},
   )
   assert result.stdout.strip().splitlines()[-1] == "False"
-  import mobydick
+  from mobydick.cli import cli
 
-  assert "graph-statistics" in CliRunner().invoke(mobydick.cli, ["--help"]).output
-  result = CliRunner().invoke(mobydick.cli, ["graph-statistics", "--help"])
+  assert "graph-statistics" in CliRunner().invoke(cli, ["--help"]).output
+  result = CliRunner().invoke(cli, ["graph-statistics", "--help"])
   assert result.exit_code == 0 and "REGIONS_PATH" in result.output
 
 
