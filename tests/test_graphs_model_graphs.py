@@ -259,7 +259,7 @@ def test_points_closest_to_a_degenerate_face_get_its_nearest_vertex():
   nearest to it, instead of NaN weights (which an interpolating decoder would spread)."""
   vertices = np.array([[0.0, 0.0, 0.0], [1e5, 0.0, 0.0], [2e5, 0.0, 0.0]])
   mesh = TriangleMesh(vertices=vertices, faces=np.array([[0, 1, 2]]))
-  _, weights, _ = basis_utils.barycentric_coordinates(mesh, np.array([[1.9e5, 1e3, 0.0]]))
+  _, weights, _ = basis_utils.barycentric_coordinates(mesh.vertices, mesh.faces, np.array([[1.9e5, 1e3, 0.0]]))
   np.testing.assert_array_equal(weights, [[0.0, 0.0, 1.0]])
 
 
@@ -310,7 +310,7 @@ def test_decoder_breaks_ties_within_the_cutoff_by_the_smallest_face(faces, dista
   vertices = np.array([[0.0, 0.0, 0.0], [2e5, 0.0, 0.0], [0.0, 2e5, 0.0], [0.0, -2e4, 0.0], [2e4, -2e4, 0.0]])
   mesh = TriangleMesh(vertices=vertices, faces=np.array(faces))
   point = np.array([[-distance, 0.0, 0.0]])
-  query_face, _, _ = basis_utils.barycentric_coordinates(mesh, point)
+  query_face, _, _ = basis_utils.barycentric_coordinates(mesh.vertices, mesh.faces, point)
   assert set(mesh.faces[query_face[0]]) == {0, 3, 4}
   decoder = model_graphs.decoder(mesh, point, 1.5)
   np.testing.assert_array_equal(decoder.receivers, [0, 0, 0])

@@ -20,36 +20,37 @@ import logging
 import numpy as np
 import trimesh
 
-from mobydick.graphs.mesh import Mesh
-
 logger = logging.getLogger(__name__)
 
 
-def barycentric_coordinates(mesh: Mesh, points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def barycentric_coordinates(
+  vertices: np.ndarray, faces: np.ndarray, points: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
   """The face of the mesh closest to each point, the barycentric coordinates of the closest point in it, and the
   distance to it (0 for points on the mesh).
 
   Args:
-    mesh: Triangular mesh, in metres (see `compute_basis`).
-    points: Points [num_points, 3], in the coordinates of the mesh.
+    vertices: Vertices of the triangular mesh [num_vertices, 3], e.g. in metres.
+    faces: Its faces [num_faces, 3], indices of the vertices.
+    points: Points [num_points, 3], in the coordinates of the vertices.
 
   Returns:
-    Face indices [num_points], non-negative weights of the face's three vertices, in the order of `mesh.faces`, summing
+    Face indices [num_points], non-negative weights of the face's three vertices, in the order of `faces`, summing
     to 1 [num_points, 3], and distances [num_points] in the units of the coordinates.
   """
   # Without processing, trimesh keeps the order of the faces (it would merge vertices and drop degenerate faces).
-  surface = trimesh.Trimesh(vertices=mesh.vertices, faces=mesh.faces, process=False)
+  surface = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
   closest, distances, face_indices = trimesh.proximity.closest_point(surface, points)
   # Degenerate faces divide by zero (handled below).
   with np.errstate(divide="ignore", invalid="ignore"):
-    weights = trimesh.triangles.points_to_barycentric(mesh.vertices[mesh.faces[face_indices]], closest)
+    weights = trimesh.triangles.points_to_barycentric(vertices[faces[face_indices]], closest)
   # A closest point on an edge or a vertex can get weights a rounding error below zero.
   weights = np.clip(weights, 0.0, None)
   weights /= weights.sum(axis=1, keepdims=True)
   # A degenerate face (zero area) has no barycentric coordinates (NaN): all the weight on its vertex nearest the point.
   if not (finite := np.isfinite(weights).all(axis=1)).all():
     rows = np.flatnonzero(~finite)
-    corners = mesh.vertices[mesh.faces[face_indices[rows]]]
+    corners = vertices[faces[face_indices[rows]]]
     nearest = np.linalg.norm(corners - points[rows, None, :], axis=-1).argmin(axis=1)
     weights[rows] = np.eye(3)[nearest]
     logger.warning(f"{len(rows)} point(s) closest to degenerate faces: weight 1 on the face's nearest vertex")

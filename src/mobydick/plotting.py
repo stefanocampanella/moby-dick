@@ -16,12 +16,12 @@
 #
 # select, scale and plot_data are adapted from GraphCast's demo notebook by Stefano Campanella; the
 # changes are in the git history.
+import dataclasses
 import datetime
 import math
 from collections.abc import Callable, Sequence
 
 import cartopy.crs as ccrs
-import chex
 import matplotlib
 import matplotlib.collections as mc
 import matplotlib.pyplot as plt
@@ -29,13 +29,12 @@ import numpy as np
 import xarray
 from matplotlib.figure import Figure
 
-from mobydick.data.windows import fix_longitude as _fix_longitude
-from mobydick.geometry.gis import _cartesian_wkt, cartesian_to_lat_lon
+from mobydick.geometry.gis import _cartesian_wkt, cartesian_to_lat_lon, wrap_longitude
 from mobydick.gnn import typed_graph
 from mobydick.graphs.mesh import MeshGraph, TriangleMesh, faces_to_edges
 
 
-@chex.dataclass(frozen=True, eq=True)
+@dataclasses.dataclass(frozen=True)
 class Graph:
   """Data structure for a generic geospatial graph
 
@@ -50,7 +49,7 @@ class Graph:
   spatial_reference_system: str = _cartesian_wkt
 
 
-@chex.dataclass(frozen=True, eq=True)
+@dataclasses.dataclass(frozen=True)
 class EquirectangularGraph:
   """Data structure for a geospatial graph using equirectangular coordinates,
    i.e. where vertices are stored as a (latitudes, longitudes) tuple. Useful for plotting.
@@ -261,7 +260,7 @@ def get_line_collection(wgs_graph: EquirectangularGraph, **kwargs) -> mc.LineCol
 
 def fix_longitude(plot_f):
   def new_plot_f(*args, **kwargs):
-    args = (_fix_longitude(da) if isinstance(da, xarray.DataArray) else da for da in args)
+    args = (wrap_longitude(da) if isinstance(da, xarray.DataArray) else da for da in args)
     return plot_f(*args, **kwargs)
 
   return new_plot_f

@@ -144,7 +144,7 @@ def decoder(mesh: Mesh, points: np.ndarray, circumradius_factor: float) -> Bipar
   receiver, with the barycentric weights of the closest point in the face; none to a point whose projection onto the
   face's plane is more than `circumradius_factor` circumradii from the face's circumcentre. When several faces contain
   the closest point (a vertex or an edge), the point is kept if any of them is within the cutoff (`break_ties`)."""
-  face, weights, _ = barycentric_coordinates(mesh, points)
+  face, weights, _ = barycentric_coordinates(mesh.vertices, mesh.faces, points)
   vertices = np.asarray(mesh.vertices, np.float64)
   face, weights, distances = break_ties(np.asarray(mesh.faces), vertices, points, face, weights, circumradius_factor)
   faces = np.asarray(mesh.faces)[face]

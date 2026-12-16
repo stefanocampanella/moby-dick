@@ -16,15 +16,14 @@
 #
 # Contains code from GraphCast's icosahedral_mesh.py (merge_meshes, faces_to_edges), modified by Stefano
 # Campanella; the changes are in the git history.
-# TODO: switch from np.ndarray to chex.Array in type hints
 # TODO: MeshGraph and TriangleMesh share most of the code, refactor
 # TODO: TriangleMesh could easily hold possibly square meshes, not just triangular ones.
 """Utils for working with (multi-)mesh graphs and geospatial graphs."""
 
+import dataclasses
 import itertools
 from collections.abc import Sequence
 
-import chex
 import numpy as np
 from scipy import sparse
 from scipy.sparse import csgraph
@@ -36,7 +35,7 @@ from mobydick.geometry.gis import (
 )
 
 
-@chex.dataclass(frozen=True, eq=True)
+@dataclasses.dataclass(frozen=True)
 class TriangleMesh:
   """Data structure for triangular meshes on a geoid.
 
@@ -55,7 +54,7 @@ class TriangleMesh:
   node_tags: np.ndarray | None = None
 
 
-@chex.dataclass(frozen=True, eq=True)
+@dataclasses.dataclass(frozen=True)
 class MeshGraph:
   """Data structure for (multi-)mesh-graphs on a geoid.
 
@@ -76,7 +75,7 @@ class MeshGraph:
 
 # FIXME: mobydick.training.saved_model isn't able to deserialize a union with anything except None.
 #  However, it would be nice to have a way to store scalar mesh_size for backward compatibility with GraphCast for weather.
-@chex.dataclass(frozen=True, eq=True)
+@dataclasses.dataclass(frozen=True)
 class MeshData:
   """Data structure containing mesh graph and additional information."""
 
