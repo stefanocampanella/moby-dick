@@ -27,15 +27,19 @@ from absl import flags
 from mobydick.data import pipeline, stores
 from mobydick.data.grain_runtime import GrainRuntimeConfig
 from mobydick.data.source import select_levels
-from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
+
+
+def _sections(configs, dataset) -> dict:
+  """The settings sections and the opened store the pipeline functions take."""
+  return {"task": configs.task, "store": configs.dataset, "grain_dataset": configs.grain_dataset, "dataset": dataset}
 
 
 def test_map_dataset_yields_inputs_targets_forcings(training_configs):
   """The pipeline built from the config yields batches of inputs, targets and forcings with the task's variables."""
-  dataset = stores.get_dataset(training_configs)
+  dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
   assert dataset["level"].values.tolist() == list(training_configs.task.levels)
-  map_dataset = pipeline.get_map_dataset(training_configs, dataset, seed=0)
+  map_dataset = pipeline.get_map_dataset(**_sections(training_configs, dataset), seed=0)
   sample = map_dataset[0]
   assert sample is not None
   inputs, targets, forcings = sample
@@ -58,14 +62,13 @@ def test_map_dataset_yields_inputs_targets_forcings(training_configs):
 )
 def test_validation_windows_are_held_out_and_evenly_spaced(training_configs, reference, num_samples, first_input_days):
   """Validation windows start after split_date, spread evenly over the held-out days, and are the same every time."""
-  configs = TrainingConfig.model_validate({**training_configs.model_dump(), "validation": {"num_samples": num_samples}})
-  dataset = stores.get_dataset(configs)
-  validation = pipeline.get_validation_dataset(configs, dataset)
+  configs = training_configs
+  dataset = stores.get_dataset(configs.dataset, configs.task.levels)
+  validation = pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=num_samples)
   assert len(validation) == num_samples
-  for day, sample, again in zip(
-    first_input_days, validation, pipeline.get_validation_dataset(configs, dataset), strict=True
-  ):
-    for a, b in zip(sample, again, strict=True):
+  again = pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=num_samples)
+  for day, sample, same in zip(first_input_days, validation, again, strict=True):
+    for a, b in zip(sample, same, strict=True):
       xr.testing.assert_identical(a, b)
     inputs, targets, _ = sample
     assert set(targets.data_vars) == set(configs.task.target_variables)
@@ -75,14 +78,10 @@ def test_validation_windows_are_held_out_and_evenly_spaced(training_configs, ref
 
 
 def test_validation_needs_enough_held_out_windows(training_configs):
-  """More validation windows than the held-out period has are an error, as is a missing [validation] section."""
-  dataset = stores.get_dataset(training_configs)
-  without = TrainingConfig.model_validate({**training_configs.model_dump(), "validation": None})
-  with pytest.raises(ValueError, match="No \\[validation\\]"):
-    pipeline.get_validation_dataset(without, dataset)
-  configs = TrainingConfig.model_validate({**training_configs.model_dump(), "validation": {"num_samples": 4}})
+  """More validation windows than the held-out period has are an error, not fewer windows than asked for."""
+  dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
   with pytest.raises(ValueError, match="held-out period has 3"):
-    pipeline.get_validation_dataset(configs, dataset)
+    pipeline.get_validation_dataset(**_sections(training_configs, dataset), num_samples=4)
 
 
 @pytest.mark.parametrize("num_workers", [0, 1])
@@ -90,11 +89,11 @@ def test_stream_with_grain_workers(training_configs, num_workers):
   """Grain workers get the pickled pipeline and reopen the store; batches match those read in this process."""
   # Grain reads absl flags, which the moby-dick CLI marks as parsed.
   flags.FLAGS.mark_as_parsed()
-  dataset = stores.get_dataset(training_configs)
+  dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
   grain_runtime = GrainRuntimeConfig(num_workers=num_workers, num_threads=1, prefetch_buffer_size=1)
-  stream = pipeline.get_dataset_stream(training_configs, dataset, seed=0, grain_runtime=grain_runtime)
+  stream = pipeline.get_dataset_stream(**_sections(training_configs, dataset), seed=0, grain_runtime=grain_runtime)
   iterator = iter(stream.dataset)
-  expected = pipeline.get_map_dataset(training_configs, dataset, seed=0)
+  expected = pipeline.get_map_dataset(**_sections(training_configs, dataset), seed=0)
   for step in range(2):
     sample = expected[step]
     assert sample is not None
@@ -109,9 +108,9 @@ def test_grain_workers_survive_sigterm(training_configs):
   """Grain workers ignore SIGTERM, which a scheduler sends to all processes before a time limit, and still stop when
   the iterator is closed."""
   flags.FLAGS.mark_as_parsed()
-  dataset = stores.get_dataset(training_configs)
+  dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
   grain_runtime = GrainRuntimeConfig(num_workers=1, num_threads=1, prefetch_buffer_size=1)
-  stream = pipeline.get_dataset_stream(training_configs, dataset, seed=0, grain_runtime=grain_runtime)
+  stream = pipeline.get_dataset_stream(**_sections(training_configs, dataset), seed=0, grain_runtime=grain_runtime)
   others = set(multiprocessing.active_children())
   iterator = iter(stream.dataset)
   next(iterator)

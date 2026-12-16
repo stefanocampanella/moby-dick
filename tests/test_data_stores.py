@@ -24,8 +24,8 @@ from mobydick.data.config import SourceConfig
 
 def test_tendency_std_of_the_store(training_configs, tendency_std_path):
   """moby-dick compute-tendency-std writes what training reads: task levels selected, 0 at constant points."""
-  configs = training_configs.model_copy(update={"tendency_std": SourceConfig(path=tendency_std_path)})
-  tendency_std = stores.get_tendency_std(configs)
+  source = SourceConfig(path=tendency_std_path)
+  tendency_std = stores.get_tendency_std(source, training_configs.task.levels)
   assert set(tendency_std.data_vars) == {"thetao", "zos"}
   assert tendency_std["level"].values.tolist() == list(training_configs.task.levels)
   # Land (outside the mask) is 0 in the store at all times: constant, tendency_std 0.
@@ -40,6 +40,6 @@ def test_tendency_std_with_missing_values_fails(training_configs, tendency_std_p
   broken["zos"][0, 0] = np.nan
   path = tmp_path / "broken"
   broken.drop_encoding().to_zarr(path, zarr_format=2, consolidated=True)
-  configs = training_configs.model_copy(update={"tendency_std": SourceConfig(path=str(path))})
+  source = SourceConfig(path=str(path))
   with pytest.raises(ValueError, match="zos has missing or negative values"):
-    stores.get_tendency_std(configs)
+    stores.get_tendency_std(source, training_configs.task.levels)

@@ -26,6 +26,7 @@ from grain.experimental import pick_performance_config
 from grain.python import DatasetIterator, IterDataset
 
 # Importing grain_runtime also patches Grain's debug-mode specs for xarray (in workers too, which import this module).
+from mobydick.data import config as data_config
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainOptions, GrainRuntimeConfig
 from mobydick.data.source import (
   InputsTargetsForcings,
@@ -34,7 +35,6 @@ from mobydick.data.source import (
 from mobydick.data.stores import level_selection
 from mobydick.data.windows import _get_steps_per_window, extract_inputs_targets_forcings
 from mobydick.task import TaskConfig
-from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
 
 logger = logging.getLogger(__name__)
@@ -43,17 +43,15 @@ InputsTargetsForcingsIterator = DatasetIterator[InputsTargetsForcings]
 InputsTargetsForcingsIterDataset = IterDataset[InputsTargetsForcings]
 
 
-def get_task_config(
-  configs: TrainingConfig,
-  dataset: xr.Dataset | None = None,
-) -> TaskConfig:
+def get_task_config(task: data_config.TaskConfig, dataset: xr.Dataset | None = None) -> TaskConfig:
+  """The task of the `[task]` settings, with its levels resolved: those of `dataset`, opened with them (get_dataset),
+  or the listed levels without it."""
   if dataset is not None:
     levels = tuple(int(level) for level in dataset.level.values)
-  elif isinstance(configs.task.levels, tuple):
-    levels = configs.task.levels
+  elif isinstance(task.levels, tuple):
+    levels = task.levels
   else:
     raise ValueError("A selected dataset is required to resolve task.levels")
-  task = configs.task
   return TaskConfig(
     input_variables=task.input_variables,
     target_variables=task.target_variables,
@@ -72,7 +70,10 @@ class DatasetStream:
 
 
 def get_dataset_stream(
-  configs: TrainingConfig,
+  *,
+  task: data_config.TaskConfig,
+  store: data_config.StoreConfig,
+  grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   seed: int,
   grain_runtime: GrainRuntimeConfig | None = None,
@@ -83,23 +84,28 @@ def get_dataset_stream(
   grain_dataset.pick_performance_config is set.
   """
   grain_runtime = GrainRuntimeConfig() if grain_runtime is None else grain_runtime
-  map_dataset = get_map_dataset(configs=configs, dataset=dataset, seed=seed)
-  options = get_grain_options(configs, map_dataset, grain_runtime)
+  map_dataset = get_map_dataset(task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, seed=seed)
+  options = get_grain_options(grain_dataset.pick_performance_config, map_dataset, grain_runtime)
   return DatasetStream(to_dataset_iterator(map_dataset, options), options)
 
 
 # TODO: current implementation cannot handle target_lead_times which are slices, as needed for autoregressive rollouts.
 def get_map_dataset(
-  configs: TrainingConfig,
+  *,
+  task: data_config.TaskConfig,
+  store: data_config.StoreConfig,
+  grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   seed: int,
 ) -> grain.MapDataset:
   """Build the shuffled, batched and extracted MapDataset of the store, opened with the task levels (get_dataset)."""
-  task_config = get_task_config(configs, dataset)
+  task_config = get_task_config(task, dataset)
 
   # Split the dataset "causally": train on dates up to split_date, later ones are held out for evaluation. The source
   # reopens the store in each Grain worker, with the same levels and split.
-  datasource = _get_source(configs, dataset, task_config, end_date=configs.grain_dataset.split_date)
+  datasource = _get_source(
+    store, task.levels, dataset, task_config, grain_dataset.target_lead_times, end_date=grain_dataset.split_date
+  )
 
   map_dataset = (
     grain.MapDataset.source(_FlatSource(datasource))
@@ -108,56 +114,73 @@ def get_map_dataset(
     .shuffle(seed=seed)
     .slice(slice(jax.process_index(), None, jax.process_count()))
   )
-  return _batch_and_extract(map_dataset, configs, task_config)
+  return _batch_and_extract(map_dataset, grain_dataset, task_config)
 
 
-def get_init_sample(configs: TrainingConfig, dataset: xr.Dataset) -> InputsTargetsForcings:
+def get_init_sample(
+  *,
+  task: data_config.TaskConfig,
+  store: data_config.StoreConfig,
+  grain_dataset: data_config.GrainDatasetConfig,
+  dataset: xr.Dataset,
+) -> InputsTargetsForcings:
   """The first training window, with a batch of one: model parameters depend only on the shapes of the variables, not
   on their values or the batch size."""
-  task_config = get_task_config(configs, dataset)
-  window = _get_source(configs, dataset, task_config, end_date=configs.grain_dataset.split_date)[0]
-  return _extract(window, configs, task_config)
+  task_config = get_task_config(task, dataset)
+  source = _get_source(
+    store, task.levels, dataset, task_config, grain_dataset.target_lead_times, end_date=grain_dataset.split_date
+  )
+  return _extract(source[0], grain_dataset.target_lead_times, task_config)
 
 
 def _get_source(
-  configs: TrainingConfig,
+  store: data_config.StoreConfig,
+  levels: data_config.Levels,
   dataset: xr.Dataset,
   task_config: TaskConfig,
+  target_lead_times: str,
   start_date: str | None = None,
   end_date: str | None = None,
 ) -> StandardizedAnomalySource:
   """Windows of the store between start_date and end_date (included), as long as one input and target period."""
   return StandardizedAnomalySource(
-    configs.dataset.path,
-    levels=level_selection(configs.task.levels),
+    store.path,
+    levels=level_selection(levels),
     start_date=start_date,
     end_date=end_date,
-    io_threads=configs.dataset.io_threads,
+    io_threads=store.io_threads,
     window_size=_get_steps_per_window(
       dataset=dataset,
       input_duration=task_config.input_duration,
-      target_lead_times=configs.grain_dataset.target_lead_times,
+      target_lead_times=target_lead_times,
     ),
   )
 
 
-def get_validation_dataset(configs: TrainingConfig, dataset: xr.Dataset) -> grain.MapDataset:
-  """Held-out batches after grain_dataset.split_date: validation.num_samples windows, evenly spaced, in order.
+def get_validation_dataset(
+  *,
+  task: data_config.TaskConfig,
+  store: data_config.StoreConfig,
+  grain_dataset: data_config.GrainDatasetConfig,
+  dataset: xr.Dataset,
+  num_samples: int,
+) -> grain.MapDataset:
+  """Held-out batches after grain_dataset.split_date: num_samples windows, evenly spaced, in order.
 
-  The windows depend only on the store and the config (not on the seed or mesh), so validation losses of different
+  The windows depend only on the store and the settings (not on the seed or mesh), so validation losses of different
   runs are comparable. Each process gets every process_count-th window; the number of windows is rounded up to a
   multiple of the global batch size.
   """
-  if configs.validation is None:
-    raise ValueError("No [validation] section in the config")
-  task_config = get_task_config(configs, dataset)
+  task_config = get_task_config(task, dataset)
   times = dataset["time"].values
-  held_out = times[times > np.datetime64(pd.Timestamp(configs.grain_dataset.split_date))]
+  held_out = times[times > np.datetime64(pd.Timestamp(grain_dataset.split_date))]
   if held_out.size == 0:
-    raise ValueError(f"No timesteps after split_date {configs.grain_dataset.split_date}")
-  datasource = _get_source(configs, dataset, task_config, start_date=str(held_out[0]))
-  global_batch_size = jax.process_count() * configs.grain_dataset.local_batch_size
-  num_samples = -(-configs.validation.num_samples // global_batch_size) * global_batch_size
+    raise ValueError(f"No timesteps after split_date {grain_dataset.split_date}")
+  datasource = _get_source(
+    store, task.levels, dataset, task_config, grain_dataset.target_lead_times, start_date=str(held_out[0])
+  )
+  global_batch_size = jax.process_count() * grain_dataset.local_batch_size
+  num_samples = -(-num_samples // global_batch_size) * global_batch_size
   if num_samples > len(datasource):
     raise ValueError(f"{num_samples} validation windows requested, the held-out period has {len(datasource)}")
   indices = np.linspace(0, len(datasource) - 1, num_samples).round().astype(int)
@@ -166,7 +189,7 @@ def get_validation_dataset(configs: TrainingConfig, dataset: xr.Dataset) -> grai
     .map(_unflatten_sample)
     .slice(slice(jax.process_index(), None, jax.process_count()))
   )
-  return _batch_and_extract(map_dataset, configs, task_config)
+  return _batch_and_extract(map_dataset, grain_dataset, task_config)
 
 
 class _FlatSource(grain.RandomAccessDataSource):
@@ -219,9 +242,11 @@ class _Subset(grain.RandomAccessDataSource):
     return self._source[self._indices[record_key.__index__()]]
 
 
-def _batch_and_extract(map_dataset: grain.MapDataset, configs: TrainingConfig, task_config: TaskConfig):
+def _batch_and_extract(
+  map_dataset: grain.MapDataset, grain_dataset: data_config.GrainDatasetConfig, task_config: TaskConfig
+):
   """Batch local_batch_size samples per device, then split them into inputs, targets and forcings."""
-  local_batch_size = configs.grain_dataset.local_batch_size
+  local_batch_size = grain_dataset.local_batch_size
   if local_batch_size > 1:
     logger.info(f"Batching {local_batch_size} samples per device.")
     map_dataset = map_dataset.batch(
@@ -231,10 +256,10 @@ def _batch_and_extract(map_dataset: grain.MapDataset, configs: TrainingConfig, t
     )
 
   # Extract once per batch, before prefetch/device transfer.
-  return map_dataset.map(partial(_extract, configs=configs, task_config=task_config))
+  return map_dataset.map(partial(_extract, target_lead_times=grain_dataset.target_lead_times, task_config=task_config))
 
 
-def _extract(window: xr.Dataset, configs: TrainingConfig, task_config: TaskConfig) -> InputsTargetsForcings:
+def _extract(window: xr.Dataset, target_lead_times: str, task_config: TaskConfig) -> InputsTargetsForcings:
   """Split a window (or batch of windows) into inputs, targets and forcings of the task."""
   return extract_inputs_targets_forcings(
     window,
@@ -243,18 +268,19 @@ def _extract(window: xr.Dataset, configs: TrainingConfig, task_config: TaskConfi
     forcing_variables=task_config.forcing_variables,
     levels=None,
     input_duration=task_config.input_duration,
-    target_lead_times=configs.grain_dataset.target_lead_times,
+    target_lead_times=target_lead_times,
     to_jax=False,
   )
 
 
 def get_grain_options(
-  configs: TrainingConfig,
+  pick_config: data_config.PerformanceConfig | None,
   grain_dataset: grain.MapDataset,
   grain_runtime: GrainRuntimeConfig,
 ) -> GrainOptions:
-  """Return Grain options from grain_runtime, or picked at runtime if grain_dataset.pick_performance_config is set."""
-  if (pick_config := configs.grain_dataset.pick_performance_config) is None:
+  """Return Grain options from grain_runtime, or picked at runtime with pick_config (grain_dataset.pick_performance_config
+  of the settings) if given."""
+  if pick_config is None:
     return grain_runtime.options()
   else:
     # pick_performance_config needs to measure the size of elements drawn from a DatasetIterator. However, the current

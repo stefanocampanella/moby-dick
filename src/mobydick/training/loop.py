@@ -210,10 +210,10 @@ def train(
   model_config = get_model_config(configs)
   graphs = get_graphs(configs)
   grid = graphs.grid
-  dataset = stores.get_dataset(configs)
+  dataset = stores.get_dataset(configs.dataset, configs.task.levels)
   check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
-  task_config = pipeline.get_task_config(configs, dataset)
-  tendency_std = stores.get_tendency_std(configs)
+  task_config = pipeline.get_task_config(configs.task, dataset)
+  tendency_std = stores.get_tendency_std(configs.tendency_std, configs.task.levels)
   # Per target variable and level: grid points decoded from the mesh whose series is not constant (tendency_std > 0).
   decoded = graphs.decoded_grid_mask()
   if undecoded := int(np.sum(np.asarray(grid.mask, dtype=bool) & ~decoded)):
@@ -253,18 +253,19 @@ def train(
   optimizer, schedule = get_optimizer(configs)
 
   # Validation windows are read in this process (no Grain workers), only when the validation loss is computed.
+  sections = {
+    "task": configs.task,
+    "store": configs.dataset,
+    "grain_dataset": configs.grain_dataset,
+    "dataset": dataset,
+  }
   validation_dataset = None
   if configs.validation is not None:
-    validation_dataset = pipeline.get_validation_dataset(configs, dataset)
+    validation_dataset = pipeline.get_validation_dataset(**sections, num_samples=configs.validation.num_samples)
     logger.info(
       f"Validation on {len(validation_dataset)} batches per process every {configs.validation.interval_steps} steps."
     )
-  train_stream = pipeline.get_dataset_stream(
-    configs=configs,
-    dataset=dataset,
-    seed=configs.seed,
-    grain_runtime=grain_runtime,
-  )
+  train_stream = pipeline.get_dataset_stream(**sections, seed=configs.seed, grain_runtime=grain_runtime)
   # Saved with checkpoints and checked on restore, since Grain's iterator state depends on num_workers.
   grain_num_workers = orbax_utils.gather_grain_num_workers(train_stream)
   train_iterator = iter(train_stream.dataset)
@@ -272,7 +273,7 @@ def train(
   try:
     params = get_params(
       lambda rng_key, sample: loss_fn.init(rng_key, data=sample, static_data=static_data),
-      pipeline.get_init_sample(configs, dataset),
+      pipeline.get_init_sample(**sections),
       configs,
     )
     device_mesh = make_batch_mesh()

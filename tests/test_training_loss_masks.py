@@ -27,8 +27,8 @@ def test_loss_masks(training_configs, tendency_std_path, mask_path):
   """Per target variable and level: grid points decoded from the mesh with a non-constant series. A grid point the
   decoder leaves out (too far from the mesh) is predicted from its own input only, so it is out of every variable's
   mask, at every level."""
-  configs = training_configs.model_copy(update={"tendency_std": SourceConfig(path=tendency_std_path)})
-  tendency_std = get_tendency_std(configs)
+  source = SourceConfig(path=tendency_std_path)
+  tendency_std = get_tendency_std(source, training_configs.task.levels)
   grid = get_grid(mask_path)
   decoded = np.ones_like(grid.mask, dtype=bool)
   masks = get_loss_masks(tendency_std, grid, ["thetao", "zos"], decoded)
@@ -57,8 +57,8 @@ def test_varying_targets_outside_the_grid_mask_are_counted(training_configs, ten
   """Training warns about grid points with varying targets outside the graph file's mask (a file made with another
   mask): with the mask of the data there are none; marking an ocean point as land counts it, once for all targets and
   levels."""
-  configs = training_configs.model_copy(update={"tendency_std": SourceConfig(path=tendency_std_path)})
-  tendency_std = get_tendency_std(configs)
+  source = SourceConfig(path=tendency_std_path)
+  tendency_std = get_tendency_std(source, training_configs.task.levels)
   grid = get_grid(mask_path)
   assert points_outside_the_grid_mask(tendency_std, grid, ["thetao", "zos"]) == 0
   mask = grid.mask.copy()
