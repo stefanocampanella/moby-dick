@@ -251,11 +251,12 @@ class BathymetryHessianField(RasterField):
 
     spline_kwargs = spline_kwargs or {}
     filter_kwargs = filter_kwargs or {}
-    # Use canonical coordinates order, and fill land with the depth of the nearest sea point: a fill with a constant
-    # (e.g. 0) would put a step at every coastline, whose curvature would refine every coast whatever the bathymetry.
+    # Use canonical coordinates order, and fill land (missing or not deeper than 0) with the depth of the nearest sea
+    # point: a fill with a constant (e.g. 0) would put a step at every coastline, whose curvature would refine every
+    # coast whatever the bathymetry.
     da = da.transpose(latitude_dim, longitude_dim)
     data = da.to_numpy()
-    land = np.isnan(data)
+    land = ~(data > 0)
     if land.any() and not land.all():
       nearest = distance_transform_edt(land, return_distances=False, return_indices=True)
       data = data[tuple(nearest)]

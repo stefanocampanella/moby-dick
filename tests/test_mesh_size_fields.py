@@ -102,27 +102,29 @@ def test_bathymetry_field_rejects_negative_depths(tmp_path):
 
 
 def test_norm_of_hessian_of_a_quadratic():
-  """For z = a lat², the Hessian norm is |2a| (no smoothing, a spline that reproduces quadratics), in degrees."""
+  """For z = 1 + a lat², the Hessian norm is |2a| (no smoothing, a spline that reproduces quadratics), in degrees; the
+  constant keeps the depth positive (depths not above 0 are land, filled from the sea)."""
   lat = np.arange(-60.0, 61.0, 5.0)
   lon = np.arange(0.0, 360.0, 5.0)
   depth = xr.DataArray(
-    0.01 * np.tile(lat[:, None] ** 2, (1, lon.size)), dims=("lat", "lon"), coords={"lat": lat, "lon": lon}
+    1.0 + 0.01 * np.tile(lat[:, None] ** 2, (1, lon.size)), dims=("lat", "lon"), coords={"lat": lat, "lon": lon}
   )
   norm = BathymetryHessianField.norm_of_hessian(depth, filter_kwargs={"sigma": 0.0})
   np.testing.assert_allclose(norm.isel(lat=slice(2, -2)).values, 0.02, rtol=1e-6)
 
 
-def test_norm_of_hessian_has_no_curvature_at_the_coast():
-  """Land is filled with the depth of the nearest sea point before the smoothing, so a flat sea floor next to land has
-  no curvature at the coast: filling land with 0 made a step at every coastline, whose curvature refined every coast
-  to the field's smallest size whatever the bathymetry."""
+@pytest.mark.parametrize("land_value", [np.nan, 0.0], ids=["land missing", "land at zero depth"])
+def test_norm_of_hessian_has_no_curvature_at_the_coast(land_value):
+  """Land, missing or at zero depth, is filled with the depth of the nearest sea point before the smoothing, so a flat
+  sea floor next to land has no curvature at the coast: filling land with 0 made a step at every coastline, whose
+  curvature refined every coast to the field's smallest size whatever the bathymetry."""
   lat = np.arange(-60.0, 61.0, 1.0)
   lon = np.arange(0.0, 360.0, 1.0)
   depth = np.full((lat.size, lon.size), 0.5)
-  depth[:, 100:150] = np.nan  # a continent from 100 to 149 degrees east
+  depth[:, 100:150] = land_value  # a continent from 100 to 149 degrees east
   grid = xr.DataArray(depth, dims=("lat", "lon"), coords={"lat": lat, "lon": lon})
   norm = BathymetryHessianField.norm_of_hessian(grid, filter_kwargs={"sigma": 3.0})
-  np.testing.assert_allclose(norm.values[np.isfinite(depth)], 0.0, atol=1e-9)
+  np.testing.assert_allclose(norm.values[depth > 0], 0.0, atol=1e-9)
 
 
 def test_bathymetry_hessian_field(bathymetry_path):
