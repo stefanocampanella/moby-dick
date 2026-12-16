@@ -711,6 +711,13 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
 - **Descriptions** of all `configs/mesh/*.toml` match their fields (checked on 30 Oct 2026). The `lambrechts*`
   configs take the smaller of a shore-proximity and a bathymetry field; they said "uniform 300 km" before.
   `domain.sampling` in them is ignored (the shore-proximity field has its own).
+- **Coastline version** (checked on 16 Dec 2026): `ne_10m_coastline` (Natural Earth 1:10m physical) has file version
+  `5.0.0-pre9` (its `VERSION.txt`), the same file in every release from 5.0.0 to 5.1.2 (May 2022, the latest) and on
+  `master` of `nvkelso/natural-earth-vector`; the CDN's zip (naciscdn.org) is that file. The laptop copy is identical
+  (`git hash-object` of the `.shp`: `2066748e6cc68b7e6ac701d486658cb721cb772b`). The configs said "version 4.1.0"
+  until 16 Dec 2026: the newest entry of the version history in the bundled README, which was not updated for 5.0
+  (release 4.1.0 shipped file version 4.0.0, a different file). Graph and mesh files made before then carry the old
+  text in their `description`. To do: check the JUPITER copy in `data/geometry/ne_10m_coastline` the same way.
 - **seamsh limits the domain** (11 Nov 2026, read from the fork's `develop` at `f1ab87d` and measured with the
   standalone `validate_seamsh.py`): `coarsen_boundaries` keeps only the water reachable from the single seed `x0`
   (moby-dick: the stereographic origin, the North Pole) by a flood fill over a Delaunay triangulation of the coastline
