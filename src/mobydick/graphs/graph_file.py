@@ -37,6 +37,8 @@ import xarray as xr
 
 from mobydick.geometry.gis import cartesian_crs
 from mobydick.geometry.grid import Grid
+from mobydick.graphs import model_graphs
+from mobydick.graphs.config import GraphConfig
 from mobydick.graphs.mesh import MeshData, MeshGraph
 from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 
@@ -179,3 +181,18 @@ def read_size_fields(path: pathlib.Path | str, level: int = 0) -> dict[str, np.n
   with xr.open_datatree(path, engine="h5netcdf") as tree:
     mesh = tree[_level_name(level)].dataset
     return {str(name)[len("size_") :]: mesh[name].values for name in mesh.data_vars if str(name).startswith("size_")}
+
+
+def write_graphs(
+  output_path: pathlib.Path,
+  meshes: Sequence[MeshData],
+  grid: Grid,
+  configs: GraphConfig,
+  size_fields: Sequence[Mapping[str, np.ndarray] | None] | None = None,
+) -> None:
+  """Build the graphs of a model on `grid` and `meshes` (finest first) and write them, with the meshes' size fields,
+  to the graph file `output_path`."""
+  graphs = model_graphs.build(
+    meshes, grid, configs.radius_query_fraction_edge_length, configs.decoder_circumradius_factor
+  )
+  write_graph_file(output_path, graphs, size_fields)

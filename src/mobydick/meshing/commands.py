@@ -21,7 +21,7 @@ import click
 
 from mobydick.cli import options
 from mobydick.config import read_configs
-from mobydick.graphs.commands import read_grid
+from mobydick.geometry.grid import get_grid
 from mobydick.meshing.config import MeshGenerationConfig
 from mobydick.meshing.ocean_mesh import LevelOrderError, msh_paths, write_ocean_mesh
 
@@ -73,7 +73,8 @@ def make_ocean_mesh(
     if path.exists() and not overwrite:
       raise click.ClickException(f"{path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {configs!r}")
-  grid = read_grid(configs.graph)
+  logger.info(f"Reading the mask {configs.graph.mask}")
+  grid = get_grid(configs.graph.mask)
   try:
     write_ocean_mesh(configs, grid, output_path, msh_path)
   except LevelOrderError as error:

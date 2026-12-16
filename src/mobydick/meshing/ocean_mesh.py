@@ -27,7 +27,7 @@ import seamsh
 
 from mobydick.geometry.gis import CRSRegistry
 from mobydick.geometry.grid import Grid
-from mobydick.graphs.commands import write_graphs
+from mobydick.graphs.graph_file import write_graphs
 from mobydick.graphs.mesh import (
   MeshData,
   MeshGraph,
