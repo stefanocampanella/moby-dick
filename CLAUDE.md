@@ -612,9 +612,9 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   The mask, the radius and the cutoff are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the
   mesh commands read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
   built themselves before (a test; and on 14 Dec 2026 on the laptop for `uniform_120km` and every level of
-  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, an older copy than the training
-  mask's 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB peak (0.9 GB without them),
-  11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
+  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, which is ARCO-OCEAN version 2's
+  mask, see below; the training mask has 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB
+  peak (0.9 GB without them), 11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
   - **Cutoff at 1.5 on `hierarchy_50_120_300km`** (its version of 27 Nov 2026, now `hierarchy_50km`; 15 Dec 2026,
     laptop, local mask of 693,310 points): left out 1,213 grid nodes (0.17 %), 6,343 mesh0 nodes (3.5 %) and 1,790 mesh1
     nodes (5.8 %); the longest decoder edge goes from 196 to 75 km (to the grid), 1,546 to 186 km (mesh1 → mesh0) and
@@ -626,7 +626,27 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     `mesh2grid_edge_normalization_factor` (none) Leviathan divides decoder edge lengths by the longest decoder edge,
     which the cutoff shortens: a model trained on a graph file from before the cutoff gets other edge features on a
     file from after (do not mix them). `ModelGraphs` checks that each decoder gives every node 0 or 3 edges and
-    reaches some node.
+    reaches some node. Open (a TODO in `model_graphs.decoder`): a point outside the mesh closest to a boundary vertex
+    is measured against the one face the query picks among those sharing the vertex.
+  - **Masks of the graph files** (16 Dec 2026): every graph file made on the laptop used `data/glorys_mask_surface`
+    (693,310 sea points), which equals cell by cell the surface sea mask of ARCO-OCEAN version 2, `seafrac > 0` at
+    the first level (`s3://ogs-arco-ocean/historical/res=0p25`, Icechunk, read anonymously; same grid; copy in
+    `data/arco_ocean_v2_mask_surface`, 43,889 of its cells partly sea). The training mask on JUPITER (`glorys_mask`
+    of version 1 at level 0, `moby-dick download-mask`) has 693,039 points: graph files made with it differ.
+  - **Grid points with no mesh input** (16 Dec 2026, the meshes of 16 Dec, the version 2 mask): points with neither
+    encoder nor decoder edges (their prediction comes only from their own input, through the decoder's update of
+    their own state; they are in the loss): `uniform_50km` 4,829 (0.70 %; 5,210 without encoder edges, 5,845 without
+    decoder edges), `uniform_25km` 5,241, `uniform_100km` 4,398, `uniform_200km` 4,002, `bathymetry_50km` 4,895,
+    `hierarchy_20km_coast_20km` 5,334, `hierarchy_50km_coast_10km` 5,602 (0.81 %), `lambrechts` 2,438 (with the
+    Black Sea, Azov and Marmara, up to 1,180 km from the mesh); the 27 Nov hierarchy had 673. Half of them lie north of
+    60° N (2,391 at 50 km) and 902 are single coastal points; at 50 km they lie a median 23 km (90th percentile 78 km,
+    at most 276 km) from the nearest vertex. Largest clusters at 50 km (≥ 50 points): Khatanga Gulf, Franz Josef
+    Land, the north of the Gulf of California, the Alexander Archipelago, the fjords of Ellesmere Island, Svalbard,
+    northern and eastern Greenland (Uummannaq, Scoresby Sund) and Baffin Island, the Strait of Magellan, the Strait
+    of Georgia, the Seto Inland Sea and the Danish Belts. The count follows the mesh size at the coast more than the
+    coastline: both the encoder radius and the cutoff shrink with the coastal triangles (`hierarchy_50km_coast_10km`,
+    10 km at the coast: points a median 12 km from the mesh; the 27 Nov hierarchy had 50 km triangles at its 10 km
+    coastline). Script: `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/mask_v2/orphans.py` (laptop).
 - **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the

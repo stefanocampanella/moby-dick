@@ -2077,3 +2077,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   (the GLORYS12 static depth marks land as missing, its shallowest sea point is 7 m: no mesh changes).
 - The maintainer dropped the Red Sea seed from the 20 km configs (unnecessary: Bab-el-Mandeb stays open, the seed lay
   in the ocean); `uniform_200km` remeshed without it: the same 76,670 vertices and 6 pieces.
+
+## 2026-12-16 17:08: the #18 review points; the masks of the graph files
+
+- The maintainer decided: the tie between faces at a boundary vertex (decoder cutoff) becomes a TODO in the code
+  (`model_graphs.decoder`); the grid points with no mesh input are measured, with ARCO-OCEAN version 2's mask
+  (`seafrac > 0`).
+- The local mask (`data/glorys_mask_surface`, 693,310 points) equals version 2's surface `seafrac > 0` cell by cell
+  (read anonymously from the Icechunk repository with a scratch environment holding icechunk 2.4.2; snapshot
+  `GKVTZ4JN2MEW2C033N0G`): every local graph file already used it. JUPITER's training mask (version 1) has 693,039.
+- Points with neither encoder nor decoder edges: 4,002–5,602 (0.58–0.81 %) on the meshes of 16 Dec, 4,829 on
+  `uniform_50km`, against 673 on the 27 Nov hierarchy; half north of 60° N, in fjords, channels and archipelagos the
+  20 km coastline leaves out. The mesh size at the coast sets the count more than the coastline. Details in CLAUDE.md.
