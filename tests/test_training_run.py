@@ -57,7 +57,7 @@ with socket.socket() as s:
 jax.distributed.initialize(f"127.0.0.1:{port}", num_processes=1, process_id=0)
 jax.distributed.initialize = lambda *args, **kwargs: None
 
-from mobydick.training.loop import train
+from mobydick.training.commands import train
 
 train.main(sys.argv[1:], prog_name="moby-dick train")
 """

@@ -25,8 +25,9 @@ from mobydick.config import read_configs
 from mobydick.models import MODELS
 from mobydick.training import checkpoints as orbax_utils
 from mobydick.training import predictor
+from mobydick.training.commands import train
 from mobydick.training.config import CheckpointConfig, TrainingConfig
-from mobydick.training.loop import first_step, train
+from mobydick.training.loop import first_step
 
 PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
 

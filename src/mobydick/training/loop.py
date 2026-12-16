@@ -17,11 +17,9 @@ import logging
 import os
 import pathlib
 import shutil
-import sys
 import time
 from functools import partial
 
-import click
 import grain.python as grain
 import haiku as hk
 import jax
@@ -31,12 +29,9 @@ import xarray as xr
 from jax.experimental.multihost_utils import sync_global_devices
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
-from pydantic import ValidationError
 
-from mobydick.cli import options
-from mobydick.config import read_configs
 from mobydick.data import pipeline, stores
-from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainRuntimeConfig
+from mobydick.data.grain_runtime import GrainRuntimeConfig
 from mobydick.geometry.grid import check_grid_coordinates
 from mobydick.training import checkpoints as orbax_utils
 from mobydick.training import memory
@@ -65,13 +60,17 @@ logger = logging.getLogger(__name__)
 PREEMPTED_EXIT_STATUS = 75
 
 
+class Preempted(Exception):
+  """Training stopped after saving the checkpoint of a preemption step: resume it with --continue."""
+
+  def __init__(self, step: int):
+    super().__init__(f"preempted after step {step}")
+    self.step = step
+
+
 def first_step(restored_step: int | None) -> int:
   """The first step to run: a checkpoint holds the state after its step, so a restored run continues after it."""
   return 0 if restored_step is None else restored_step + 1
-
-
-def get_cwd() -> pathlib.Path:
-  return pathlib.Path.cwd()
 
 
 def check_writable_paths(
@@ -130,69 +129,24 @@ def _shutdown_jax_distributed():
   jax.distributed.shutdown()
 
 
-# FIXME: add docstring
-@click.command()
-@click.argument(
-  "config_path",
-  required=True,
-  type=click.Path(
-    path_type=pathlib.Path,
-    exists=True,
-    dir_okay=False,
-    resolve_path=True,
-  ),
-)
-@click.argument(
-  "output_path",
-  required=True,
-  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True, resolve_path=True),
-)
-@click.argument(
-  "train_path",
-  required=True,
-  type=click.Path(path_type=pathlib.Path, file_okay=False, writable=True, resolve_path=True),
-)
-@click.option(
-  "--continue",
-  "restart_from_previous_checkpoint",
-  help="Whether to continue previous training.",
-  default=False,
-  is_flag=True,
-)
-@click.option(
-  "--overwrite/--no-overwrite",
-  help="Whether to overwrite the final checkpoint.",
-  default=False,
-  is_flag=True,
-)
-@click.option(
-  "--tensorboard-logdir",
-  help="Tensorboard log directory.",
-  default=get_cwd() / "tb_logdir",
-  type=click.Path(path_type=pathlib.Path, resolve_path=True),
-)
-@options.LOG_LEVEL_OPTION
-def train(
-  config_path: pathlib.Path,
+def run(
+  configs: TrainingConfig,
   output_path: pathlib.Path,
   train_path: pathlib.Path,
+  grain_runtime: GrainRuntimeConfig,
+  *,
   restart_from_previous_checkpoint: bool = False,
   overwrite: bool = False,
   tensorboard_logdir: pathlib.Path | None = None,
-  log_level: str = "info",
-):
-  start_time = time.perf_counter()
-  options.configure_logging(log_level)
+  start_time: float | None = None,
+) -> None:
+  """Train the model of `configs`, with checkpoints in train_path, and save the final model to output_path.
 
-  configs = read_configs(config_path, schema=TrainingConfig)
-  try:
-    grain_runtime = GrainRuntimeConfig()
-  except ValidationError as error:
-    raise click.ClickException(f"Invalid {GRAIN_ENV_PREFIX}* environment variables:\n{error}") from error
-  logger.info(f"Using Grain runtime settings: {grain_runtime!r}")
-  # The container image sets its own XLA_FLAGS, which take precedence over the host's: log what XLA actually gets.
-  logger.info(f"Using XLA_FLAGS={os.environ.get('XLA_FLAGS', '')!r}")
-
+  Continues from the latest checkpoint with restart_from_previous_checkpoint, otherwise empties train_path. Raises
+  Preempted after saving a checkpoint at a preemption. start_time (time.perf_counter) starts the elapsed time of the
+  step lines, by default now.
+  """
+  start_time = time.perf_counter() if start_time is None else start_time
   jax.distributed.initialize()
   logger.info(
     f"Using a JAX mesh with {jax.device_count()} devices "
@@ -426,7 +380,7 @@ def train(
           f"Preempted: saved step {current_step} ({time.perf_counter() - checkpoint_start:.1f} s), stopping without "
           f"saving the model. Resume with --continue (exit status {PREEMPTED_EXIT_STATUS})."
         )
-        sys.exit(PREEMPTED_EXIT_STATUS)
+        raise Preempted(current_step)
   finally:
     # Stops the Grain workers, which ignore SIGTERM (pipeline.ignore_sigterm).
     train_iterator.close()

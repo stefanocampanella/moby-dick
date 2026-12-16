@@ -28,7 +28,7 @@ ENVIRONMENT = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
 CORE_MODULES = (
   "mobydick",
   "mobydick.cli",
-  "mobydick.training.loop",
+  "mobydick.training.commands",
   "mobydick.training.predictor",
   "mobydick.graph_statistics.commands",
   "mobydick.graphs.commands",
