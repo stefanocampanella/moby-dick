@@ -15,7 +15,8 @@
 """Reading the TOML settings of a command, validated by the pydantic models of each package's `config` module.
 
 Paths of inputs in the settings (`DataPath`) are relative to the data directory: `moby-dick --data-dir DIR`, or else
-the environment variable MOBYDICK_DATA_DIR, or else the current directory. Absolute paths are used as they are. Paths
+the environment variable MOBYDICK_DATA_DIR, or else the current directory. Absolute paths and URLs are used as they
+are. Paths
 given as command arguments (settings files, outputs) are relative to the current directory, as usual.
 """
 
@@ -47,13 +48,14 @@ def get_data_dir() -> pathlib.Path:
 
 
 def _resolve_data_path(value: str, info: ValidationInfo) -> str:
-  # Without a data directory in the validation context (settings validated by hand), the path stays as it is.
+  # Without a data directory in the validation context (settings validated by hand), the path stays as it is; so does
+  # a URL (s3://..., read by xarray through fsspec), which pathlib would take for a relative path.
   data_dir = (info.context or {}).get("data_dir")
-  return value if data_dir is None else str(pathlib.Path(data_dir, value))
+  return value if data_dir is None or "://" in value else str(pathlib.Path(data_dir, value))
 
 
 DataPath = Annotated[str, AfterValidator(_resolve_data_path)]
-"""The path of an input in the settings, relative to the data directory unless absolute; validated by
+"""The path of an input in the settings, relative to the data directory unless absolute or a URL; validated by
 `read_configs`, it holds the joined path."""
 
 

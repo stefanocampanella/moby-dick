@@ -31,6 +31,7 @@ class _Inputs(BaseModel):
   model_config = ConfigDict(extra="forbid")
   relative: DataPath
   absolute: DataPath
+  url: DataPath = "s3://bucket/store"
 
 
 def test_read_configs(tmp_path):
@@ -52,13 +53,13 @@ def test_invalid_configs_are_click_errors(tmp_path, content):
 
 
 def test_data_paths_are_joined_to_the_data_directory(tmp_path, data_dir):
-  """Relative input paths of the settings are joined to the data directory and absolute ones kept, so that settings
-  files work wherever the data are; validated by hand, without a data directory, a path stays as it is."""
+  """Relative input paths of the settings are joined to the data directory, and absolute ones and URLs (read by
+  xarray through fsspec) kept, so that settings files work wherever the data are; validated by hand, without a data
+  directory, a path stays as it is."""
   path = tmp_path / "config.toml"
-  path.write_text('relative = "geometry/mesh.nc"\nabsolute = "/srv/mask"\n')
-  assert read_configs(path, schema=_Inputs) == _Inputs(
-    relative=str(data_dir / "geometry/mesh.nc"), absolute="/srv/mask"
-  )
+  path.write_text('relative = "geometry/mesh.nc"\nabsolute = "/srv/mask"\nurl = "s3://bucket/tendency_std"\n')
+  expected = _Inputs(relative=str(data_dir / "geometry/mesh.nc"), absolute="/srv/mask", url="s3://bucket/tendency_std")
+  assert read_configs(path, schema=_Inputs) == expected
   assert _Inputs.model_validate({"relative": "a", "absolute": "/b"}) == _Inputs(relative="a", absolute="/b")
 
 

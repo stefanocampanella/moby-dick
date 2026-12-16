@@ -106,8 +106,8 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 
 Paths of inputs in the TOML files (the dataset, tendency_std, graph files, the mask, the coastline, the bathymetry)
 are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
-`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.nc`; absolute paths are used as they
-are. Paths given as arguments (settings files, outputs) are relative to the current directory.
+`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.nc`; absolute paths and URLs are used
+as they are. Paths given as arguments (settings files, outputs) are relative to the current directory.
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
 reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
