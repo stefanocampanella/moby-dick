@@ -24,14 +24,18 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
 
 - CLI (`src/mobydick/cli/__init__.py`, click, every command imported only when it runs; every command first prints the
   banner `src/mobydick/cli/assets/banner.txt` to
-  stderr, on rank 0 only, `MOBYDICK_NO_BANNER=1` to silence it; `python -m mobydick` works too): `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
+  stderr, on rank 0 only, `MOBYDICK_NO_BANNER=1` to silence it; `python -m mobydick` works too; paths of inputs in the
+  settings files are relative to the data directory, `moby-dick --data-dir DIR` or `MOBYDICK_DATA_DIR`, default the
+  current directory, unless absolute (since 16 Dec 2026; before, absolute container paths `/data/...`), and the
+  shipped configs name them `geometry/…`, `dataset`, `tendency_std`, `mask`, `bathymetry/…`):
+  `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
   `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.nc [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
   grid of the training mask and the model's graphs as a graph file, see "Graph files" below; `--msh` also writes the
-  mesh alone in gmsh's format, for viewing; paths are container paths, as in the training configs: run it in the mesh
-  image (`containers/mesh.def`; the training image has no gmsh since 27 Nov 2026) with the data mounted, e.g.
-  `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick
-  make-ocean-mesh configs/mesh/uniform_120km.toml /data/geometry/uniform_120km.nc`; the `bathymetry_*` and
-  `lambrechts` configs also need the bathymetry at `/data/bathymetry`; the coastline coarsening is the minimum of
+  mesh alone in gmsh's format, for viewing; run it in the mesh image (`containers/mesh.def`; the training image has
+  no gmsh since 27 Nov 2026) with the data directory holding `geometry/ne_10m_coastline` and `mask`, e.g.
+  `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick --data-dir
+  /data make-ocean-mesh configs/mesh/uniform_120km.toml data/geometry/uniform_120km.nc`; the `bathymetry_*` and
+  `lambrechts` configs also need `bathymetry` in it; the coastline coarsening is the minimum of
   `[[coarsen_boundaries.fields]]`, like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026;
   `combine-meshes` and `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder
   weights are in the graph file),
@@ -46,8 +50,8 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
 - Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml [--json OUTPUT.json]` (package
   `mobydick.graph_statistics`: `config`, `graphs`, `structure`, `geometry`, `squashed`, `quantities`, `compute`,
   `report`, `commands`;
-  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph file (an absolute container
-  path as in the training configs, so run it in the image with `--bind data/geometry:/data/geometry`), and
+  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph file (`geometry/uniform_50km.nc`
+  in the data directory, as in the training configs), and
   `message_passing_steps`, one per mesh, finest first; until 13 Nov 2026 the mask and meshes were CLI arguments, until
   14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph file, the graphs it trains
   on: encoders grid → mesh 0
@@ -517,7 +521,7 @@ no `data`; only `meshing` (not its `config`) imports gmsh and seamsh; `mobydick.
 5000-step demo on 8 nodes) validated by pydantic models in `training/config.py` (`TrainingConfig` with sections
 task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), graph
 (the graph file), mask (only `fill_value`), dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
-TOML are container paths (`/data/...`). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
+TOML are relative to the data directory (`scripts/train.sh` passes `--data-dir /data`, where it binds the inputs). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
 variables (`data.grain_runtime.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker
 count.
 Variables (29 Oct 2026): targets `zos`, `thetao`, `so`, `uo`, `vo` and sea ice (`siconc`, `sithick`, `usi`, `vsi`),
@@ -619,7 +623,8 @@ GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 
 
 **Meshes**: `meshing/` (seamsh, coastline shapefiles; the `mesh` extra: `ocean_mesh.py`, `size_fields.py`,
 `coastline.py`, the command in `commands.py`) generates mesh files from `configs/mesh/*.toml`;
-generated meshes and geometry live in `data/geometry` (gitignored, bound as `/data/geometry`).
+generated meshes and geometry live in `data/geometry` (gitignored, bound as `/data/geometry`; `geometry/` in the data
+  directory of the configs).
 - **Graph files** (14 Dec 2026, `mobydick/graphs/graph_file.py`, written by `make-ocean-mesh` and
   `make-icosahedral-mesh`;
   decided: the simplest NetCDF-4, groups read and written with `xr.DataTree`, no UGRID conventions; the UGRID mesh files

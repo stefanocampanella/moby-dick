@@ -104,13 +104,18 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph file (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
 
+Paths of inputs in the TOML files (the dataset, tendency_std, graph files, the mask, the coastline, the bathymetry)
+are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
+`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.nc`; absolute paths are used as they
+are. Paths given as arguments (settings files, outputs) are relative to the current directory.
+
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
 reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
 
 ## Running on a cluster
 
 `scripts/train.sh` and `scripts/download.sh` run the commands in the image with the inherited environment, binding the
-data under `/data` in the container; they work on any cluster. Cluster-specific settings live under `clusters/<name>/`.
+data under `/data` in the container (the data directory of the training configs); they work on any cluster. Cluster-specific settings live under `clusters/<name>/`.
 `clusters/jupiter` has the environment, Slurm jobs, a mesh study and JUBE benchmarks for the JUPITER booster (GH200
 GPUs, Jülich Supercomputing Centre):
 

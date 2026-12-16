@@ -2128,3 +2128,18 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   (`scripts/train.sh`, `scripts/download.sh`) run `python -m mobydick`, which works with any image (`__main__` passes
   `prog_name="moby-dick"`, so help and errors read the same). Also fixed: with lazy commands, the group set Grain's
   flags before Grain defined them, so the commands that read no data failed through the group.
+
+## 2026-12-16 23:20: config paths relative to one data directory
+
+- Follow-up of the subpackages PR (#23), as planned with the maintainer: the paths of inputs in the settings files
+  (`[graph] path`, `[dataset] path`, `[tendency_std] path` of the training configs; `[graph] mask`, the coastline and
+  the bathymetry of the mesh configs; `graph` of graph-statistics) are relative to one data directory, `moby-dick
+  --data-dir DIR` or `MOBYDICK_DATA_DIR` (default: the current directory); absolute paths still work. The shipped
+  configs name `geometry/...`, `dataset`, `tendency_std`, `mask` and `bathymetry/...` instead of `/data/...`, so they
+  run unchanged on the laptop (`--data-dir data`) and in the images (`--data-dir /data`), and the tests use them
+  with a data directory in `tmp_path` instead of rewriting their paths.
+- Code: `mobydick.config.DataPath`, joined to the data directory by `read_configs` (pydantic validation context);
+  graph-statistics no longer requires an absolute path. `scripts/train.sh` passes `--data-dir` (its container data
+  destination, `/data` by default); `mesh_study.sh` and the JUBE benchmarks rewrite `geometry/...` paths
+  (`summarize.py` also reads the configs of earlier results). Paths given as arguments stay relative to the current
+  directory.
