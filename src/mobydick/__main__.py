@@ -15,4 +15,5 @@
 from mobydick.cli import cli
 
 if __name__ == "__main__":
-  cli()
+  # The launchers run `python -m mobydick`: help and errors name the command as the console script does.
+  cli(prog_name="moby-dick")

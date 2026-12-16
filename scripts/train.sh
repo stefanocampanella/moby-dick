@@ -251,5 +251,7 @@ fi
 if $CONTINUE; then
     TRAIN_ARGS+=(--continue)
 fi
-exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" moby-dick train \
+# python -m runs the package found first on the path (the sources of PYTHONPATH, if set), not the moby-dick command
+# installed in the image, which an image built from older sources would break.
+exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" python -m mobydick train \
     "${TRAIN_ARGS[@]}" -- "$CONFIG_PATH" "$OUTPUT_PATH" "$TRAIN_PATH"

@@ -195,7 +195,12 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   not pinned: conda-forge's GDAL 3.13.1 builds need PROJ >= 9.8.1, while the image has GDAL 3.13.1 with PROJ 9.7.0
   (and pyproj 3.8.0 with its own PROJ 9.8.1, from the wheel); the CI log prints the same four versions. Pushing
   workflow files needs a GitHub token with the Workflows permission (fine-grained) or `workflow` scope.
-- Image rebuild (needed after dependency changes; `src/` comes from `APPTAINERENV_PYTHONPATH`):
+- Image rebuild (needed after dependency changes; `src/` comes from `APPTAINERENV_PYTHONPATH`; and once after the
+  subpackages PR of 16 Dec 2026, whose console script is `mobydick.cli:cli`: the `moby-dick` command of an image built before runs
+  `from mobydick import cli` on the current sources, gets the `mobydick.cli` package and fails with `TypeError:
+  'module' object is not callable`. `scripts/train.sh` and `scripts/download.sh` run `python -m mobydick`, which
+  works with any image; run the other commands the same way in old images, e.g. `apptainer exec moby-dick.sif python
+  -m mobydick make-icosahedral-mesh ...`):
   `spack env create --dir spack-env spack.yaml`, `spack -e spack-env containerize > moby-dick.def`, then
   `env APPTAINER_CACHEDIR=$FSCRATCH/.apptainer apptainer build moby-dick.sif moby-dick.def`. Build to a separate file
   first and ask before replacing the shared `moby-dick.sif`: running jobs use it. Run `containerize` from the checkout

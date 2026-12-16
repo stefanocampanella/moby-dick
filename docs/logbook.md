@@ -2121,4 +2121,10 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   `tests/test_dependencies.py` checks the rules with `ast`, that settings reject unknown keys, and that the CLI, the
   mesh settings and the graph files load no JAX, Grain or Orbax: `import mobydick.meshing.config` takes 0.06 s and
   226 modules (`mobydick.mesh_config`: 1.5 s, 3,422 modules, before the CLI became lazy).
-- No behaviour, file format or config schema changes. The notebooks still import the old paths.
+- No file format or config schema changes. The notebooks still import the old paths.
+- The review found that the images' `moby-dick` command (console script `from mobydick import cli`) fails on the new
+  sources (`mobydick.cli` is now a package: TypeError), so every job with the current image would fail. The maintainer
+  decided both: rebuild the images (training and mesh) before using this code on JUPITER, and the launchers
+  (`scripts/train.sh`, `scripts/download.sh`) run `python -m mobydick`, which works with any image (`__main__` passes
+  `prog_name="moby-dick"`, so help and errors read the same). Also fixed: with lazy commands, the group set Grain's
+  flags before Grain defined them, so the commands that read no data failed through the group.
