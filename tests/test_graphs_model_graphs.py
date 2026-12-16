@@ -32,8 +32,7 @@ from mobydick.geometry.gis import (
   get_transform,
 )
 from mobydick.geometry.grid import Grid
-from mobydick.graphs import connectivity, model_graphs
-from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import connectivity, icosahedral, model_graphs
 from mobydick.graphs.mesh import Mesh, TriangleMesh, longest_incident_edges
 
 LAT = np.arange(-85.0, 90.0, 10.0)
@@ -54,7 +53,7 @@ def _basis(mesh: Mesh, points: np.ndarray) -> sparse.csr_matrix:
 
 @pytest.fixture(scope="module")
 def mesh():
-  return icosahedral_mesh.get_multi_mesh_graph(2)
+  return icosahedral.get_multi_mesh_graph(2)
 
 
 @pytest.fixture(scope="module")
@@ -116,8 +115,8 @@ def test_basis_at_the_vertices_of_a_finer_mesh():
   """Mesh to mesh: at the vertices of the next refinement of an icosahedral mesh (on the unit sphere, where the new
   vertices lie radially above the midpoints of the coarse edges), the coarse basis is 1 at the shared vertices and (1/2,
   1/2) on the two ends of the split edge, e.g. for hierarchical meshes."""
-  _, fine = icosahedral_mesh.get_hierarchy_of_triangular_meshes_for_sphere(1)
-  coarse = icosahedral_mesh.get_multi_mesh_graph(0, crs=cartesian_unit_sphere_crs)
+  _, fine = icosahedral.get_hierarchy_of_triangular_meshes_for_sphere(1)
+  coarse = icosahedral.get_multi_mesh_graph(0, crs=cartesian_unit_sphere_crs)
   basis = _basis(coarse, fine.vertices).toarray()
 
   num_coarse = len(coarse.vertices)
@@ -179,7 +178,7 @@ def test_basis_equals_scipy_linear_interpolation_in_cartesian_coordinates():
   polyhedron (scipy gives NaN there), so the query points are random points on the faces, which the basis gets moved
   along the face normal by up to 1 km. scipy gets them moved inwards by 1e-9 of the Earth's radius (6 mm): exactly on
   the boundary, rounding puts some outside. The interior vertex of their tetrahedron then weighs up to about 1e-6."""
-  mesh = icosahedral_mesh.get_multi_mesh_graph(3)
+  mesh = icosahedral.get_multi_mesh_graph(3)
   vertices = np.asarray(mesh.vertices, dtype=np.float64)
   faces = np.asarray(mesh.faces)
   hull_faces = {tuple(sorted(face)) for face in ConvexHull(vertices).simplices}
@@ -243,7 +242,7 @@ def test_grid_basis_interpolates_a_function_given_at_the_mesh_vertices(mask):
   to_lat_lon = get_transform(cartesian_crs, equirectangular_crs)
   errors = []
   for splits in (3, 4, 5):
-    mesh = icosahedral_mesh.get_multi_mesh_graph(splits)
+    mesh = icosahedral.get_multi_mesh_graph(splits)
     lon_mesh, lat_mesh = np.asarray(to_lat_lon(mesh.vertices)).T
     basis = _basis(mesh, model_graphs.grid_node_positions(Grid(lat=LAT, lon=LON, mask=mask)))
     errors.append(np.abs(basis @ _smooth_function(lat_mesh, lon_mesh) - expected).max())
@@ -322,7 +321,7 @@ def test_decoder_breaks_ties_within_the_cutoff_by_the_smallest_face(faces, dista
 def test_decoded_grid_mask_is_the_grid_points_with_decoder_edges(mask):
   """The decoded grid mask holds the grid points that receive decoder edges from the finest mesh, on the (lat, lon)
   grid: the points left out of the loss are those the decoder leaves out (and those outside the grid mask)."""
-  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], Grid(lat=LAT, lon=LON, mask=mask), 0.6, 1.5)
+  graphs = model_graphs.build([icosahedral.get_multi_mesh_data(2)], Grid(lat=LAT, lon=LON, mask=mask), 0.6, 1.5)
   np.testing.assert_array_equal(graphs.decoded_grid_mask(), mask)
   decoder = graphs.decoders[0]
   kept = decoder.receivers != 5
@@ -339,7 +338,7 @@ def test_build_connects_every_pair_of_consecutive_levels(mask):
   """A model on a hierarchy has, per mesh, an encoder from the level below (the grid nodes, the unmasked points, for
   mesh 0; the finer mesh's vertices otherwise) and a decoder back to it with 3 edges per receiver; every sender and
   receiver is a node of its level."""
-  meshes = [icosahedral_mesh.get_multi_mesh_data(3), icosahedral_mesh.get_multi_mesh_data(1)]
+  meshes = [icosahedral.get_multi_mesh_data(3), icosahedral.get_multi_mesh_data(1)]
   graphs = model_graphs.build(meshes, Grid(lat=LAT, lon=LON, mask=mask), 0.6, 1.5)
   assert graphs.num_levels == 2 and len(graphs.encoders) == len(graphs.decoders) == 2
   np.testing.assert_array_equal(graphs.grid_points, np.flatnonzero(mask))
@@ -356,7 +355,7 @@ def test_build_connects_every_pair_of_consecutive_levels(mask):
 def test_encoder_edges_are_the_points_within_the_radius_of_each_vertex(mask):
   """The encoder connects a grid node to a mesh vertex exactly when their distance (straight line) is at most the
   fraction of the longest triangle edge at the vertex; edges are sorted by receiver, then sender."""
-  mesh = icosahedral_mesh.get_multi_mesh_graph(2)
+  mesh = icosahedral.get_multi_mesh_graph(2)
   grid = Grid(lat=LAT, lon=LON, mask=mask)
   points = model_graphs.grid_node_positions(grid)
   encoder = model_graphs.encoder(points, mesh, 0.6)

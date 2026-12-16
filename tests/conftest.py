@@ -294,7 +294,7 @@ class TinyModel:
 @pytest.fixture(scope="session")
 def tiny_model() -> TinyModel:
   """Inputs `zos`, targets `zos`, forcings `2t` over a batch of 8, a loss mask with land at the northernmost row."""
-  from mobydick.graphs import icosahedral as icosahedral_mesh
+  from mobydick.graphs import icosahedral
   from mobydick.leviathan.model import ModelConfig, TaskConfig
 
   lat, lon, batch_size = np.arange(-75.0, 90.0, 30.0), np.arange(0.0, 360.0, 45.0), 8
@@ -315,7 +315,7 @@ def tiny_model() -> TinyModel:
       input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
     ),
     model_config=ModelConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1),
-    mesh_data=icosahedral_mesh.get_multi_mesh_data(1),
+    mesh_data=icosahedral.get_multi_mesh_data(1),
     batch_size=batch_size,
     batch=(xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})),
     mask=xr.DataArray(ocean, dims=("lat", "lon"), coords={"lat": lat, "lon": lon}),

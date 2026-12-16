@@ -12,14 +12,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the plotting helpers (plot_utils.py), with matplotlib's non-interactive Agg backend (see conftest.py)."""
+"""Tests of the plotting helpers (plotting.py), with matplotlib's non-interactive Agg backend (see conftest.py)."""
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import xarray as xr
 
-from mobydick import plotting as plot_utils
+from mobydick import plotting
 from mobydick.geometry.gis import _cartesian_wkt
 from mobydick.gnn import typed_graph
 from mobydick.graphs.mesh import TriangleMesh
@@ -41,7 +41,7 @@ def data() -> xr.Dataset:
 
 def test_select(data):
   """A variable of the first batch element, at a level, for at most max_steps steps."""
-  selected = plot_utils.select(data, "t", level=20, max_steps=2)
+  selected = plotting.select(data, "t", level=20, max_steps=2)
   assert selected.dims == ("time", "lat", "lon")
   np.testing.assert_array_equal(selected.values, data["t"].isel(batch=0, time=[0, 1]).sel(level=20).values)
 
@@ -57,16 +57,16 @@ def test_select(data):
 def test_scale(center, robust, limits, cmap):
   """Color limits from the data range (2-98 percentiles if robust), symmetric around the center if given."""
   values = xr.DataArray(np.linspace(0.0, 100.0, 101))
-  _, norm, colormap = plot_utils.scale(values, center=center, robust=robust)
+  _, norm, colormap = plotting.scale(values, center=center, robust=robust)
   np.testing.assert_allclose([norm.vmin, norm.vmax], limits)
   assert colormap == cmap
 
 
 def test_plot_data_animates_the_time_steps(data):
   """One panel per field; the update function shows the frame's step and data."""
-  fields = {name: plot_utils.scale(plot_utils.select(data, "t", level=level)) for name, level in (("a", 10), ("b", 20))}
+  fields = {name: plotting.scale(plotting.select(data, "t", level=level)) for name, level in (("a", 10), ("b", 20))}
 
-  figure, update, num_frames = plot_utils.plot_data(fields, "title", plot_size=1)
+  figure, update, num_frames = plotting.plot_data(fields, "title", plot_size=1)
   update(2)
 
   assert num_frames == 3
@@ -79,13 +79,13 @@ def test_plot_data_animates_the_time_steps(data):
 
 def test_points_and_lines_of_a_graph():
   """Points are (longitude, latitude) pairs and lines join the ends of each edge."""
-  graph = plot_utils.EquirectangularGraph(
+  graph = plotting.EquirectangularGraph(
     vertices=(np.array([0.0, 10.0, 20.0]), np.array([100.0, 110.0, 120.0])), edges=(np.array([0, 1]), np.array([1, 2]))
   )
-  points, lines = plot_utils.get_points_and_lines(graph)
+  points, lines = plotting.get_points_and_lines(graph)
   assert points == [(100.0, 0.0), (110.0, 10.0), (120.0, 20.0)]
   assert lines == [[(100.0, 0.0), (110.0, 10.0)], [(110.0, 10.0), (120.0, 20.0)]]
-  collection = plot_utils.get_line_collection(graph, linewidths=0.5)
+  collection = plotting.get_line_collection(graph, linewidths=0.5)
   np.testing.assert_array_equal(collection.get_segments()[1], [[110.0, 10.0], [120.0, 20.0]])
 
 
@@ -97,7 +97,7 @@ def test_mesh_size_plot():
     dims=("lat", "lon"),
     coords={"lat": np.linspace(-75, 75, 6), "lon": lon},
   )
-  figure = plot_utils.mesh_size_plot(size, normalize=True)
+  figure = plotting.mesh_size_plot(size, normalize=True)
   image = figure.axes[0].get_images()[0].get_array()
   assert np.nanmin(image) == 0.0 and np.nanmax(image) == 1.0
   plt.close(figure)
@@ -112,7 +112,7 @@ def _octahedron(radius: float = 1.0) -> TriangleMesh:
 
 def test_graph_defaults_to_earth_centred_coordinates():
   """Like meshes, a graph's vertices default to WGS84 Earth-centred coordinates (the WKT, not a registry name)."""
-  graph = plot_utils.Graph(vertices=np.zeros((2, 3)), edges=(np.array([0]), np.array([1])))
+  graph = plotting.Graph(vertices=np.zeros((2, 3)), edges=(np.array([0]), np.array([1])))
   assert graph.spatial_reference_system == _cartesian_wkt
 
 
@@ -125,7 +125,7 @@ EXPECTED_LONGITUDES = [0.0, 0.0, 90.0, 180.0, 270.0]
 def test_mesh_to_latlon():
   """Vertices on the unit sphere become (latitude, longitude) in degrees, longitudes in [0, 360); each edge of the
   faces appears once, undirected."""
-  graph = plot_utils.mesh_to_latlon(_octahedron(), unit_sphere=True)
+  graph = plotting.mesh_to_latlon(_octahedron(), unit_sphere=True)
 
   latitudes, longitudes = graph.vertices
   np.testing.assert_allclose(latitudes, EXPECTED_LATITUDES, atol=1e-9)
@@ -159,10 +159,10 @@ def test_typed_to_latlon():
     edges={between: edges([0, 1], [0, 2]), within: edges([0, 1, 2, 3], [1, 2, 3, 0])},
   )
 
-  pole2equator = plot_utils.typed_to_latlon(graph, "pole2equator")
+  pole2equator = plotting.typed_to_latlon(graph, "pole2equator")
   latitudes, _ = pole2equator.vertices
   np.testing.assert_allclose(latitudes, [90.0, -90.0, 0.0, 0.0, 0.0, 0.0], atol=1e-9)
   np.testing.assert_array_equal(np.stack(pole2equator.edges), [[0, 1], [2, 4]])
-  ring = plot_utils.typed_to_latlon(graph, "ring")
+  ring = plotting.typed_to_latlon(graph, "ring")
   np.testing.assert_allclose(ring.vertices[1], EXPECTED_LONGITUDES[1:], atol=1e-9)
   np.testing.assert_array_equal(np.stack(ring.edges), [[0, 1, 2, 3], [1, 2, 3, 0]])

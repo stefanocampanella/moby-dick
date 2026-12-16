@@ -21,8 +21,7 @@
 import numpy as np
 import pytest
 
-from mobydick.graphs import connectivity
-from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import connectivity, icosahedral
 from mobydick.graphs.mesh import MeshGraph, longest_incident_edges
 
 # WGS84 ellipsoid.
@@ -44,7 +43,7 @@ def _wgs84_to_ecef(latitude: np.ndarray, longitude: np.ndarray) -> np.ndarray:
 
 def _earth_mesh(splits: int = 3) -> MeshGraph:
   """The icosahedral multi-mesh with its vertices on the WGS84 ellipsoid, in the coordinates of the grid."""
-  return icosahedral_mesh.get_multi_mesh_graph(splits)
+  return icosahedral.get_multi_mesh_graph(splits)
 
 
 @pytest.fixture
@@ -88,7 +87,7 @@ def test_radius_query_indices(grid, partial_mask, masked, varying):
   the longest finest edge, more than the circumradius of a face) every valid grid point is reached. A radius per
   vertex is centred on the mesh vertices. (The legacy test's unit-sphere mesh found no edges at all.)"""
   grid_latitude, grid_longitude = grid
-  mesh_data = icosahedral_mesh.get_multi_mesh_data(3)
+  mesh_data = icosahedral.get_multi_mesh_data(3)
   mesh = mesh_data.mesh_graph
   assert mesh_data.mesh_size is not None
   radius = 0.6 * mesh_data.mesh_size
@@ -121,7 +120,7 @@ def test_radius_from_the_longest_incident_edge_reaches_every_point_on_an_irregul
   the triangles cover the sphere, also with irregular triangles (vertices moved by up to a third of an edge). A
   uniform radius of 0.6 × the typical edge, like the mesh size field used before Nov 2026, leaves points inside
   stretched triangles out."""
-  mesh_data = icosahedral_mesh.get_multi_mesh_data(3)
+  mesh_data = icosahedral.get_multi_mesh_data(3)
   mesh = mesh_data.mesh_graph
   assert mesh_data.mesh_size is not None
   edge = float(mesh_data.mesh_size[0])
@@ -145,9 +144,9 @@ def test_radius_from_the_longest_incident_edge_reaches_every_point_on_an_irregul
 def test_radius_query_does_not_depend_on_the_workers():
   """The k-d tree query uses all cores by default: the edges, and their order, are the same with one thread, so the
   default does not change the model's graphs."""
-  mesh_data = icosahedral_mesh.get_multi_mesh_data(3)
+  mesh_data = icosahedral.get_multi_mesh_data(3)
   assert mesh_data.mesh_size is not None
-  points = icosahedral_mesh.get_multi_mesh_graph(4).vertices
+  points = icosahedral.get_multi_mesh_graph(4).vertices
   edges = [
     connectivity.get_points_to_mesh_edges(
       senders_position=points, receivers_mesh=mesh_data.mesh_graph, radius=0.6 * mesh_data.mesh_size, workers=workers

@@ -33,8 +33,7 @@ from jax.sharding import PartitionSpec as P
 from mobydick.data import pipeline, stores
 from mobydick.data.grain_runtime import GrainRuntimeConfig
 from mobydick.geometry.grid import check_grid_coordinates
-from mobydick.training import checkpoints as orbax_utils
-from mobydick.training import memory
+from mobydick.training import checkpoints, memory
 from mobydick.training.config import TrainingConfig
 from mobydick.training.loss_masks import get_loss_masks, points_outside_the_grid_mask
 from mobydick.training.optimizer import get_optimizer
@@ -221,7 +220,7 @@ def run(
     )
   train_stream = pipeline.get_dataset_stream(**sections, seed=configs.seed, grain_runtime=grain_runtime)
   # Saved with checkpoints and checked on restore, since Grain's iterator state depends on num_workers.
-  grain_num_workers = orbax_utils.gather_grain_num_workers(train_stream)
+  grain_num_workers = checkpoints.gather_grain_num_workers(train_stream)
   train_iterator = iter(train_stream.dataset)
   # Closed in the finally below, also on errors before the loop: the Grain workers ignore SIGTERM.
   try:
@@ -235,7 +234,7 @@ def run(
     opt_state = optimizer.init(params)
     opt_state = jax.device_put(opt_state, device=NamedSharding(mesh=device_mesh, spec=P()))
 
-    ckpt_mngr = orbax_utils.get_checkpoint_manager(
+    ckpt_mngr = checkpoints.get_checkpoint_manager(
       train_path, configs.checkpoints, scored=configs.validation is not None
     )
     restored_step = None
@@ -243,7 +242,7 @@ def run(
       restored_step = ckpt_mngr.latest_step()
       if restored_step is None:
         raise ValueError("Found no checkpoint to restore while restarting training.")
-      restored = orbax_utils.restore_checkpoint(
+      restored = checkpoints.restore_checkpoint(
         ckpt_mngr=ckpt_mngr,
         step=restored_step,
         train_iterator=train_iterator,
@@ -354,14 +353,14 @@ def run(
       checkpoint_start = time.perf_counter()
       if preempted or save_due(current_step):
         # Regular saves coincide with validation steps (checked by TrainingConfig), so they carry its loss.
-        orbax_utils.save_checkpoint(
+        checkpoints.save_checkpoint(
           ckpt_mngr=ckpt_mngr,
           step=current_step,
           train_iterator=train_iterator,
           params=params,
           opt_state=opt_state,
           grain_num_workers=grain_num_workers,
-          metrics=None if validation_metrics is None else {orbax_utils.VALID_LOSS: float(validation_metrics[0])},
+          metrics=None if validation_metrics is None else {checkpoints.VALID_LOSS: float(validation_metrics[0])},
         )
       checkpoint_end = time.perf_counter()
       tb_logger.log(current_step, train_metrics, lr=float(schedule(current_step)))  # ty: ignore[invalid-argument-type]  # a scalar
@@ -392,7 +391,7 @@ def run(
   if final_step is None:
     raise RuntimeError(f"No checkpoint in {train_path} to save the model from.")
   logger.info(f"Training finished, final model from step {final_step}.")
-  restored = orbax_utils.restore_checkpoint(ckpt_mngr=ckpt_mngr, step=final_step, params=params)
+  restored = checkpoints.restore_checkpoint(ckpt_mngr=ckpt_mngr, step=final_step, params=params)
   save_model(
     output_path=output_path,
     configs=configs,

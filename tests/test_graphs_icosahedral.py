@@ -16,7 +16,7 @@
 #
 # Ported from the absltest tests of the original GraphCast code to pytest; the merging tests moved to
 # test_mesh_graph.py.
-"""Tests for icosahedral_mesh."""
+"""Tests for icosahedral."""
 
 import chex
 import numpy as np
@@ -24,7 +24,7 @@ import pyproj
 import pytest
 
 from mobydick.geometry.gis import cartesian_crs, cartesian_unit_sphere_crs
-from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import icosahedral
 from mobydick.graphs import mesh as mesh_graph
 
 # WGS84 ellipsoid.
@@ -46,7 +46,7 @@ def _get_mesh_spec(splits: int):
 
 def test_icosahedron():
   """The base icosahedron has 12 unit vertices and 20 outward-oriented faces."""
-  mesh = icosahedral_mesh.get_icosahedron()
+  mesh = icosahedral.get_icosahedron()
   _assert_valid_mesh(mesh, num_expected_vertices=12, num_expected_faces=20)
 
 
@@ -54,7 +54,7 @@ def test_icosahedron():
 def test_get_hierarchy_of_triangular_meshes_for_sphere(splits):
   """Each refinement has the expected numbers of vertices and faces, stays on the unit sphere with outward faces, and
   starts with the vertices of the coarser level (nesting, which multi-meshes rely on)."""
-  meshes = icosahedral_mesh.get_hierarchy_of_triangular_meshes_for_sphere(splits=splits)
+  meshes = icosahedral.get_hierarchy_of_triangular_meshes_for_sphere(splits=splits)
   prev_vertices = None
   for mesh_i, mesh in enumerate(meshes):
     # Check that `mesh` is valid.
@@ -89,10 +89,10 @@ def test_get_multi_mesh_graph(splits):
   """The multi-mesh is the merged hierarchy with its vertices moved onto the WGS84 ellipsoid (Earth-centred, in
   metres), keeping each vertex's latitude and longitude, and says so in its spatial reference system; it has no
   boundary and no seamsh node tags."""
-  hierarchy = icosahedral_mesh.get_hierarchy_of_triangular_meshes_for_sphere(splits)
+  hierarchy = icosahedral.get_hierarchy_of_triangular_meshes_for_sphere(splits)
   merged = mesh_graph.merge_meshes(hierarchy)
 
-  mesh = icosahedral_mesh.get_multi_mesh_graph(splits)
+  mesh = icosahedral.get_multi_mesh_graph(splits)
 
   assert isinstance(mesh, mesh_graph.MeshGraph)
   np.testing.assert_array_equal(mesh.faces, merged.faces)
@@ -117,9 +117,9 @@ def test_get_multi_mesh_graph(splits):
 def test_get_multi_mesh_data():
   """The multi-mesh data hold the projected multi-mesh and GraphCast's mesh size: the longest edge of the finest mesh
   (straight line, metres) at every vertex."""
-  mesh_data = icosahedral_mesh.get_multi_mesh_data(2, description=["d"], license=["l"])
+  mesh_data = icosahedral.get_multi_mesh_data(2, description=["d"], license=["l"])
 
-  graph = icosahedral_mesh.get_multi_mesh_graph(2)
+  graph = icosahedral.get_multi_mesh_graph(2)
   np.testing.assert_array_equal(mesh_data.mesh_graph.vertices, graph.vertices)
   senders, receivers = mesh_graph.faces_to_edges(graph.faces)
   longest = np.linalg.norm(graph.vertices[senders] - graph.vertices[receivers], axis=-1).max()
@@ -131,9 +131,9 @@ def test_get_multi_mesh_data():
 
 def test_get_multi_mesh_graph_on_the_unit_sphere():
   """Asked for the unit sphere, the multi-mesh keeps the vertices of the hierarchy."""
-  merged = mesh_graph.merge_meshes(icosahedral_mesh.get_hierarchy_of_triangular_meshes_for_sphere(2))
+  merged = mesh_graph.merge_meshes(icosahedral.get_hierarchy_of_triangular_meshes_for_sphere(2))
 
-  mesh = icosahedral_mesh.get_multi_mesh_graph(2, crs=cartesian_unit_sphere_crs)
+  mesh = icosahedral.get_multi_mesh_graph(2, crs=cartesian_unit_sphere_crs)
 
   np.testing.assert_allclose(mesh.vertices, merged.vertices, rtol=0, atol=1e-7)
   assert _same_crs(mesh.spatial_reference_system, cartesian_unit_sphere_crs)

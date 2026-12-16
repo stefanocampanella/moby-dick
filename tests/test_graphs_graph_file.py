@@ -23,8 +23,7 @@ import xarray as xr
 
 from mobydick.geometry.gis import cartesian_to_lat_lon, cartesian_unit_sphere_crs
 from mobydick.geometry.grid import Grid
-from mobydick.graphs import graph_file, model_graphs
-from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import graph_file, icosahedral, model_graphs
 from mobydick.graphs.mesh import MeshData, faces_to_edges
 from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 
@@ -32,7 +31,7 @@ from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 def _ocean_like(splits: int = 2) -> MeshData:
   """An icosahedral mesh with its northern cap removed: an open mesh, like an ocean mesh."""
   # Entries as TOML multi-line strings give them, with line breaks inside.
-  mesh = icosahedral_mesh.get_multi_mesh_data(
+  mesh = icosahedral.get_multi_mesh_data(
     splits, description=["  A mesh\n  on two lines\n  ", "second"], license=["A license\n"]
   )
   graph = mesh.mesh_graph
@@ -119,7 +118,7 @@ def test_one_group_per_node_set_and_graph(hierarchy, tmp_path):
 
 def test_empty_graphs_are_written(tmp_path):
   """A graph without edges (e.g. an encoder whose mesh is far from every grid node) is written and read back."""
-  mesh = icosahedral_mesh.get_multi_mesh_data(1)
+  mesh = icosahedral.get_multi_mesh_data(1)
   graphs = model_graphs.build([mesh], _grid(), 0.6, 1.5)
   empty = Bipartite(senders=np.zeros(0, np.int64), receivers=np.zeros(0, np.int64))
   graphs = dataclasses.replace(graphs, encoders=[empty])
@@ -144,7 +143,7 @@ def test_graphs_that_do_not_fit_their_nodes_are_refused(change, message):
   other than 0 or 3 edges (not the vertices of a face), a decoder that reaches no node and a mask that is not
   (lat, lon)."""
   grid = Grid(lat=np.array([0.0, 10.0]), lon=np.array([0.0, 40.0, 80.0]), mask=np.array([[1, 1, 1], [1, 1, 0]], bool))
-  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6, 1.5)
+  graphs = model_graphs.build([icosahedral.get_multi_mesh_data(1)], grid, 0.6, 1.5)
   encoder, decoder = graphs.encoders[0], graphs.decoders[0]
   assert decoder.weights is not None
   changes = {
@@ -161,7 +160,7 @@ def test_graphs_that_do_not_fit_their_nodes_are_refused(change, message):
 def test_decoders_may_leave_nodes_out(tmp_path):
   """A decoder that gives some nodes no edges (too far from the mesh, `model_graphs.decoder`) is accepted and written
   as it is."""
-  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], _grid(), 0.6, 1.5)
+  graphs = model_graphs.build([icosahedral.get_multi_mesh_data(1)], _grid(), 0.6, 1.5)
   decoder = graphs.decoders[0]
   assert decoder.weights is not None
   partial = Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
@@ -173,7 +172,7 @@ def test_decoders_may_leave_nodes_out(tmp_path):
 def test_only_earth_centred_metres_are_written(tmp_path):
   """Graph files hold WGS84 Earth-centred coordinates in metres (the graphs are built in them): a mesh on the unit
   sphere is refused."""
-  graph = icosahedral_mesh.get_multi_mesh_graph(1, crs=cartesian_unit_sphere_crs)
+  graph = icosahedral.get_multi_mesh_graph(1, crs=cartesian_unit_sphere_crs)
   # The grid (in metres) is far from every face: without a cutoff every point is still decoded.
   meshes = [MeshData(mesh_graph=graph, mesh_size=None, description=[], license=[])]
   graphs = model_graphs.build(meshes, _grid(), 0.6, np.inf)

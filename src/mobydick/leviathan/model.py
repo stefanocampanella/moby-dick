@@ -48,8 +48,7 @@ from mobydick.gnn import deep_typed_graph_net, typed_graph
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.leviathan import features as model_utils
 from mobydick.leviathan.features import Embedder
-from mobydick.predictors import base as predictor_base
-from mobydick.predictors import losses
+from mobydick.predictors import base, losses
 from mobydick.task import TaskConfig
 from mobydick.xarray_utils import xarray_jax
 
@@ -201,7 +200,7 @@ class CheckPoint:
 
 # # TODO: add parameters documentation
 @dataclasses.dataclass(repr=True)
-class Leviathan(hk.Module, predictor_base.Predictor):
+class Leviathan(hk.Module, base.Predictor):
   """Leviathan predictor: an encoder-processor-decoder graph neural network derived from GraphCast.
 
   The model works on the graphs of a graph file (`mobydick.graphs.graph_file`, one mesh), with:
@@ -480,7 +479,7 @@ class Leviathan(hk.Module, predictor_base.Predictor):
     targets: xarray.Dataset,
     forcings: xarray.Dataset,
     **kwargs,
-  ) -> tuple[predictor_base.LossAndDiagnostics, xarray.Dataset]:
+  ) -> tuple[base.LossAndDiagnostics, xarray.Dataset]:
     # Forward pass.
     predictions = self(inputs, targets_template=targets, forcings=forcings, is_training=True)
     # Compute loss.
@@ -500,7 +499,7 @@ class Leviathan(hk.Module, predictor_base.Predictor):
     targets: xarray.Dataset,
     forcings: xarray.Dataset,
     **kwargs,
-  ) -> predictor_base.LossAndDiagnostics:
+  ) -> base.LossAndDiagnostics:
     loss, _ = self.loss_and_predictions(inputs, targets, forcings, **kwargs)
     return loss  # pytype: disable=bad-return-type  # jax-ndarray
 

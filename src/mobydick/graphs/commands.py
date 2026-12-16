@@ -23,7 +23,7 @@ import click
 from mobydick.cli import options
 from mobydick.config import read_configs
 from mobydick.geometry.grid import get_grid
-from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import icosahedral
 from mobydick.graphs.config import IcosahedralMeshConfig
 from mobydick.graphs.graph_file import write_graphs
 
@@ -67,7 +67,7 @@ def make_icosahedral_mesh(
   logger.info(f"Using settings: {configs!r}")
   logger.info(f"Reading the mask {configs.graph.mask}")
   grid = get_grid(configs.graph.mask)
-  mesh_data = icosahedral_mesh.get_multi_mesh_data(
+  mesh_data = icosahedral.get_multi_mesh_data(
     configs.splits,
     description=[configs.description] if configs.description else None,
     license=[configs.license] if configs.license else None,

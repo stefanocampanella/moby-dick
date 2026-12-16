@@ -64,7 +64,7 @@ Forward or backward
 The two differ per node: encoders (radius query) and decoders (containing triangle) are not transposes of each
 other, and a grid node without encoder edges reaches no other node but is reached through the decoder. The mean
 out-degree and in-degree are equal (both are edges / nodes), so their sampled means estimate the same number. A node
-is on a path from the grid to the grid (the mask of `graph_pruning.py`) only if it is reached forward from some grid
+is on a path from the grid to the grid (the mask of `mobydick.graphs.pruning`) only if it is reached forward from some grid
 node and backward from some grid node: pruning needs both directions, statistics of one end need one.
 
 The horizon is the geodesic length of the squashed graph's edges, estimated from the sampled senders, each with at

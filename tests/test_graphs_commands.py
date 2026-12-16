@@ -22,7 +22,7 @@ import pytest
 from click.testing import CliRunner
 
 from mobydick.geometry.grid import get_grid
-from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import icosahedral
 from mobydick.graphs.commands import make_icosahedral_mesh
 from mobydick.graphs.graph_file import read_graph_file
 
@@ -56,7 +56,7 @@ def test_make_icosahedral_mesh(tmp_path, mask_path):
   graphs = read_graph_file(output)
   mesh_data = graphs.meshes[0]
 
-  expected = icosahedral_mesh.get_multi_mesh_data(SPLITS)
+  expected = icosahedral.get_multi_mesh_data(SPLITS)
   graph, expected_graph = mesh_data.mesh_graph, expected.mesh_graph
   np.testing.assert_array_equal(graph.vertices, expected_graph.vertices)
   np.testing.assert_array_equal(graph.faces, expected_graph.faces)

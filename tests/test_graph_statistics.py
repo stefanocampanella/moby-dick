@@ -49,8 +49,7 @@ from mobydick.graph_statistics import (
   squashed,
   structure,
 )
-from mobydick.graphs import icosahedral as icosahedral_mesh
-from mobydick.graphs import model_graphs
+from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.graph_file import write_graph_file
 from mobydick.graphs.mesh import (
   MeshGraph,
@@ -159,7 +158,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   """With N meshes there are N encoders, N processors and N decoders, in the order of the data flow; the mesh-to-mesh
   encoder connects the finer vertices within the radius of each coarser vertex (0.6 × its longest triangle edge, brute
   force) and the decoder sends 3 edges to every finer vertex."""
-  meshes = [icosahedral_mesh.get_multi_mesh_data(splits) for splits in (2, 1)]
+  meshes = [icosahedral.get_multi_mesh_data(splits) for splits in (2, 1)]
   built = _built(meshes, _grid(), 0.6)
   assert [g.name for g in built] == [
     "grid_to_mesh_0",
@@ -276,7 +275,7 @@ def test_json_output_has_no_nan_or_infinity():
 def test_inverted_faces_are_counted():
   """Faces whose vertex order makes their normal point to the Earth's centre are counted as inverted, and only
   they."""
-  mesh = icosahedral_mesh.get_multi_mesh_data(1).mesh_graph
+  mesh = icosahedral.get_multi_mesh_data(1).mesh_graph
   faces = np.asarray(mesh.faces).copy()
   faces[:3] = faces[:3, ::-1]  # Three inverted faces.
   flipped = dataclasses.replace(mesh, faces=faces)
@@ -342,7 +341,7 @@ def test_triangle_quality_of_equilateral_and_degenerate_triangles():
 def test_icosahedral_triangles_are_nearly_equilateral():
   """The finest faces of the refined icosahedron on the ellipsoid are close to equilateral and none is inverted (all
   faces of a closed mesh are oriented outwards)."""
-  mesh = icosahedral_mesh.get_multi_mesh_data(3).mesh_graph
+  mesh = icosahedral.get_multi_mesh_data(3).mesh_graph
   quality = geometry.triangle_quality(np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces))
   assert not quality["inverted"].any()
   assert quality["gamma"].min() > 0.9
@@ -378,7 +377,7 @@ def test_boundary_vertices_and_rows_of_faces_from_the_boundary():
   rows = face_rows_from_boundary(faces, len(vertices))
   # Cells by their distance from the outline: 20 outer cells, 12 in the next ring, 4 inner ones.
   assert np.bincount(rows).tolist() == [2 * 20, 2 * 12, 2 * 4]
-  closed = icosahedral_mesh.get_multi_mesh_data(1).mesh_graph
+  closed = icosahedral.get_multi_mesh_data(1).mesh_graph
   assert not boundary_vertices(closed.faces, len(closed.vertices)).any()
   assert (face_rows_from_boundary(closed.faces, len(closed.vertices)) == 2).all()
 
@@ -469,7 +468,7 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   number of meshes are refused."""
   graph_path = tmp_path / "graphs.nc"
   grid = get_grid(mask_path)
-  write_graph_file(graph_path, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], grid, 0.6, 1.5))
+  write_graph_file(graph_path, model_graphs.build([icosahedral.get_multi_mesh_data(2)], grid, 0.6, 1.5))
   config_path = write_config(
     {
       "graph": str(graph_path),
@@ -555,7 +554,7 @@ def test_squashed_reach_equals_the_matrix_product(splits, steps):
   the squashed graph's adjacency, computed independently as a product of dense matrices, for one mesh and a V-cycle
   on two meshes with different steps: every grid node reaches itself, and the backward pass is the transpose of the
   forward one."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(s) for s in splits], _grid(), 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(s) for s in splits], _grid(), 0.6)
   expected = _reach_matrix(built, steps)
   operations, sizes = squashed.schedule(built, steps), squashed.node_sizes(built)
   nodes = np.arange(expected.shape[0])
@@ -568,7 +567,7 @@ def test_squashed_statistics_are_exact_with_every_node_sampled():
   sums without the self-loops, the edge estimate is exact, and the horizon is the mean geodesic distance over the
   pairs it links; batches of any size give the same values."""
   grid = _grid()
-  built = _built([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(1)], grid, 0.6)
   adjacency = _reach_matrix(built, [1]) & ~np.eye(built[0].sender_nodes.size, dtype=bool)
   nodes = np.arange(adjacency.shape[0])
   stats = squashed.squashed_statistics(built, [1], nodes, 10_000, 5, np.random.default_rng(0))
@@ -620,7 +619,7 @@ def test_reach_matches_the_models_dependencies(steps):
   lat, lon = np.arange(-87.5, 90.0, 5.0), np.arange(0.0, 360.0, 5.0)
   mask = np.broadcast_to(lat[:, None] < 70.0, (lat.size, lon.size)).copy()
   mask[10:14, 20:30] = False  # A continent: grid points without nodes, and coasts.
-  mesh = icosahedral_mesh.get_multi_mesh_data(3)
+  mesh = icosahedral.get_multi_mesh_data(3)
   model_config = ModelConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
   model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
   task = TaskConfig(
@@ -686,7 +685,7 @@ def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
   connections, as in a U-Net), so the squashed graph of a hierarchy contains that of its finest mesh alone with the
   same steps: the paths that never leave mesh 0 still count."""
   grid = _grid()
-  meshes = [icosahedral_mesh.get_multi_mesh_data(s) for s in (2, 1)]
+  meshes = [icosahedral.get_multi_mesh_data(s) for s in (2, 1)]
   hierarchy = _built(meshes, grid, 0.6)
   single = _built(meshes[:1], grid, 0.6)
   nodes = np.arange(hierarchy[0].sender_nodes.size)
@@ -698,7 +697,7 @@ def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
 def test_sampled_horizon_weights_senders_by_their_out_degree():
   """When only a few edges per sender are measured, each counts for out-degree / measured edges, so the horizon stays
   an estimate of the mean over all edges (not over senders): close to the exact value on a fine icosahedral mesh."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(2)], _grid(), 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(2)], _grid(), 0.6)
   nodes = np.arange(built[0].sender_nodes.size)
   exact = squashed.squashed_statistics(built, [2], nodes, 10_000, 64, np.random.default_rng(0))
   sampled = squashed.squashed_statistics(built, [2], nodes, 8, 64, np.random.default_rng(0))
@@ -732,7 +731,7 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
   matrix product), and the fewest steps that connect the regions are the smallest n whose adjacency with n steps on every
   mesh links them, in each direction; regions too far apart for the largest number of steps tried give None."""
   grid = _grid()
-  built = _built([icosahedral_mesh.get_multi_mesh_data(s) for s in splits], grid, 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(s) for s in splits], grid, 0.6)
   nodes = built[0].sender_nodes
   basin = (nodes.lat < -50) & (nodes.lon < 100)  # Far south.
   ocean = (nodes.lat > 40) & (nodes.lon > 200)  # Far north, on the other side.
@@ -758,7 +757,7 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
 def test_nodes_in_both_regions_count_for_the_basin():
   """Regions that overlap (polygons meeting at a strait) would be linked with no step: the shared nodes count for the
   basin only, so the ocean is the rest of its region."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(2)], _grid(), 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(2)], _grid(), 0.6)
   nodes = built[0].sender_nodes
   basin = nodes.lat < -50
   ocean = (nodes.lat < -50) & (nodes.lon < 100) | (nodes.lat > 40)
@@ -797,7 +796,7 @@ def test_regions_file_is_validated(tmp_path, write_config):
 
 def test_compute_rejects_connections_without_regions():
   """`compute` called without the regions that the basin connections name fails at once, before any statistics."""
-  meshes = [icosahedral_mesh.get_multi_mesh_data(1)]
+  meshes = [icosahedral.get_multi_mesh_data(1)]
   settings = _config([1], basin_connections=[{"basin": "a", "ocean": "b"}])
   with pytest.raises(ValueError, match="undefined regions"):
     compute.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)

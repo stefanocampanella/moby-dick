@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the preprocessing commands (downloader.py): the climatology index, S3 credentials, the standardization
+"""Tests of the preprocessing commands (download.py): the climatology index, S3 credentials, the standardization
 rules, the store layouts written in Zarr v2 and v3, the CLIs, the mask, and tendency_std.
 
 Inputs are the synthetic dataset, climatology and anomaly_std of conftest.py; `reference` holds their standardized
@@ -30,8 +30,7 @@ import xarray as xr
 import xarray_tensorstore
 from click.testing import CliRunner
 
-from mobydick.data import commands
-from mobydick.data import download as downloader
+from mobydick.data import commands, download
 from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 from mobydick.data.source import get_tensorstore_context
 from mobydick.geometry.grid import get_grid
@@ -45,18 +44,18 @@ FORMATS = pytest.mark.parametrize("settings", [V2, V3_LEXI, V3_COLEXI], ids=["v2
 @pytest.fixture
 def opened_inputs(input_paths) -> tuple[xr.Dataset, ...]:
   context = get_tensorstore_context(DownloadConfig().io_threads)
-  return tuple(downloader.open_input(path, context) for path in input_paths)
+  return tuple(download.open_input(path, context) for path in input_paths)
 
 
 def _write(opened_inputs, output_path, configs: DownloadConfig) -> xr.Dataset:
-  standardized = downloader.standardize(*opened_inputs, configs)
+  standardized = download.standardize(*opened_inputs, configs)
   with dask.config.set(scheduler="threads", num_workers=2):
-    downloader.write(standardized, output_path, configs, get_tensorstore_context(configs.io_threads))
+    download.write(standardized, output_path, configs, get_tensorstore_context(configs.io_threads))
   return standardized
 
 
 def _climatology_index(dates) -> np.ndarray:
-  return downloader.climatology_index(xr.DataArray(pd.to_datetime(dates), dims="time"))
+  return download.climatology_index(xr.DataArray(pd.to_datetime(dates), dims="time"))
 
 
 @pytest.mark.parametrize(
@@ -109,26 +108,26 @@ class TestAwsCredentials:
       def get_credentials(self):
         return credentials
 
-    monkeypatch.setattr(downloader.botocore.session, "Session", Session)
+    monkeypatch.setattr(download.botocore.session, "Session", Session)
 
   @pytest.mark.parametrize("value", ["true", "True", "1"])
   def test_anonymous_when_requested(self, monkeypatch, value):
     """FSSPEC_S3_ANON selects anonymous access, without exporting keys."""
     monkeypatch.setenv("FSSPEC_S3_ANON", value)
     self._botocore_returns(monkeypatch, botocore.credentials.Credentials("key", "secret"))
-    assert downloader.get_aws_credentials() == {"type": "anonymous"}
-    assert "AWS_ACCESS_KEY_ID" not in downloader.os.environ
+    assert download.get_aws_credentials() == {"type": "anonymous"}
+    assert "AWS_ACCESS_KEY_ID" not in download.os.environ
 
   def test_anonymous_without_credentials(self, monkeypatch):
     """Without credentials, S3 is read anonymously."""
     self._botocore_returns(monkeypatch, None)
-    assert downloader.get_aws_credentials() == {"type": "anonymous"}
+    assert download.get_aws_credentials() == {"type": "anonymous"}
 
   def test_credentials_exported_to_the_environment(self, monkeypatch):
     """Keys resolved by botocore are exported for TensorStore."""
     self._botocore_returns(monkeypatch, botocore.credentials.Credentials("key", "secret", "token"))
-    assert downloader.get_aws_credentials() == {"type": "environment"}
-    environ = downloader.os.environ
+    assert download.get_aws_credentials() == {"type": "environment"}
+    environ = download.os.environ
     assert (environ["AWS_ACCESS_KEY_ID"], environ["AWS_SECRET_ACCESS_KEY"], environ["AWS_SESSION_TOKEN"]) == (
       "key",
       "secret",
@@ -139,8 +138,8 @@ class TestAwsCredentials:
     """A session token of earlier credentials is removed when the new ones have none."""
     monkeypatch.setenv("AWS_SESSION_TOKEN", "stale")
     self._botocore_returns(monkeypatch, botocore.credentials.Credentials("key", "secret"))
-    assert downloader.get_aws_credentials() == {"type": "environment"}
-    assert "AWS_SESSION_TOKEN" not in downloader.os.environ
+    assert download.get_aws_credentials() == {"type": "environment"}
+    assert "AWS_SESSION_TOKEN" not in download.os.environ
 
 
 def test_open_input_keeps_masks_undecoded(opened_inputs, inputs):
@@ -154,14 +153,14 @@ def test_open_input_keeps_masks_undecoded(opened_inputs, inputs):
 class TestStandardize:
   def test_matches_the_reference(self, opened_inputs, reference, download_settings):
     """The standardization (or tendency_std) equals the direct computation of the rules."""
-    standardized = downloader.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
+    standardized = download.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
     _assert_equal_to_reference(standardized, reference)
     assert all(np.isfinite(values).all() for values in standardized.data_vars.values())
     assert "moby-dick download" in standardized.attrs["history"]
 
   @pytest.fixture
   def standardized(self, opened_inputs, download_settings) -> xr.Dataset:
-    return downloader.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
+    return download.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
 
   def test_zero_outside_the_masks(self, standardized, inputs, special_points):
     """Values outside a variable's mask are 0: land below the surface, the land column."""
@@ -190,10 +189,10 @@ class TestStandardize:
     mean = float(climatology["zos"][(dataset.indexes["time"][day].dayofyear - 1, *point)])
     shifted["zos"][(day, *point)] = np.float32(mean) * (1 + np.finfo(np.float32).eps)
     configs = DownloadConfig.model_validate(download_settings)
-    standardized = downloader.standardize(shifted, climatology, anomaly_std, configs).compute()
+    standardized = download.standardize(shifted, climatology, anomaly_std, configs).compute()
     assert standardized["zos"][(day, *point)] == 0
     loose = DownloadConfig.model_validate({**download_settings, "equal_tolerance": 1e-3})
-    assert downloader.standardize(shifted, climatology, anomaly_std, loose).compute()["zos"][(day, *point)] != 0
+    assert download.standardize(shifted, climatology, anomaly_std, loose).compute()["zos"][(day, *point)] != 0
 
   def test_static_variables(self, standardized, inputs):
     """Time-dependent but constant in fact: the first timestep, min-max normalized."""
@@ -208,17 +207,17 @@ class TestStandardize:
     broken["zos"][(2, 1, 2)] = np.nan
     configs = DownloadConfig.model_validate(download_settings)
     with pytest.raises(ValueError, match="zos: non-finite values inside its mask"):
-      downloader.standardize(broken, climatology, anomaly_std, configs).compute()
+      download.standardize(broken, climatology, anomaly_std, configs).compute()
     # Without masks, the missing values of the land points fail too.
     with pytest.raises(ValueError, match="non-finite"):
       unmasked = DownloadConfig(static_variables=["lsm"])
-      downloader.standardize(dataset, climatology, anomaly_std, unmasked).compute()
+      download.standardize(dataset, climatology, anomaly_std, unmasked).compute()
 
   def test_reference_period_caps_z_outside(self, opened_inputs, download_settings):
     """Outside the reference period |z| is capped at its in-period maximum."""
     configs = DownloadConfig.model_validate({**download_settings, "reference_period": ["2020-02-20", "2020-02-28"]})
-    capped = downloader.standardize(*opened_inputs, configs).compute()
-    plain = downloader.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
+    capped = download.standardize(*opened_inputs, configs).compute()
+    plain = download.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
     inside = plain["zos"].sel(time=slice(None, "2020-02-28"))
     cap = abs(inside).max()
     outside = plain["zos"].sel(time=slice("2020-02-29", None))
@@ -238,13 +237,13 @@ class TestStandardize:
   def test_unknown_variables(self, opened_inputs, settings):
     """Masks, masked variables and static variables must exist in the dataset."""
     with pytest.raises(ValueError, match="missing"):
-      downloader.standardize(*opened_inputs, DownloadConfig.model_validate(settings))
+      download.standardize(*opened_inputs, DownloadConfig.model_validate(settings))
 
   def test_requires_statistics(self, opened_inputs, download_settings):
     """Time-dependent variables need a climatology and an anomaly_std."""
     dataset, climatology, anomaly_std = opened_inputs
     with pytest.raises(ValueError, match="zos"):
-      downloader.standardize(
+      download.standardize(
         dataset, climatology.drop_vars("zos"), anomaly_std, DownloadConfig.model_validate(download_settings)
       )
 
@@ -252,7 +251,7 @@ class TestStandardize:
   def test_chunks_by_shard(self, opened_inputs, download_settings, settings, thetao, zos):
     """Dask chunks are shards (whole along dimensions other than time), so that each shard is written once."""
     configs = DownloadConfig.model_validate({**download_settings, **settings})
-    standardized = downloader.standardize(*opened_inputs, configs)
+    standardized = download.standardize(*opened_inputs, configs)
     assert standardized["thetao"].data.chunksize == (thetao, 3, 4, 5)
     assert standardized["zos"].data.chunksize == (zos, 4, 5)
     assert standardized["glorys_mask"].data.chunksize == (3, 4, 5)
@@ -270,7 +269,7 @@ def test_subchunk_transpose(dims, order, expected):
   """The transpose codec order reverses time and depth, for colexicographic shards only."""
   variable = xr.Variable(dims, np.zeros((1,) * len(dims)))
   configs = DownloadConfig(zarr_format=3, subchunk_order=order)
-  assert downloader._subchunk_transpose(variable, configs) == expected
+  assert download._subchunk_transpose(variable, configs) == expected
 
 
 @FORMATS
@@ -326,10 +325,10 @@ def test_write_refuses_existing_output(opened_inputs, output_path, download_sett
   """An existing store is replaced only with overwrite."""
   configs = DownloadConfig.model_validate(download_settings)
   _write(opened_inputs, output_path, configs)
-  standardized = downloader.standardize(*opened_inputs, configs)
+  standardized = download.standardize(*opened_inputs, configs)
   with pytest.raises(FileExistsError):
-    downloader.write(standardized, output_path, configs, get_tensorstore_context(configs.io_threads))
-  downloader.write(standardized, output_path, configs, get_tensorstore_context(configs.io_threads), overwrite=True)
+    download.write(standardized, output_path, configs, get_tensorstore_context(configs.io_threads))
+  download.write(standardized, output_path, configs, get_tensorstore_context(configs.io_threads), overwrite=True)
 
 
 class TestCli:
@@ -338,7 +337,7 @@ class TestCli:
     def fail():
       raise AssertionError("S3 credentials resolved for local inputs")
 
-    monkeypatch.setattr(downloader, "get_aws_credentials", fail)
+    monkeypatch.setattr(download, "get_aws_credentials", fail)
 
   @staticmethod
   def _run(input_paths, output_path, *options):
@@ -382,7 +381,7 @@ class TestMask:
   @pytest.mark.parametrize("level", [0, 1])
   def test_get_mask(self, opened_inputs, inputs, level):
     """The mask at a depth position is boolean (lat, lon), without depth."""
-    mask = downloader.get_mask(opened_inputs[0], MaskDownloadConfig(level=level))
+    mask = download.get_mask(opened_inputs[0], MaskDownloadConfig(level=level))
     assert mask.dtype == bool
     assert mask.dims == ("lat", "lon")
     assert "depth" not in mask.coords
@@ -393,22 +392,22 @@ class TestMask:
   def test_rejects_time_dependent_variables(self, opened_inputs):
     """A mask must be static."""
     with pytest.raises(ValueError, match="depends on time"):
-      downloader.get_mask(opened_inputs[0], MaskDownloadConfig(name="thetao"))
+      download.get_mask(opened_inputs[0], MaskDownloadConfig(name="thetao"))
 
   def test_rejects_unknown_variables(self, opened_inputs):
     """The mask variable must exist."""
     with pytest.raises(ValueError, match="not in the dataset"):
-      downloader.get_mask(opened_inputs[0], MaskDownloadConfig(name="missing"))
+      download.get_mask(opened_inputs[0], MaskDownloadConfig(name="missing"))
 
   def test_rejects_levels_of_variables_without_depth(self, opened_inputs):
     """Only masks with depth have levels other than 0."""
     with pytest.raises(ValueError, match="no depth dimension"):
-      downloader.get_mask(opened_inputs[0], MaskDownloadConfig(name="deptho", level=1))
+      download.get_mask(opened_inputs[0], MaskDownloadConfig(name="deptho", level=1))
 
   def test_cli_writes_the_mask_read_by_training(self, mask_path, opened_inputs):
     """The store holds one boolean DataArray, which training reads as its grid (get_grid)."""
     grid = get_grid(mask_path)
-    expected = downloader.get_mask(opened_inputs[0], MaskDownloadConfig())
+    expected = download.get_mask(opened_inputs[0], MaskDownloadConfig())
     np.testing.assert_array_equal(grid.mask, expected.transpose("lat", "lon").values)
     np.testing.assert_array_equal(grid.lat, expected["lat"].values)
     np.testing.assert_array_equal(grid.lon, expected["lon"].values)
@@ -447,11 +446,11 @@ class TestTendencyStd:
 
   @pytest.fixture
   def standardized(self, standardized_path) -> xr.Dataset:
-    return downloader.open_input(standardized_path, get_tensorstore_context(2))
+    return download.open_input(standardized_path, get_tensorstore_context(2))
 
   def test_matches_the_reference(self, standardized):
     """The standardization (or tendency_std) equals the direct computation of the rules."""
-    result = downloader.tendency_std(standardized, TendencyStdConfig(time_chunk=4)).compute()
+    result = download.tendency_std(standardized, TendencyStdConfig(time_chunk=4)).compute()
     assert set(result.data_vars) == {"thetao", "zos"}
     for name, values in result.data_vars.items():
       assert values.dtype == np.float32
@@ -467,25 +466,25 @@ class TestTendencyStd:
     values[4:6, 0, 0] = [0.5, 2.0]
     store = xr.Dataset({"siconc": (("time", "lat", "lon"), values)}, coords={"time": np.arange(10)})
     configs = TendencyStdConfig(zero_inflated=["siconc"])
-    result = downloader.tendency_std(store, configs).compute()["siconc"].values
+    result = download.tendency_std(store, configs).compute()["siconc"].values
     diffs = np.array([0.5, 1.5, -2.0])
     np.testing.assert_allclose(result[0, 0], np.sqrt(np.mean(diffs**2)), rtol=1e-6)
     assert result[1, 0] == 0
-    plain = downloader.tendency_std(store, TendencyStdConfig()).compute()["siconc"].values
+    plain = download.tendency_std(store, TendencyStdConfig()).compute()["siconc"].values
     np.testing.assert_allclose(plain[0, 0], np.sqrt(np.sum(diffs**2) / 9), rtol=1e-6)
     with pytest.raises(ValueError, match="sithick"):
-      downloader.tendency_std(store, TendencyStdConfig(zero_inflated=["sithick"]))
+      download.tendency_std(store, TendencyStdConfig(zero_inflated=["sithick"]))
 
   def test_variables(self, standardized):
     """A subset of time-dependent variables can be computed; static ones are rejected."""
-    result = downloader.tendency_std(standardized, TendencyStdConfig(variables=["zos"]))
+    result = download.tendency_std(standardized, TendencyStdConfig(variables=["zos"]))
     assert list(result.data_vars) == ["zos"]
     with pytest.raises(ValueError, match="deptho"):
-      downloader.tendency_std(standardized, TendencyStdConfig(variables=["zos", "deptho"]))
+      download.tendency_std(standardized, TendencyStdConfig(variables=["zos", "deptho"]))
 
   def test_attributes(self, standardized):
     """Configured attributes and the history are written."""
-    result = downloader.tendency_std(standardized, TendencyStdConfig(attrs={"title": "Tendencies"}))
+    result = download.tendency_std(standardized, TendencyStdConfig(attrs={"title": "Tendencies"}))
     assert result.attrs["title"] == "Tendencies"
     assert "moby-dick compute-tendency-std" in result.attrs["history"]
     assert "moby-dick download" in result.attrs["history"]
