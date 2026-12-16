@@ -30,11 +30,13 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from mobydick import checkpoint, icosahedral_mesh, model_graphs
-from mobydick.dataloader_utils import get_grid
-from mobydick.downloader import compute_tendency_std
-from mobydick.graph_file import write_graph_file
+from mobydick.data.download import compute_tendency_std
+from mobydick.data.pipeline import get_grid
+from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import model_graphs
+from mobydick.graphs.graph_file import write_graph_file
 from mobydick.leviathan.model import CheckPoint
+from mobydick.training import saved_model
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
 PRODUCTION_CONFIG = REPOSITORY / "configs" / "training" / "production_run.toml"
@@ -55,7 +57,7 @@ with socket.socket() as s:
 jax.distributed.initialize(f"127.0.0.1:{port}", num_processes=1, process_id=0)
 jax.distributed.initialize = lambda *args, **kwargs: None
 
-from mobydick.training import train
+from mobydick.training.loop import train
 
 train.main(sys.argv[1:], prog_name="moby-dick train")
 """
@@ -155,7 +157,7 @@ def test_train_and_continue(setup):
   assert steps == list(range(TRAINING_STEPS // 2, TRAINING_STEPS))
 
   with setup["model"].open("rb") as file:
-    model = checkpoint.load(file, CheckPoint)
+    model = saved_model.load(file, CheckPoint)
   assert model.task_config.target_variables == ("thetao", "zos")
   assert model.model_config.latent_size == 8
   assert model.params

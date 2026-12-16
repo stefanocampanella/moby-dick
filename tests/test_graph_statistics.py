@@ -35,13 +35,23 @@ import xarray as xr
 from click.testing import CliRunner
 from rich.console import Console
 
-from mobydick import icosahedral_mesh, model_graphs, xarray_jax
-from mobydick.dataloader_utils import Grid, get_grid
-from mobydick.gis_utils import lat_lon_to_cartesian
-from mobydick.graph_file import write_graph_file
-from mobydick.graph_statistics import cli, config, geometry, graphs, quantities, regions, report, squashed, structure
-from mobydick.leviathan.model import Leviathan, ModelConfig, TaskConfig
-from mobydick.mesh_graph import (
+from mobydick.data.pipeline import Grid, get_grid
+from mobydick.geometry.gis import lat_lon_to_cartesian
+from mobydick.graph_statistics import (
+  commands,
+  config,
+  geometry,
+  graphs,
+  quantities,
+  regions,
+  report,
+  squashed,
+  structure,
+)
+from mobydick.graphs import icosahedral as icosahedral_mesh
+from mobydick.graphs import model_graphs
+from mobydick.graphs.graph_file import write_graph_file
+from mobydick.graphs.mesh import (
   MeshGraph,
   boundary_vertices,
   face_rows_from_boundary,
@@ -50,6 +60,8 @@ from mobydick.mesh_graph import (
   longest_incident_edges,
   small_components,
 )
+from mobydick.leviathan.model import Leviathan, ModelConfig, TaskConfig
+from mobydick.xarray_utils import xarray_jax
 
 
 def _grid(ocean_below: float = 70.0) -> Grid:
@@ -103,7 +115,7 @@ def _reach_matrix(built: list[graphs.Graph], steps: list[int]) -> np.ndarray:
 
 
 def _config(steps: list[int], **settings) -> config.GraphStatisticsConfig:
-  """Settings for `cli.compute` on graphs already built (the graph file is not opened)."""
+  """Settings for `commands.compute` on graphs already built (the graph file is not opened)."""
   return config.GraphStatisticsConfig.model_validate({"graph": "/graph.nc", "message_passing_steps": steps, **settings})
 
 
@@ -164,7 +176,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   assert set(zip(encoder.senders.tolist(), encoder.receivers.tolist(), strict=True)) == set(zip(*np.nonzero(within)))
   assert decoder.sender_nodes.name == "mesh_1" and decoder.receiver_nodes.size == len(fine)
   np.testing.assert_array_equal(np.bincount(decoder.receivers), 3)
-  results = cli.compute(
+  results = commands.compute(
     model_graphs.build(meshes, _grid(), 0.6, 1.5), _config([2, 1], num_sources=4, squashed={"num_sources": 8})
   )
   assert [(c["lower"], c["upper"]) for c in results["coverage"]] == [("grid", "mesh_0"), ("mesh_0", "mesh_1")]
@@ -257,7 +269,7 @@ def test_json_output_has_no_nan_or_infinity():
   """JSON has no NaN or Infinity: they are written as null (e.g. the summary of no values, the edge ratio of a
   degenerate triangle), so strict parsers read the output."""
   value = {"a": float("nan"), "b": [1.0, float("inf"), {"c": -float("inf")}], "d": 2}
-  assert cli.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
+  assert commands.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
 
 
 def test_inverted_faces_are_counted():
@@ -477,7 +489,7 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   )
   output = tmp_path / "stats.json"
   arguments = [str(config_path), str(regions_path), "--json", str(output), "--log-level", "warning"]
-  result = CliRunner().invoke(cli.graph_statistics_command, arguments)
+  result = CliRunner().invoke(commands.graph_statistics_command, arguments)
   assert result.exit_code == 0, result.output
   titles = [
     "Graphs",
@@ -520,15 +532,17 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   assert stats["settings"]["graph"] == str(graph_path) and stats["radius_query_fraction_edge_length"] == 0.6
   (halves,) = stats["basin_connections"]
   assert halves["basin"] == "west" and halves["basin_nodes"]["value"] > 0 and halves["ocean_nodes"]["value"] > 0
-  result = CliRunner().invoke(cli.graph_statistics_command, arguments)
+  result = CliRunner().invoke(commands.graph_statistics_command, arguments)
   assert result.exit_code != 0 and "exists" in result.output
   files = sorted(tmp_path.iterdir())
-  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], "--log-level", "warning"])
+  result = CliRunner().invoke(commands.graph_statistics_command, [*arguments[:2], "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   assert "Quality targets" in result.output and sorted(tmp_path.iterdir()) == files
   two_meshes = config_path.read_text().replace("message_passing_steps = [1]", "message_passing_steps = [1, 1]")
   config_path.write_text(two_meshes)
-  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], "--json", str(tmp_path / "other.json")])
+  result = CliRunner().invoke(
+    commands.graph_statistics_command, [*arguments[:2], "--json", str(tmp_path / "other.json")]
+  )
   assert result.exit_code != 0 and "1 meshes for 2 message passing steps" in str(result.exception)
 
 
@@ -764,20 +778,20 @@ def test_regions_file_is_validated(tmp_path, write_config):
     {"graph": "/g.nc", "message_passing_steps": [1], "basin_connections": [{"basin": "a", "ocean": "b"}]}
   )
   both = write_config({"regions": [{"name": "a", "polygons": square}, {"name": "b", "polygons": square}]}, "r.toml")
-  config_read, regions_read = cli.read_settings(settings, both)
+  config_read, regions_read = commands.read_settings(settings, both)
   assert [region.name for region in regions_read.regions] == ["a", "b"] and len(config_read.basin_connections) == 1
   only_a = write_config({"regions": [{"name": "a", "polygons": square}]}, "a.toml")
   with pytest.raises(click.ClickException, match=r"not in .*a.toml: \['b'\]"):
-    cli.read_settings(settings, only_a)
+    commands.read_settings(settings, only_a)
   twice = write_config({"regions": [{"name": "a", "polygons": square}] * 2}, "twice.toml")
   with pytest.raises(click.ClickException, match="unique"):
-    cli.read_settings(settings, twice)
+    commands.read_settings(settings, twice)
   outside = write_config({"regions": [{"name": "a", "polygons": [[[400.0, 0.0], [1.0, 0.0], [1.0, 1.0]]]}]}, "o.toml")
   with pytest.raises(click.ClickException, match="longitude"):
-    cli.read_settings(settings, outside)
+    commands.read_settings(settings, outside)
   extra = write_config({"regions": [{"name": "a", "polygons": square}], "seed": 1}, "extra.toml")
   with pytest.raises(click.ClickException, match="seed"):
-    cli.read_settings(settings, extra)
+    commands.read_settings(settings, extra)
 
 
 def test_compute_rejects_connections_without_regions():
@@ -785,7 +799,7 @@ def test_compute_rejects_connections_without_regions():
   meshes = [icosahedral_mesh.get_multi_mesh_data(1)]
   settings = _config([1], basin_connections=[{"basin": "a", "ocean": "b"}])
   with pytest.raises(ValueError, match="undefined regions"):
-    cli.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
+    commands.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
 
 
 def test_regions_across_the_antimeridian():
@@ -804,7 +818,7 @@ def test_shipped_settings_describe_the_production_model():
   file and message passing steps, so its statistics are those of the graphs that model trains on (the values are
   repeated in the two files, and this test keeps them equal)."""
   configs = pathlib.Path(__file__).parents[1] / "configs"
-  settings, _ = cli.read_settings(
+  settings, _ = commands.read_settings(
     configs / "analysis" / "graph_statistics.toml", configs / "analysis" / "ocean_regions.toml"
   )
   with (configs / "training" / "production_run.toml").open("rb") as file:
@@ -818,7 +832,7 @@ def test_graph_statistics_is_imported_only_when_it_runs():
   other commands (training on every rank) do not import it; the command is still listed and runs through the group."""
   import subprocess
 
-  probe = "import sys, mobydick.cli; print('mobydick.graph_statistics.cli' in sys.modules)"
+  probe = "import sys, mobydick.cli; print('mobydick.graph_statistics.commands' in sys.modules)"
   result = subprocess.run(
     [sys.executable, "-c", probe],
     capture_output=True,
@@ -851,6 +865,6 @@ def test_shipped_settings_are_valid():
   """configs/analysis/graph_statistics.toml and ocean_regions.toml validate together: the settings' top-level keys come
   before the tables (keys after a table header belong to the table), and every connection's regions exist."""
   directory = pathlib.Path(__file__).parents[1] / "configs" / "analysis"
-  settings, regions_read = cli.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
+  settings, regions_read = commands.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
   assert settings.message_passing_steps == [16] and str(settings.graph) == "/data/geometry/uniform_50km.nc"
   assert len(settings.basin_connections) == 11 and len(regions_read.regions) == 18

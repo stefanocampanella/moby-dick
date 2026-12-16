@@ -29,7 +29,7 @@ from scipy.sparse import csgraph
 from mobydick.graph_statistics.graphs import Graph
 from mobydick.graph_statistics.quantities import described, fraction, summarize
 from mobydick.graph_statistics.squashed import adjacency
-from mobydick.mesh_graph import reverse_is_missing
+from mobydick.graphs.mesh import reverse_is_missing
 
 
 def node_counts(graph: Graph) -> dict[str, Any]:

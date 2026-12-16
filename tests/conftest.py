@@ -25,7 +25,7 @@ import pytest
 import xarray as xr
 
 if TYPE_CHECKING:
-  from mobydick.mesh_graph import MeshData
+  from mobydick.graphs.mesh import MeshData
 
 # The tests run on CPU: without this, in a shell of the image (e.g. apptainer run) on a node without GPUs, the CUDA
 # plugin fails to initialize ("No visible GPU devices") instead of falling back to the CPU.
@@ -200,7 +200,7 @@ def standardized_path(input_paths, tmp_path_factory) -> str:
   """The inputs standardized by moby-dick download into a Zarr v2 store."""
   from click.testing import CliRunner
 
-  from mobydick.downloader import download
+  from mobydick.data.download import download
 
   root = tmp_path_factory.mktemp("standardized")
   config = root / "download.toml"
@@ -216,7 +216,7 @@ def mask_path(input_paths, tmp_path_factory) -> str:
   """The surface mask of the inputs written by moby-dick download-mask."""
   from click.testing import CliRunner
 
-  from mobydick.downloader import download_mask
+  from mobydick.data.download import download_mask
 
   path = tmp_path_factory.mktemp("mask") / "mask"
   result = CliRunner().invoke(download_mask, [input_paths[0], str(path), "--log-level", "warning"])
@@ -239,8 +239,8 @@ class TinyModel:
 
   def graphs(self, mask: np.ndarray | None = None):
     """The graphs of the model on the grid with `mask` (every point by default) and the mesh, as in a graph file."""
-    from mobydick import model_graphs
-    from mobydick.dataloader_utils import Grid
+    from mobydick.data.pipeline import Grid
+    from mobydick.graphs import model_graphs
 
     mask = np.ones((self.lat.size, self.lon.size), bool) if mask is None else mask
     return model_graphs.build([self.mesh_data], Grid(lat=self.lat, lon=self.lon, mask=mask), 0.6, 1.5)
@@ -260,7 +260,7 @@ class TinyModel:
 @pytest.fixture(scope="session")
 def tiny_model() -> TinyModel:
   """Inputs `zos`, targets `zos`, forcings `2t` over a batch of 8, a loss mask with land at the northernmost row."""
-  from mobydick import icosahedral_mesh
+  from mobydick.graphs import icosahedral as icosahedral_mesh
   from mobydick.leviathan.model import ModelConfig, TaskConfig
 
   lat, lon, batch_size = np.arange(-75.0, 90.0, 30.0), np.arange(0.0, 360.0, 45.0), 8

@@ -34,7 +34,7 @@ import pyproj
 from mobydick.graph_statistics.config import QualityTargetsConfig
 from mobydick.graph_statistics.graphs import Graph
 from mobydick.graph_statistics.quantities import described, fraction, summarize
-from mobydick.mesh_graph import MeshGraph, face_rows_from_boundary, format_position, small_components
+from mobydick.graphs.mesh import MeshGraph, face_rows_from_boundary, format_position, small_components
 
 logger = logging.getLogger(__name__)
 

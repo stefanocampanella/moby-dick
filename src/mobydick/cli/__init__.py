@@ -28,14 +28,14 @@ from mobydick.cli.banner import print_banner
 
 # Every command: name -> (module, attribute, extra that provides its dependencies or None).
 COMMANDS = {
-  "compute-tendency-std": ("mobydick.downloader", "compute_tendency_std", None),
-  "download": ("mobydick.downloader", "download", None),
-  "download-mask": ("mobydick.downloader", "download_mask", None),
-  "graph-statistics": ("mobydick.graph_statistics.cli", "graph_statistics_command", None),
-  "make-icosahedral-mesh": ("mobydick.mesh_commands", "make_icosahedral_mesh", None),
+  "compute-tendency-std": ("mobydick.data.download", "compute_tendency_std", None),
+  "download": ("mobydick.data.download", "download", None),
+  "download-mask": ("mobydick.data.download", "download_mask", None),
+  "graph-statistics": ("mobydick.graph_statistics.commands", "graph_statistics_command", None),
+  "make-icosahedral-mesh": ("mobydick.graphs.commands", "make_icosahedral_mesh", None),
   # gmsh and seamsh (GPL) only in the `mesh` extra: see mobydick.meshing.
-  "make-ocean-mesh": ("mobydick.meshing.geospatial_mesh", "make_ocean_mesh", "mesh"),
-  "train": ("mobydick.training", "train", None),
+  "make-ocean-mesh": ("mobydick.meshing.ocean_mesh", "make_ocean_mesh", "mesh"),
+  "train": ("mobydick.training.loop", "train", None),
 }
 
 

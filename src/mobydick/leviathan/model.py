@@ -41,20 +41,17 @@ import jax.numpy as jnp
 import numpy as np
 import xarray
 
-from mobydick import (
-  deep_typed_graph_net,
-  losses,
-  predictor_base,
-  typed_graph,
-  xarray_jax,
-)
-from mobydick.gis_utils import (
+from mobydick.geometry.gis import (
   cartesian_to_lat_lon,
 )
-from mobydick.leviathan import model_utils
-from mobydick.leviathan.model_utils import Embedder
-from mobydick.model_graphs import ModelGraphs
+from mobydick.gnn import deep_typed_graph_net, typed_graph
+from mobydick.graphs.model_graphs import ModelGraphs
+from mobydick.leviathan import features as model_utils
+from mobydick.leviathan.features import Embedder
+from mobydick.predictors import base as predictor_base
+from mobydick.predictors import losses
 from mobydick.task import TaskConfig
+from mobydick.xarray_utils import xarray_jax
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +204,7 @@ class CheckPoint:
 class Leviathan(hk.Module, predictor_base.Predictor):
   """Leviathan predictor: an encoder-processor-decoder graph neural network derived from GraphCast.
 
-  The model works on the graphs of a graph file (`mobydick.graph_file`, one mesh), with:
+  The model works on the graphs of a graph file (`mobydick.graphs.graph_file`, one mesh), with:
   * Mesh nodes: nodes for the vertices of the mesh.
   * Grid nodes: nodes for the unmasked points of the grid (masked points predict zero).
   * Nodes: When referring to just "nodes", this means the joint set of
@@ -274,7 +271,7 @@ class Leviathan(hk.Module, predictor_base.Predictor):
     #  TypedGraph objects. In the case of graphs, current options are:
     #    1. Extend the TypedGraph class with methods to serialize and deserialize its objects.
     #    2. Register TypedGraph as a pytree and use Orbax.
-    #    3. Convert TypedGraph to an object that can be serialized with `mobydick.checkpoint`
+    #    3. Convert TypedGraph to an object that can be serialized with `mobydick.training.saved_model`
     #    4. Use pickle or cloudpickle.
     #  Another use of creating and saving the graphs is for fingerprinting the model (in case of multiple
     #  experiments with different graphs).

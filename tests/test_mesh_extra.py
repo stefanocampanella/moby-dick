@@ -28,13 +28,13 @@ ENVIRONMENT = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
 CORE_MODULES = (
   "mobydick",
   "mobydick.cli",
-  "mobydick.training",
-  "mobydick.training_utils",
-  "mobydick.graph_statistics.cli",
-  "mobydick.mesh_commands",
-  "mobydick.model_graphs",
-  "mobydick.graph_file",
-  "mobydick.downloader",
+  "mobydick.training.loop",
+  "mobydick.training.predictor",
+  "mobydick.graph_statistics.commands",
+  "mobydick.graphs.commands",
+  "mobydick.graphs.model_graphs",
+  "mobydick.graphs.graph_file",
+  "mobydick.data.download",
   "mobydick.leviathan.model",
 )
 
