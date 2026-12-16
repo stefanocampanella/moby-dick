@@ -2063,5 +2063,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Bathymetry configs: with 20 km on the shallowest tenth of the ocean (`q_low = 0.1`) the 100 and 200 km meshes cannot
   match the uniform vertex counts (estimate of ∫ dA / s² on the depth grid); decided: the field grows from zero depth
   (`q_low = 0`). S = 26 / 60 / 151 / 350 km matches within 1.4 %.
-- `lambrechts`: 397,676 triangles (paper 436,409); the Hessian field improves the triangles (without it: smallest angle
-  10.4° instead of 14.3°); short edges come from the 10 km coastline. Numbers in CLAUDE.md.
+- Review (`/code-review high`): the shore-proximity field read the shapefile again, so islands and seas the coarsening
+  removes still refined the mesh; the Hessian field filled land with 0 before smoothing (a step at every coast); the
+  20 km coastline closes Gibraltar and the Danish and Turkish straits in the production mesh, and the coarse uniform
+  meshes are no longer a resolution series. Decided: the distance from each level's coarsened coastline (its
+  `filepath`, `physical_name_field` and `curve_type` removed), land filled with the nearest sea depth, and the new
+  uniform meshes accepted and documented (not comparable with earlier graph files; memory to check before production).
+- Remeshed with the fixes: uniform 200 km 76,670 vertices (90,630 before the fix), 50 km 234,287; the bathymetry sizes
+  still match within 1.6 %; `lambrechts` 393,980 triangles (paper 436,409), 205,118 vertices: the Hessian fill changed
+  little (207,016 before); with the Hessian field the worst triangles are a little better (smallest angle 13.8°
+  against 10.1° without it), most poor triangles away from the coast. Numbers in CLAUDE.md.

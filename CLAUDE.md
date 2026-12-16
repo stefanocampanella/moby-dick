@@ -715,34 +715,49 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   `field_max` = (√3/2)(size_max − size_min) / ((size_max/size_min)^(1/n) − 1) with n = 6: the width of n rows of
   triangles, a triangle's height apart, whose sizes grow geometrically (the derivation is in each config; the
   maintainer's draft had √(3/2) for the row spacing). `tests/test_mesh_config.py` checks these conventions.
+  - **Code changes with them:** `shore_proximity` measures the distance from the level's coarsened coastline (before,
+    it read the shapefile again, so islands, seas and fjords the coarsening removes still refined the mesh for up to
+    `field_max` around them: uniform 200 km 90,630 vertices then, 76,670 now); its `filepath`, `physical_name_field`
+    and `curve_type` settings are gone. `bathymetry_hessian` fills land with the nearest sea depth before smoothing
+    (before, with 0: a step at every coast).
   - `uniform_<N>km` (25 to 200 km): 20 km coastline, `shore_proximity` 20 → N km, seeds in the Mediterranean, Black
     Sea, Azov, Marmara, Baltic and Red Sea (the Red Sea stays connected through Bab-el-Mandeb at 20 km, its seed lies
-    in the ocean). Lost without a seed: the north of the Gulf of California (92 grid points at 50 km), Arctic channels
-    and fjords (Svalbard, Franz Josef Land, Severnaya Zemlya, the Canadian Arctic, Greenland), the Strait of Magellan,
-    the Strait of Georgia. Vertices at 25 / 30 / 35 / 40 / 50 / 60 / 70 / 85 / 100 / 120 / 150 / 200 km: 729,094 /
-    534,961 / 417,267 / 339,024 / 246,110 / 195,270 / 163,621 / 134,808 / 119,500 / 107,958 / 98,254 / 90,630 (the
-    20 km coast dominates the coarse meshes: about 10,000 vertices would cover the ocean at 200 km); 6 pieces each;
-    5,200–6,200 grid points too far from the mesh to be decoded. The 50 km mesh meets every quality target (worst gamma 0.55, smallest angle
-    22.6°, 0.30 % below 0.8), which the 10 km coastline failed. `uniform_mini.toml` was removed.
+    in the ocean). Gibraltar, the Danish and the Turkish straits close: the Mediterranean, Baltic, Black Sea, Azov and
+    Marmara are separate pieces, so no message passes between them and the ocean (the meshes before 16 Dec linked
+    them within 0–6 steps). Lost without a seed: the north of the Gulf of California (92 grid points at 50 km), Arctic
+    channels and fjords (Svalbard, Franz Josef Land, Severnaya Zemlya, the Canadian Arctic, Greenland), the Strait of
+    Magellan, the Strait of Georgia. Vertices at 25 / 30 / 35 / 40 / 50 / 60 / 70 / 85 / 100 / 120 / 150 / 200 km:
+    723,183 / 525,894 / 406,546 / 327,437 / 234,287 / 182,578 / 151,084 / 122,182 / 106,627 / 94,640 / 84,416 /
+    76,670 (the 20 km coast dominates the coarse meshes: about 10,000 vertices would cover the ocean at 200 km); 6
+    pieces each; 5,100–6,200 grid points too far from the mesh to be decoded. The 50 km mesh meets every quality
+    target (worst gamma 0.57, smallest angle 26.8°, 0.25 % below 0.8), which the 10 km coastline failed.
+    `uniform_mini.toml` was removed.
+  - **Not the meshes of before** (decided: accepted, documented): graph files made from the uniform configs before
+    16 Dec 2026 (10 km coastline, strait refinement) are different meshes under the same names: do not mix them in
+    comparisons. `uniform_50km`, the production mesh, has 234,287 vertices (181,970 before, +29 %): check the GPU
+    memory (memfit) before production runs. The coarse meshes are no longer a resolution series (85–200 km: 77–122 k
+    vertices), so the JUBE baseline (`uniform_120km`, about 3× its old size), `demo_5000` and the mesh studies are
+    not comparable with earlier results.
   - `bathymetry_<N>km` (25, 50, 100, 200 km): as `uniform_<N>km` with a `bathymetry` field (GLORYS12 `deptho`, linear
     in √depth from 20 km at zero depth, `q_low = 0`, to S at its 90th percentile, ~5,300 m) instead of the uniform
-    one, and `shore_proximity` 20 km → S; S = 26 / 60 / 151 / 350 km matches the uniform vertex counts (733,469 /
-    245,734 / 118,982 / 89,339, within 1.4 %; estimated first from ∫ dA / s² on the depth grid, then meshed). With
+    one, and `shore_proximity` 20 km → S; S = 26 / 60 / 151 / 350 km matches the uniform vertex counts (730,212 /
+    238,048 / 107,919 / 77,256, within 1.6 %; estimated first from ∫ dA / s² on the depth grid, then meshed). With
     20 km on the shallowest tenth of the ocean (`q_low = 0.1`, ~231 m), the 100 and 200 km meshes would exceed the
-    uniform counts at any S. At 25 km the field barely varies (20–26 km). They replace `lambrechts_mini` and
-    `lambrechts_coarse` (removed) for comparisons with the uniform meshes.
+    uniform counts at any S. At 25 km the field barely varies (20–26 km). Quality at 50 km: worst gamma 0.59, smallest
+    angle 27.1°. They replace `lambrechts_mini` and `lambrechts_coarse` (removed) for comparisons with the uniform
+    meshes.
   - `lambrechts.toml`: the World Ocean mesh of Lambrechts et al. (2008, section 3.3): shore proximity 30 → 200 km over
     500 km, √depth 25–500 km and the bathymetry Hessian 25–500 km (both between the 10th and 90th percentiles, which
-    the paper does not give), 10 km coastline, no seeds besides the ocean (Black Sea, Azov, Marmara lost). 397,676
-    triangles (the paper: 436,409, GSHHS and ETOPO1), 207,016 vertices; worst gamma 0.41, smallest angle 14.3°
-    (fails the 15° target), 0.87 % below gamma 0.8. Without the Hessian field: 115,284 vertices and worse triangles
-    (0.33, 10.4°, 1.12 %); the shortest edges (~3 km) come from the 10 km coastline.
+    the paper does not give), 10 km coastline, no seeds besides the ocean (Black Sea, Azov, Marmara lost). 393,980
+    triangles (the paper: 436,409, GSHHS and ETOPO1), 205,118 vertices; worst gamma 0.34, smallest angle 13.8°
+    (below the targets), 0.84 % below gamma 0.8, most poor faces away from the coast (the Hessian's sharp size changes
+    over seamounts and trenches). Without the Hessian field: 109,534 vertices, 0.32, 10.1°, 1.05 %.
   - Hierarchies, `hierarchy_<N>km_coast_<C>km`, levels finest first, the same seeds at every level (20 km coastline:
     as the uniform configs; 10 km: Black Sea, Azov, Marmara): `hierarchy_20km_coast_20km` (20 / 80 / 320 km; the
-    20 km level has no `shore_proximity` field) 1,085,899 / 142,698 / 82,808 vertices, 6,219 grid points undecoded;
-    `hierarchy_20km_coast_10km` 1,226,980 / 243,160 / 170,622, 6,956; `hierarchy_50km_coast_20km` (50 / 200 km, the
-    meshes of `uniform_50km` and `uniform_200km`) 246,110 / 90,630, 5,890; `hierarchy_50km_coast_10km` 342,259 /
-    185,107, 6,547. Mesh-to-mesh decoders leave out 2–10 nodes. Times 1–4.4 min, at most 4.1 GB.
+    20 km level has no `shore_proximity` field) 1,085,899 / 130,025 / 69,005 vertices, 6,219 grid points undecoded;
+    `hierarchy_20km_coast_10km` 1,211,259 / 223,398 / 151,616, 6,920; `hierarchy_50km_coast_20km` (50 / 200 km, the
+    meshes of `uniform_50km` and `uniform_200km`) 234,287 / 76,670, 5,845; `hierarchy_50km_coast_10km` 323,882 /
+    164,264, 6,466. Mesh-to-mesh decoders leave out 4–13 nodes. Times 1–4.2 min, at most 3.8 GB.
 - **Descriptions** of all `configs/mesh/*.toml` match their fields (checked on 30 Oct 2026). The `lambrechts*`
   configs took the smaller of a shore-proximity and a bathymetry field; they said "uniform 300 km" before.
 - **Coastline version** (checked on 16 Dec 2026): `ne_10m_coastline` (Natural Earth 1:10m physical) has file version
