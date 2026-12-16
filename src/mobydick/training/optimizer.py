@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS-IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The optax optimizer and learning-rate schedule of the `[optimizer]` settings, from named transformations."""
+
+import inspect
+import logging
+
+import optax
+
+from mobydick.training.config import TrainingConfig
+
+logger = logging.getLogger(__name__)
+
+
+def get_optimizer(
+  configs: TrainingConfig,
+) -> tuple[optax.GradientTransformationExtraArgs, optax.Schedule]:
+  logger.info(f"Optimizing with {configs.optimizer}")
+  schedule_config = configs.optimizer.schedule
+  try:
+    scheduler_init = getattr(optax.schedules, schedule_config.name)
+    scheduler = scheduler_init(**schedule_config.model_dump(exclude={"name"}, exclude_unset=True))
+  except (AttributeError, TypeError, ValueError) as error:
+    raise ValueError(f"optimizer.schedule ({schedule_config.name}): {error}") from error
+
+  gradient_transformations = []
+  for index, config in enumerate(configs.optimizer.gradient_transformation):
+    try:
+      gradient_transformation_init = getattr(optax, config.name)
+      kwargs = config.model_dump(exclude={"name"}, exclude_unset=True)
+      if "learning_rate" in inspect.signature(gradient_transformation_init).parameters:
+        kwargs["learning_rate"] = scheduler
+      gradient_transformation = gradient_transformation_init(**kwargs)
+    except (AttributeError, TypeError, ValueError) as error:
+      raise ValueError(f"optimizer.gradient_transformation.{index} ({config.name}): {error}") from error
+    gradient_transformations.append(gradient_transformation)
+  optimizer = optax.chain(*gradient_transformations)
+
+  return optimizer, scheduler

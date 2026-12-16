@@ -16,6 +16,7 @@ import atexit
 import logging
 import os
 import pathlib
+import shutil
 import sys
 import time
 from functools import partial
@@ -27,6 +28,7 @@ import jax
 import numpy as np
 import optax
 import xarray as xr
+from jax.experimental.multihost_utils import sync_global_devices
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
 from pydantic import ValidationError
@@ -38,15 +40,23 @@ from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainRuntimeConfig
 from mobydick.geometry.grid import check_grid_coordinates
 from mobydick.training import checkpoints as orbax_utils
 from mobydick.training import memory
-from mobydick.training import predictor as trn_utils
 from mobydick.training.config import TrainingConfig
 from mobydick.training.loss_masks import get_loss_masks, points_outside_the_grid_mask
-from mobydick.training.parallel import next_batch_on_device
+from mobydick.training.optimizer import get_optimizer
+from mobydick.training.parallel import data_parallel, make_batch_mesh, next_batch_on_device
 from mobydick.training.predictor import (
   Datasets,
   DatasetsOrDataArrays,
   JAXLossAndDiagnostics,
+  Params,
+  get_graphs,
+  get_model_config,
+  get_params,
+  get_policy,
+  get_predictor,
 )
+from mobydick.training.saved_model import save_model
+from mobydick.training.tensorboard import TensorboardLogger
 from mobydick.xarray_utils import xarray_jax
 
 logger = logging.getLogger(__name__)
@@ -62,6 +72,57 @@ def first_step(restored_step: int | None) -> int:
 
 def get_cwd() -> pathlib.Path:
   return pathlib.Path.cwd()
+
+
+def check_writable_paths(
+  output_path: pathlib.Path,
+  checkpoint_dir: pathlib.Path,
+  tensorboard_dir: pathlib.Path | None,
+  start_fresh: bool = False,
+  overwrite: bool = False,
+) -> None:
+  """Check that the model file, the checkpoint directory and the TensorBoard directory can be written.
+
+  Creates missing directories, and empties the checkpoint directory if start_fresh.
+  """
+
+  def ensure_directory_exists(directory: pathlib.Path):
+    if jax.process_index() == 0 and not directory.exists():
+      directory.mkdir(parents=True, exist_ok=True)
+    sync_global_devices(f"ensure_{directory}_exists")
+
+  def empty_directory(directory: pathlib.Path):
+    logger.info(f"Emptying {directory}")
+    if jax.process_index() == 0:
+      if directory.exists():
+        shutil.rmtree(directory)
+      directory.mkdir(parents=True, exist_ok=True)
+    sync_global_devices(f"empty_{directory}")
+
+  # The final model is written to output_path. Its parent directory is created if missing. With overwrite, an
+  # existing file must be writable, otherwise the parent directory must be; without overwrite, it must not exist.
+  ensure_directory_exists(output_path.parent)
+  if overwrite:
+    if output_path.exists():
+      if not os.access(output_path, os.W_OK):
+        raise PermissionError(f"{output_path} is not writable.")
+    elif not os.access(output_path.parent, os.W_OK):
+      raise PermissionError(f"{output_path.parent} is not writable.")
+  elif output_path.exists():
+    raise FileExistsError(f"{output_path} already exists.")
+
+  # Checkpoints are saved to and restored from checkpoint_dir, which must be readable and writable.
+  ensure_directory_exists(checkpoint_dir)
+  if start_fresh and any(checkpoint_dir.iterdir()):
+    empty_directory(checkpoint_dir)
+  if not os.access(checkpoint_dir, os.R_OK | os.W_OK):
+    raise PermissionError(f"{checkpoint_dir} is not readable and/or writable.")
+
+  # TensorBoard logs go to tensorboard_dir, which must be writable.
+  if tensorboard_dir is not None:
+    ensure_directory_exists(tensorboard_dir)
+    if not os.access(tensorboard_dir, os.W_OK):
+      raise PermissionError(f"{tensorboard_dir} is not writable.")
 
 
 @atexit.register
@@ -138,7 +199,7 @@ def train(
     f"({'multi-host setup' if jax.process_count() > 1 else 'single-host setup'})."
   )
 
-  trn_utils.check_writable_paths(
+  check_writable_paths(
     output_path,
     train_path,
     tensorboard_logdir,
@@ -146,8 +207,8 @@ def train(
     overwrite=overwrite,
   )
 
-  model_config = trn_utils.get_model_config(configs)
-  graphs = trn_utils.get_graphs(configs)
+  model_config = get_model_config(configs)
+  graphs = get_graphs(configs)
   grid = graphs.grid
   dataset = stores.get_dataset(configs)
   check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
@@ -172,7 +233,7 @@ def train(
   def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, xr.Dataset]) -> JAXLossAndDiagnostics:
     inputs, targets, forcings = data
     tendency_std, loss_masks = static_data
-    predictor = trn_utils.get_predictor(
+    predictor = get_predictor(
       configs=configs,
       model_config=model_config,
       task_config=task_config,
@@ -189,7 +250,7 @@ def train(
     assert isinstance(loss_array, jax.Array)
     return loss_array, xarray_jax.jax_vars(diagnostics)
 
-  optimizer, schedule = trn_utils.get_optimizer(configs)
+  optimizer, schedule = get_optimizer(configs)
 
   # Validation windows are read in this process (no Grain workers), only when the validation loss is computed.
   validation_dataset = None
@@ -209,12 +270,12 @@ def train(
   train_iterator = iter(train_stream.dataset)
   # Closed in the finally below, also on errors before the loop: the Grain workers ignore SIGTERM.
   try:
-    params = trn_utils.get_params(
+    params = get_params(
       lambda rng_key, sample: loss_fn.init(rng_key, data=sample, static_data=static_data),
       pipeline.get_init_sample(configs, dataset),
       configs,
     )
-    device_mesh = trn_utils.make_batch_mesh()
+    device_mesh = make_batch_mesh()
     params = jax.device_put(params, device=NamedSharding(mesh=device_mesh, spec=P()))
     opt_state = optimizer.init(params)
     opt_state = jax.device_put(opt_state, device=NamedSharding(mesh=device_mesh, spec=P()))
@@ -236,27 +297,27 @@ def train(
         grain_num_workers=grain_num_workers,
       )
       train_iterator: pipeline.InputsTargetsForcingsIterator = restored["train_iterator"]
-      params: trn_utils.Params = restored["params"]
-      opt_state: trn_utils.Params = restored["opt_state"]
+      params: Params = restored["params"]
+      opt_state: Params = restored["opt_state"]
 
     training_steps = configs.training_steps
     start_step = first_step(restored_step)
     logger.info(f"Training for {training_steps=} starting at step {start_step}.")
     assert tensorboard_logdir is not None  # the option has a default
-    tb_logger = trn_utils.TensorboardLogger(tensorboard_logdir)
+    tb_logger = TensorboardLogger(tensorboard_logdir)
 
     # The policy names the outputs of rematerialized blocks: only a checkpoint around them can offload those.
     local_loss_fn = loss_fn.apply
     if configs.policy.remat_loss:
-      local_loss_fn = jax.checkpoint(local_loss_fn, policy=trn_utils.get_policy(configs))
+      local_loss_fn = jax.checkpoint(local_loss_fn, policy=get_policy(configs))
 
     # The model is deterministic and ignores the rng; a key per step and device is passed for probabilistic variants.
     # Built inside jit from the seed and the step: the same on every process, and reproducible after a restart.
     def step_key(stream: int, step) -> jax.Array:
       return jax.random.fold_in(jax.random.fold_in(jax.random.key(configs.seed), stream), step)
 
-    parallel_loss_fn = trn_utils.data_parallel(local_loss_fn, device_mesh)
-    parallel_eval_fn = trn_utils.data_parallel(loss_fn.apply, device_mesh)
+    parallel_loss_fn = data_parallel(local_loss_fn, device_mesh)
+    parallel_eval_fn = data_parallel(loss_fn.apply, device_mesh)
 
     @partial(jax.jit, donate_argnums=(0, 1))
     def train_step(params, opt_state, step, data, static_data):
@@ -377,7 +438,7 @@ def train(
     raise RuntimeError(f"No checkpoint in {train_path} to save the model from.")
   logger.info(f"Training finished, final model from step {final_step}.")
   restored = orbax_utils.restore_checkpoint(ckpt_mngr=ckpt_mngr, step=final_step, params=params)
-  trn_utils.save_model(
+  save_model(
     output_path=output_path,
     configs=configs,
     model_config=model_config,

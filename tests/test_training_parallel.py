@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the data parallel map of the training loop (predictor.data_parallel), over 4 CPU devices on a mesh with
+"""Tests of the data parallel map of the training loop (mobydick.training.parallel.data_parallel), over 4 CPU devices on a mesh with
 Explicit axes as in training (see conftest.py)."""
 
 import haiku as hk
@@ -24,7 +24,7 @@ from jax.sharding import AxisType, Mesh, NamedSharding
 from jax.sharding import PartitionSpec as P
 
 from mobydick.predictors.mask import Mask
-from mobydick.training import predictor
+from mobydick.training.parallel import data_parallel
 from mobydick.xarray_utils import xarray_jax
 
 
@@ -54,7 +54,7 @@ def test_each_device_gets_its_own_rng_key(mesh, check_vma):
   static = jnp.float32(0.5)
   params = _noisy_loss.init(jax.random.key(0), data, static)
   key = jax.random.key(1)
-  loss_fn = predictor.data_parallel(_noisy_loss.apply, mesh, check_vma=check_vma)
+  loss_fn = data_parallel(_noisy_loss.apply, mesh, check_vma=check_vma)
 
   def mean_loss(params, key, data, static):
     loss, _ = loss_fn(params, key, data, static)
@@ -94,7 +94,7 @@ def test_leviathan_loss_with_check_vma(mesh, tiny_model, scan):
   sharded = jax.device_put(data, NamedSharding(mesh, P("batch")))
   results = []
   for check_vma in (False, True):
-    parallel = predictor.data_parallel(loss_fn.apply, mesh, check_vma=check_vma)
+    parallel = data_parallel(loss_fn.apply, mesh, check_vma=check_vma)
 
     def mean_loss(params, data, parallel=parallel):
       loss, _ = parallel(params, jax.random.key(1), data, static)

@@ -15,14 +15,27 @@
 # limitations under the License.
 #
 # Modified by Stefano Campanella for the ocean version of GraphCast; the changes are in the git history.
-"""Serialize and deserialize trees."""
+"""The saved model: its settings and parameters, written at the end of training (`save_model`) as a tree of dicts
+and dataclasses (`dump`, `load`)."""
 
 import dataclasses
 import io
+import logging
+import pathlib
 import types
+import typing
 from typing import Any, BinaryIO, Optional
 
+import jax
 import numpy as np
+from jax.experimental.multihost_utils import sync_global_devices
+
+from mobydick.models import MODELS
+from mobydick.task import TaskConfig
+from mobydick.training.config import TrainingConfig
+from mobydick.training.predictor import Params
+
+logger = logging.getLogger(__name__)
 
 
 def dump(dest: BinaryIO, value: Any) -> None:
@@ -175,3 +188,27 @@ def _convert_types(typ: Any, value: Any) -> Any:
       "with types that are valid constructors (eg tuple is fine, Tuple "
       "isn't), and accept a numpy array as the sole argument."
     ) from e
+
+
+def save_model(
+  output_path: pathlib.Path,
+  configs: TrainingConfig,
+  model_config: Any,
+  task_config: TaskConfig,
+  params: Params,
+) -> None:
+  """Save the model's settings and parameters; its graphs stay in their graph file."""
+  saved_model = MODELS[model_config.architecture].checkpoint(
+    model_config=model_config,
+    task_config=task_config,
+    description=configs.description,
+    license=configs.license,
+    params=params,
+  )
+
+  if jax.process_index() == 0:
+    logger.info(f"Saving the model to {output_path}")
+    with output_path.open("wb") as file:
+      file = typing.cast(typing.BinaryIO, file)
+      dump(file, saved_model)
+  sync_global_devices("save_model")
