@@ -39,6 +39,7 @@ from mobydick.geometry.gis import lat_lon_to_cartesian
 from mobydick.geometry.grid import Grid, get_grid
 from mobydick.graph_statistics import (
   commands,
+  compute,
   config,
   geometry,
   graphs,
@@ -176,7 +177,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   assert set(zip(encoder.senders.tolist(), encoder.receivers.tolist(), strict=True)) == set(zip(*np.nonzero(within)))
   assert decoder.sender_nodes.name == "mesh_1" and decoder.receiver_nodes.size == len(fine)
   np.testing.assert_array_equal(np.bincount(decoder.receivers), 3)
-  results = commands.compute(
+  results = compute.compute(
     model_graphs.build(meshes, _grid(), 0.6, 1.5), _config([2, 1], num_sources=4, squashed={"num_sources": 8})
   )
   assert [(c["lower"], c["upper"]) for c in results["coverage"]] == [("grid", "mesh_0"), ("mesh_0", "mesh_1")]
@@ -269,7 +270,7 @@ def test_json_output_has_no_nan_or_infinity():
   """JSON has no NaN or Infinity: they are written as null (e.g. the summary of no values, the edge ratio of a
   degenerate triangle), so strict parsers read the output."""
   value = {"a": float("nan"), "b": [1.0, float("inf"), {"c": -float("inf")}], "d": 2}
-  assert commands.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
+  assert report.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
 
 
 def test_inverted_faces_are_counted():
@@ -799,7 +800,7 @@ def test_compute_rejects_connections_without_regions():
   meshes = [icosahedral_mesh.get_multi_mesh_data(1)]
   settings = _config([1], basin_connections=[{"basin": "a", "ocean": "b"}])
   with pytest.raises(ValueError, match="undefined regions"):
-    commands.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
+    compute.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
 
 
 def test_regions_across_the_antimeridian():
