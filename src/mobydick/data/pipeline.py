@@ -14,11 +14,8 @@
 # limitations under the License.
 import dataclasses
 import logging
-import os
 import signal
-from collections.abc import Iterable
 from functools import partial
-from typing import NamedTuple
 
 import grain.python as grain
 import jax
@@ -27,122 +24,23 @@ import pandas as pd
 import xarray as xr
 from grain.experimental import pick_performance_config
 from grain.python import DatasetIterator, IterDataset
-from jax.sharding import Mesh
-from jax.sharding import PartitionSpec as P
 
 # Importing grain_runtime also patches Grain's debug-mode specs for xarray (in workers too, which import this module).
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainOptions, GrainRuntimeConfig
 from mobydick.data.source import (
   InputsTargetsForcings,
-  LevelSelection,
   StandardizedAnomalySource,
-  open_standardized_anomalies,
-  select_levels,
 )
+from mobydick.data.stores import level_selection
 from mobydick.data.windows import _get_steps_per_window, extract_inputs_targets_forcings
 from mobydick.task import TaskConfig
-from mobydick.training.config import Levels, LevelSliceConfig, TrainingConfig
+from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
 
 logger = logging.getLogger(__name__)
 
 InputsTargetsForcingsIterator = DatasetIterator[InputsTargetsForcings]
 InputsTargetsForcingsIterDataset = IterDataset[InputsTargetsForcings]
-
-
-def _get_level_selection(levels: Levels) -> LevelSelection:
-  if isinstance(levels, LevelSliceConfig):
-    return slice(levels.start, levels.stop, levels.step)
-  if levels == "all":
-    return slice(None)
-  return list(levels)
-
-
-def get_dataset(configs: TrainingConfig) -> xr.Dataset:
-  """Open the standardized anomaly store lazily, with the task levels and all timesteps."""
-  logger.info(f"Opening standardized anomalies from {configs.dataset.path}")
-  return open_standardized_anomalies(
-    configs.dataset.path, _get_level_selection(configs.task.levels), io_threads=configs.dataset.io_threads
-  )
-
-
-class Grid(NamedTuple):
-  """The model grid: latitudes, longitudes and the boolean (lat, lon) mask of the grid points that are nodes."""
-
-  lat: np.ndarray
-  lon: np.ndarray
-  mask: np.ndarray
-
-
-def get_tendency_std(configs: TrainingConfig) -> xr.Dataset:
-  """Load the tendency_std written by moby-dick compute-tendency-std, with the task levels.
-
-  It is 0 where a series is constant (including outside the masks of the variables): those points are excluded from
-  the loss (`get_loss_masks`) and predicted as their input. Missing values are an error.
-  """
-  logger.info(f"Loading tendency_std from {configs.tendency_std.path}")
-  read_configs = configs.tendency_std.read.model_dump(exclude_unset=True)
-  tendency_std = xr.open_dataset(configs.tendency_std.path, **read_configs)
-  tendency_std = select_levels(tendency_std, _get_level_selection(configs.task.levels)).load()
-  for name, values in tendency_std.data_vars.items():
-    if not np.isfinite(values.values).all() or (values.values < 0).any():
-      raise ValueError(
-        f"tendency_std of {name} has missing or negative values: write it with moby-dick compute-tendency-std"
-      )
-  return tendency_std
-
-
-def get_loss_masks(
-  tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str], decoded: np.ndarray
-) -> xr.Dataset:
-  """Points of each target variable (and level) that count in the loss: grid nodes that are decoded from the mesh
-  (`decoded`, a boolean (lat, lon) array: `ModelGraphs.decoded_grid_mask`) and whose series is not constant.
-
-  Constant points (tendency_std 0) include those outside the masks of the variables (0 in the standardized store),
-  e.g. land below the surface of ocean columns. Grid nodes too far from the mesh to be decoded are predicted from their
-  own input only: they are left out, and predicted as their input (`mask.Mask`).
-  """
-  missing = [name for name in target_variables if name not in tendency_std]
-  if missing:
-    raise ValueError(f"No tendency_std for the target variables {missing}")
-  check_grid_coordinates("tendency_std", tendency_std, grid)
-  points = np.asarray(grid.mask, dtype=bool) & np.asarray(decoded, dtype=bool)
-  grid_mask = xr.DataArray(points, dims=("lat", "lon"), coords={"lat": grid.lat, "lon": grid.lon})
-  # For volume variables (thetao, so, ...) `tendency_std[name] > 0` is a (level, lat, lon) array, so each level gets
-  # its own mask; `&` broadcasts the 2D grid mask over the levels. Surface variables get (lat, lon) masks.
-  return xr.Dataset({name: (tendency_std[name] > 0) & grid_mask for name in target_variables})
-
-
-def points_outside_the_grid_mask(tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str]) -> int:
-  """The number of grid points outside the grid mask where a target variable is not constant (tendency_std > 0, at
-  any level). Targets are 0 outside their source's mask in the standardized store, so with the mask of the data this
-  is 0; otherwise the graphs were made with another mask, and these points are neither predicted nor in the loss."""
-  check_grid_coordinates("tendency_std", tendency_std, grid)
-  varying = np.zeros(np.shape(grid.mask), dtype=bool)
-  for name in target_variables:
-    positive = tendency_std[name] > 0
-    other_dims = [dim for dim in positive.dims if dim not in ("lat", "lon")]
-    varying |= positive.any(other_dims).transpose("lat", "lon").values
-  return int((varying & ~np.asarray(grid.mask, dtype=bool)).sum())
-
-
-def check_grid_coordinates(name: str, data: xr.Dataset, grid: Grid) -> None:
-  """Fail unless `data` has the latitudes and longitudes of the grid (that of the graph file, in training)."""
-  for dim, values in (("lat", grid.lat), ("lon", grid.lon)):
-    if not np.array_equal(data[dim].values, values):
-      raise ValueError(f"{name} and the grid have different {dim} coordinates")
-
-
-def get_grid(path: str | os.PathLike) -> Grid:
-  """Load the grid from the boolean (lat, lon) mask written by moby-dick download-mask."""
-  logger.info(f"Loading the grid mask from {path}")
-  mask = xr.open_dataarray(path, engine="zarr", chunks=None).load()
-  if mask.dtype != bool or set(mask.dims) != {"lat", "lon"}:
-    raise ValueError(
-      f"Expected a boolean (lat, lon) mask in {path}, found {mask.dtype} {mask.dims}: "
-      "write it with moby-dick download-mask"
-    )
-  return Grid(lat=mask["lat"].to_numpy(), lon=mask["lon"].to_numpy(), mask=mask.transpose("lat", "lon").to_numpy())
 
 
 def get_task_config(
@@ -231,7 +129,7 @@ def _get_source(
   """Windows of the store between start_date and end_date (included), as long as one input and target period."""
   return StandardizedAnomalySource(
     configs.dataset.path,
-    levels=_get_level_selection(configs.task.levels),
+    levels=level_selection(configs.task.levels),
     start_date=start_date,
     end_date=end_date,
     io_threads=configs.dataset.io_threads,
@@ -414,17 +312,3 @@ def to_dataset_iterator(
     )
 
   return dataset_iterator
-
-
-def next_batch_on_device(
-  iterator: InputsTargetsForcingsIterator,
-  device_mesh: Mesh,
-  mp_prefetch: bool = False,
-) -> InputsTargetsForcings:
-  batch_on_host = next(iterator)
-  batch = xarray_jax.make_array_from_process_local_data(batch_on_host, mesh=device_mesh, spec=P("batch"))
-  if mp_prefetch:
-    # Release this process's references to Grain's shared-memory arrays now, rather than at the next batch. No wait for
-    # the transfer is needed: the device arrays keep the host arrays alive until it completes.
-    del batch_on_host
-  return batch

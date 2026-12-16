@@ -35,8 +35,8 @@ import xarray as xr
 from click.testing import CliRunner
 from rich.console import Console
 
-from mobydick.data.pipeline import Grid, get_grid
 from mobydick.geometry.gis import lat_lon_to_cartesian
+from mobydick.geometry.grid import Grid, get_grid
 from mobydick.graph_statistics import (
   commands,
   config,

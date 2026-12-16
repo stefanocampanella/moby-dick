@@ -24,7 +24,7 @@ import numpy as np
 
 from mobydick.cli import options
 from mobydick.config import read_configs
-from mobydick.data.pipeline import Grid, get_grid
+from mobydick.geometry.grid import Grid, get_grid
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs import model_graphs
 from mobydick.graphs.graph_file import write_graph_file

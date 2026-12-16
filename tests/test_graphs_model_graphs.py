@@ -23,7 +23,6 @@ from scipy import sparse
 from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import ConvexHull, Delaunay
 
-from mobydick.data.pipeline import Grid
 from mobydick.geometry import basis as basis_utils
 from mobydick.geometry.gis import (
   cartesian_crs,
@@ -32,6 +31,7 @@ from mobydick.geometry.gis import (
   equirectangular_crs,
   get_transform,
 )
+from mobydick.geometry.grid import Grid
 from mobydick.graphs import connectivity, model_graphs
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs.mesh import Mesh, TriangleMesh, longest_incident_edges

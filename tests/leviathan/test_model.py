@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from mobydick.data.pipeline import Grid
+from mobydick.geometry.grid import Grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.leviathan.model import Leviathan, TaskConfig, _check_rollout_inputs
 from mobydick.xarray_utils import xarray_jax

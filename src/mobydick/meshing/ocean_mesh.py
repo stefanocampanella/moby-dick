@@ -28,8 +28,8 @@ import seamsh
 
 from mobydick.cli import options
 from mobydick.config import read_configs
-from mobydick.data.pipeline import Grid
 from mobydick.geometry.gis import CRSRegistry
+from mobydick.geometry.grid import Grid
 from mobydick.graphs.commands import read_grid, write_graphs
 from mobydick.graphs.mesh import (
   MeshData,

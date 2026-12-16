@@ -33,12 +33,15 @@ from pydantic import ValidationError
 
 from mobydick.cli import options
 from mobydick.config import read_configs
-from mobydick.data import pipeline
+from mobydick.data import pipeline, stores
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainRuntimeConfig
+from mobydick.geometry.grid import check_grid_coordinates
 from mobydick.training import checkpoints as orbax_utils
 from mobydick.training import memory
 from mobydick.training import predictor as trn_utils
 from mobydick.training.config import TrainingConfig
+from mobydick.training.loss_masks import get_loss_masks, points_outside_the_grid_mask
+from mobydick.training.parallel import next_batch_on_device
 from mobydick.training.predictor import (
   Datasets,
   DatasetsOrDataArrays,
@@ -146,10 +149,10 @@ def train(
   model_config = trn_utils.get_model_config(configs)
   graphs = trn_utils.get_graphs(configs)
   grid = graphs.grid
-  dataset = pipeline.get_dataset(configs)
-  pipeline.check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
+  dataset = stores.get_dataset(configs)
+  check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
   task_config = pipeline.get_task_config(configs, dataset)
-  tendency_std = pipeline.get_tendency_std(configs)
+  tendency_std = stores.get_tendency_std(configs)
   # Per target variable and level: grid points decoded from the mesh whose series is not constant (tendency_std > 0).
   decoded = graphs.decoded_grid_mask()
   if undecoded := int(np.sum(np.asarray(grid.mask, dtype=bool) & ~decoded)):
@@ -157,8 +160,8 @@ def train(
       f"{undecoded} grid nodes are too far from the mesh to be decoded: they are left out of the loss and predicted as "
       "their input"
     )
-  loss_masks = pipeline.get_loss_masks(tendency_std, grid, task_config.target_variables, decoded)
-  if outside := pipeline.points_outside_the_grid_mask(tendency_std, grid, task_config.target_variables):
+  loss_masks = get_loss_masks(tendency_std, grid, task_config.target_variables, decoded)
+  if outside := points_outside_the_grid_mask(tendency_std, grid, task_config.target_variables):
     logger.warning(
       f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
       "predicted nor in the loss. Was the graph file made with the mask of the dataset?"
@@ -284,7 +287,7 @@ def train(
       metrics = []
       try:
         for batch_index in range(len(validation_dataset)):
-          batch = pipeline.next_batch_on_device(iterator, device_mesh=device_mesh)
+          batch = next_batch_on_device(iterator, device_mesh=device_mesh)
           with jax.sharding.set_mesh(device_mesh):
             # Keys by batch, the same at every validation.
             metrics.append(eval_step(params, np.int32(batch_index), batch, static_data))
@@ -304,7 +307,7 @@ def train(
     compiled_train_step = None
     for current_step in range(start_step, training_steps):
       step_start = time.perf_counter()
-      batch = pipeline.next_batch_on_device(
+      batch = next_batch_on_device(
         train_iterator,
         device_mesh=device_mesh,
         mp_prefetch=mp_prefetch,

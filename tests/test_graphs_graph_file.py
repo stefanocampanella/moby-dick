@@ -21,8 +21,8 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from mobydick.data.pipeline import Grid
 from mobydick.geometry.gis import cartesian_to_lat_lon, cartesian_unit_sphere_crs
+from mobydick.geometry.grid import Grid
 from mobydick.graphs import graph_file, model_graphs
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs.mesh import MeshData, faces_to_edges

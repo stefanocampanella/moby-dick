@@ -38,8 +38,8 @@ from collections.abc import Sequence
 import numpy as np
 from scipy import sparse
 
-from mobydick.data.pipeline import Grid
 from mobydick.geometry.basis import barycentric_coordinates, circumcircle_distances
+from mobydick.geometry.grid import Grid
 from mobydick.graphs.connectivity import get_points_to_mesh_edges, grid_lat_lon_to_coordinates
 from mobydick.graphs.mesh import Mesh, MeshData, longest_incident_edges
 

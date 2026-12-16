@@ -30,7 +30,6 @@ from scipy.sparse import csgraph
 pytest.importorskip("seamsh", reason="mesh generation needs the mesh extra")
 pytest.importorskip("gmsh", reason="mesh generation needs the mesh extra")
 
-from mobydick.data.pipeline import get_grid
 from mobydick.geometry.gis import (
   cartesian_crs,
   cartesian_to_lat_lon,
@@ -38,6 +37,7 @@ from mobydick.geometry.gis import (
   lat_lon_to_cartesian,
   stereographic_crs,
 )
+from mobydick.geometry.grid import get_grid
 from mobydick.graphs.graph_file import read_graph_file, read_size_fields
 from mobydick.graphs.mesh import MeshData, boundary_vertices, face_components, faces_to_edges
 from mobydick.meshing.config import LevelConfig

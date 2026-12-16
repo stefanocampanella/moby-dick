@@ -31,9 +31,9 @@ import xarray_tensorstore
 from click.testing import CliRunner
 
 from mobydick.data import download as downloader
-from mobydick.data import pipeline
 from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 from mobydick.data.source import get_tensorstore_context
+from mobydick.geometry.grid import get_grid
 
 V2 = {"zarr_format": 2}
 V3_LEXI = {"zarr_format": 3, "time_shard": 4, "depth_time_shard": 2}
@@ -405,8 +405,8 @@ class TestMask:
       downloader.get_mask(opened_inputs[0], MaskDownloadConfig(name="deptho", level=1))
 
   def test_cli_writes_the_mask_read_by_training(self, mask_path, opened_inputs):
-    """The store holds one boolean DataArray, which training reads as its grid (pipeline.get_grid)."""
-    grid = pipeline.get_grid(mask_path)
+    """The store holds one boolean DataArray, which training reads as its grid (get_grid)."""
+    grid = get_grid(mask_path)
     expected = downloader.get_mask(opened_inputs[0], MaskDownloadConfig())
     np.testing.assert_array_equal(grid.mask, expected.transpose("lat", "lon").values)
     np.testing.assert_array_equal(grid.lat, expected["lat"].values)
@@ -490,7 +490,7 @@ class TestTendencyStd:
     assert "moby-dick download" in result.attrs["history"]
 
   def test_cli(self, standardized_path, standardized, tmp_path):
-    """The store has one chunk per depth level (pipeline.get_tendency_std reads it: test_dataloader.py)."""
+    """The store has one chunk per depth level (stores.get_tendency_std reads it: test_data_stores.py)."""
     output = tmp_path / "tendency_std"
     arguments = [standardized_path, str(output), "--log-level", "warning"]
     result = CliRunner().invoke(downloader.compute_tendency_std, arguments)

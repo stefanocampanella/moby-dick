@@ -21,7 +21,7 @@ import pyproj
 import pytest
 from click.testing import CliRunner
 
-from mobydick.data.pipeline import get_grid
+from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs.commands import make_icosahedral_mesh
 from mobydick.graphs.graph_file import read_graph_file

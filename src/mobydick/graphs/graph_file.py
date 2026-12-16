@@ -35,8 +35,8 @@ import numpy as np
 import pyproj
 import xarray as xr
 
-from mobydick.data.pipeline import Grid
 from mobydick.geometry.gis import cartesian_crs
+from mobydick.geometry.grid import Grid
 from mobydick.graphs.mesh import MeshData, MeshGraph
 from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 
