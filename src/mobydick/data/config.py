@@ -31,6 +31,8 @@ from pydantic import (
   model_validator,
 )
 
+from mobydick.config import DataPath
+
 
 class CompressorConfig(BaseModel):
   """Blosc settings of all variables."""
@@ -201,7 +203,7 @@ class TaskConfig(BaseModel):
 class SourceConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  path: str
+  path: DataPath
   read: ReadConfig = Field(default_factory=source_read)
 
   @model_validator(mode="before")
@@ -218,7 +220,7 @@ class StoreConfig(BaseModel):
 
   model_config = ConfigDict(extra="forbid")
 
-  path: str
+  path: DataPath
   io_threads: PositiveInt = Field(
     default=16, description="TensorStore concurrency of file I/O and decoding, per process (Grain worker)"
   )

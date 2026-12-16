@@ -18,7 +18,7 @@ import click
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from mobydick.config import read_configs
+from mobydick.config import DATA_DIR_KEY, DataPath, get_data_dir, read_configs
 
 
 class _Schema(BaseModel):
@@ -27,12 +27,18 @@ class _Schema(BaseModel):
   steps: int = 1
 
 
+class _Inputs(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  relative: DataPath
+  absolute: DataPath
+
+
 def test_read_configs(tmp_path):
-  """A TOML file is read as a dict, updated with injected keys, and validated against a schema if given."""
+  """A TOML file is read as a dict, and validated against a schema if given."""
   path = tmp_path / "config.toml"
   path.write_text('name = "a"\nsteps = 2\n')
   assert read_configs(path) == {"name": "a", "steps": 2}
-  assert read_configs(path, schema=_Schema, inject={"steps": 3}) == _Schema(name="a", steps=3)
+  assert read_configs(path, schema=_Schema) == _Schema(name="a", steps=2)
 
 
 @pytest.mark.parametrize("content", ['name = "a"\nunknown = 1\n', "name = \n", None], ids=["schema", "toml", "missing"])
@@ -43,3 +49,28 @@ def test_invalid_configs_are_click_errors(tmp_path, content):
     path.write_text(content)
   with pytest.raises(click.ClickException, match="Invalid configuration in"):
     read_configs(path, schema=_Schema)
+
+
+def test_data_paths_are_joined_to_the_data_directory(tmp_path, data_dir):
+  """Relative input paths of the settings are joined to the data directory and absolute ones kept, so that settings
+  files work wherever the data are; validated by hand, without a data directory, a path stays as it is."""
+  path = tmp_path / "config.toml"
+  path.write_text('relative = "geometry/mesh.nc"\nabsolute = "/srv/mask"\n')
+  assert read_configs(path, schema=_Inputs) == _Inputs(
+    relative=str(data_dir / "geometry/mesh.nc"), absolute="/srv/mask"
+  )
+  assert _Inputs.model_validate({"relative": "a", "absolute": "/b"}) == _Inputs(relative="a", absolute="/b")
+
+
+def test_data_directory_precedence(tmp_path, monkeypatch):
+  """The data directory is the moby-dick group's --data-dir, or else MOBYDICK_DATA_DIR (a command run on its own), or
+  else the current directory; always absolute, so that a relative one does not depend on later directory changes."""
+  monkeypatch.chdir(tmp_path)
+  monkeypatch.delenv("MOBYDICK_DATA_DIR", raising=False)
+  assert get_data_dir() == tmp_path
+  monkeypatch.setenv("MOBYDICK_DATA_DIR", "environment")
+  assert get_data_dir() == tmp_path / "environment"
+  with click.Context(click.Command("command")) as context:
+    assert get_data_dir() == tmp_path / "environment"
+    context.meta[DATA_DIR_KEY] = "option"
+    assert get_data_dir() == tmp_path / "option"

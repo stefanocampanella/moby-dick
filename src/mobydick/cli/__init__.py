@@ -20,11 +20,13 @@ dependencies are missing (make-ocean-mesh without the `mesh` extra) still shows 
 """
 
 import importlib
+import pathlib
 
 import click
 from absl import flags
 
 from mobydick.cli.banner import print_banner
+from mobydick.config import DATA_DIR_ENVVAR, DATA_DIR_KEY
 
 # Every command: name -> (module, attribute, extra that provides its dependencies or None).
 COMMANDS = {
@@ -92,6 +94,15 @@ class BannerGroup(click.Group):
 
 @click.group(cls=BannerGroup)
 @click.option(
+  "--data-dir",
+  type=click.Path(file_okay=False, path_type=pathlib.Path),
+  default=".",
+  envvar=DATA_DIR_ENVVAR,
+  show_default=True,
+  show_envvar=True,
+  help="Data directory: the paths of inputs in the settings files are relative to it, unless absolute.",
+)
+@click.option(
   "--grain-worker-profiling/--grain-no-worker-profiling",
   default=False,
   type=bool,
@@ -109,12 +120,16 @@ class BannerGroup(click.Group):
   type=bool,
   help="Enable Grain debug mode",
 )
+@click.pass_context
 def cli(
+  context: click.Context,
+  data_dir: pathlib.Path,
   grain_worker_profiling: bool,
   grain_traceback_filtering: str,
   grain_debug_mode: bool,
 ):
   """Moby-Dick: data preparation, meshes and training of deep-learning ocean circulation models."""
+  context.meta[DATA_DIR_KEY] = data_dir
   # Grain reads absl flags, which raise if accessed before parsing (normally done by absl.app.run).
   flags.FLAGS.mark_as_parsed()
   # Grain defines its flags when imported, which only the commands that read data do; click imports the command

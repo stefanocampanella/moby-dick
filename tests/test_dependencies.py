@@ -56,7 +56,7 @@ ALLOWED = {
   "config": set(),
   "task": set(),
   "cli.options": set(),
-  "cli": {"cli.options"},
+  "cli": {"cli.options", "config"},
   "xarray_utils": set(),
   "gnn": set(),
   "geometry": {"config"},
@@ -135,10 +135,10 @@ CONFIG_MODULES = sorted(path for path in PACKAGE.rglob("config.py") if path.pare
 
 @pytest.mark.parametrize("path", CONFIG_MODULES, ids=lambda path: str(path.relative_to(PACKAGE)))
 def test_settings_import_only_settings(path):
-  """A package's config.py imports, of mobydick, only other packages' config.py: settings can be read and checked
-  without the code they configure."""
+  """A package's config.py imports, of mobydick, only other config.py (other packages' and mobydick/config.py, which
+  reads settings files): settings can be read and checked without the code they configure."""
   imported = [name for name in _imports(path) if name.startswith("mobydick.")]
-  assert all(name.split(".")[2:3] == ["config"] for name in imported), imported
+  assert all("config" in name.split(".")[1:3] for name in imported), imported
 
 
 # Settings that forward their extra keys: to xarray.open_dataset and to an optax transformation.
