@@ -720,18 +720,17 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     `field_max` around them: uniform 200 km 90,630 vertices then, 76,670 now); its `filepath`, `physical_name_field`
     and `curve_type` settings are gone. `bathymetry_hessian` fills land with the nearest sea depth before smoothing
     (before, with 0: a step at every coast).
-  - `uniform_<N>km` (25 to 200 km): 20 km coastline, `shore_proximity` 20 → N km, seeds in the Mediterranean, Black
-    Sea, Azov, Marmara, Baltic and Red Sea (the Red Sea stays connected through Bab-el-Mandeb at 20 km, its seed lies
-    in the ocean). Gibraltar, the Danish and the Turkish straits close: the Mediterranean, Baltic, Black Sea, Azov and
-    Marmara are separate pieces, so no message passes between them and the ocean (the meshes before 16 Dec linked
-    them within 0–6 steps). Lost without a seed: the north of the Gulf of California (92 grid points at 50 km), Arctic
-    channels and fjords (Svalbard, Franz Josef Land, Severnaya Zemlya, the Canadian Arctic, Greenland), the Strait of
-    Magellan, the Strait of Georgia. Vertices at 25 / 30 / 35 / 40 / 50 / 60 / 70 / 85 / 100 / 120 / 150 / 200 km:
-    723,183 / 525,894 / 406,546 / 327,437 / 234,287 / 182,578 / 151,084 / 122,182 / 106,627 / 94,640 / 84,416 /
-    76,670 (the 20 km coast dominates the coarse meshes: about 10,000 vertices would cover the ocean at 200 km); 6
-    pieces each; 5,100–6,200 grid points too far from the mesh to be decoded. The 50 km mesh meets every quality
-    target (worst gamma 0.57, smallest angle 26.8°, 0.25 % below 0.8), which the 10 km coastline failed.
-    `uniform_mini.toml` was removed.
+  - `uniform_<N>km` (25 to 200 km): 20 km coastline, `shore_proximity` 20 → N km, seeds in the Mediterranean, Black Sea,
+    Azov, Marmara and Baltic (the Red Sea needs none: Bab-el-Mandeb stays open at 20 km). Gibraltar, the Danish and the
+    Turkish straits close: the Mediterranean, Baltic, Black Sea, Azov and Marmara are separate pieces, so no message
+    passes between them and the ocean (the meshes before 16 Dec linked them within 0–6 steps). Lost without a seed: the
+    north of the Gulf of California (92 grid points at 50 km), Arctic channels and fjords (Svalbard, Franz Josef Land,
+    Severnaya Zemlya, the Canadian Arctic, Greenland), the Strait of Magellan, the Strait of Georgia. Vertices at 25 /
+    30 / 35 / 40 / 50 / 60 / 70 / 85 / 100 / 120 / 150 / 200 km: 723,183 / 525,894 / 406,546 / 327,437 / 234,287 /
+    182,578 / 151,084 / 122,182 / 106,627 / 94,640 / 84,416 / 76,670 (the 20 km coast dominates the coarse meshes: about
+    10,000 vertices would cover the ocean at 200 km); 6 pieces each; 5,100–6,200 grid points too far from the mesh to be
+    decoded. The 50 km mesh meets every quality target (worst gamma 0.57, smallest angle 26.8°, 0.25 % below 0.8), which
+    the 10 km coastline failed. `uniform_mini.toml` was removed.
   - **Not the meshes of before** (decided: accepted, documented): graph files made from the uniform configs before
     16 Dec 2026 (10 km coastline, strait refinement) are different meshes under the same names: do not mix them in
     comparisons. `uniform_50km`, the production mesh, has 234,287 vertices (181,970 before, +29 %): check the GPU

@@ -2073,3 +2073,7 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   still match within 1.6 %; `lambrechts` 393,980 triangles (paper 436,409), 205,118 vertices: the Hessian fill changed
   little (207,016 before); with the Hessian field the worst triangles are a little better (smallest angle 13.8°
   against 10.1° without it), most poor triangles away from the coast. Numbers in CLAUDE.md.
+- Review finding: the Hessian's land fill took only missing values as land; depths not above 0 now count as land too
+  (the GLORYS12 static depth marks land as missing, its shallowest sea point is 7 m: no mesh changes).
+- The maintainer dropped the Red Sea seed from the 20 km configs (unnecessary: Bab-el-Mandeb stays open, the seed lay
+  in the ocean); `uniform_200km` remeshed without it: the same 76,670 vertices and 6 pieces.
