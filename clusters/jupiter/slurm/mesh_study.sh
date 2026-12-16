@@ -44,7 +44,7 @@ for ENTRY in "$@"; do
     [[ -f $GEOMETRY_DIR/$MESH_FILE ]] || { echo "no mesh uniform_$MESH.nc or $MESH.nc in $GEOMETRY_DIR" >&2; exit 1; }
     for SEED in "${SEED_LIST[@]}"; do
         NAME="demo_5000_${MESH}_msg${MSG}_seed$SEED"
-        sed -e "s|^path = \"/data/geometry/[^\"]*\"|path = \"/data/geometry/$MESH_FILE\"|" \
+        sed -e "s|^path = \"geometry/[^\"]*\"|path = \"geometry/$MESH_FILE\"|" \
             -e "s|^gnn_msg_steps = [0-9]*|gnn_msg_steps = $MSG|" \
             -e "s|^edge_chunk_size = [0-9]*|edge_chunk_size = $CHUNKS|" \
             -e "s|^seed = [0-9]*|seed = $SEED|" \

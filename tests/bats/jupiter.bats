@@ -157,12 +157,12 @@ EOF
     run "${PROJECT}/clusters/jupiter/slurm/mesh_study.sh" --account acc study 1,2 120km:8 icosahedral_6:16:4096:06:00:00
     assert_success
     local configs="${PROJECT}/runs/study/configs"
-    local settings='^(seed|gnn_msg_steps|path = "/data/geometry/|edge_chunk_size)'
+    local settings='^(seed|gnn_msg_steps|path = "geometry/|edge_chunk_size)'
     run grep -E "${settings}" "${configs}/demo_5000_120km_msg8_seed2.toml"
-    assert_output "$(printf '%s\n' 'seed = 2' 'gnn_msg_steps = 8' 'path = "/data/geometry/uniform_120km.nc"' \
+    assert_output "$(printf '%s\n' 'seed = 2' 'gnn_msg_steps = 8' 'path = "geometry/uniform_120km.nc"' \
         'edge_chunk_size = 0')"
     run grep -E "${settings}" "${configs}/demo_5000_icosahedral_6_msg16_seed1.toml"
-    assert_output "$(printf '%s\n' 'seed = 1' 'gnn_msg_steps = 16' 'path = "/data/geometry/icosahedral_6.nc"' \
+    assert_output "$(printf '%s\n' 'seed = 1' 'gnn_msg_steps = 16' 'path = "geometry/icosahedral_6.nc"' \
         'edge_chunk_size = 4096')"
     run calls
     assert_equal "${#lines[@]}" 4

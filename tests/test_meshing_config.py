@@ -116,7 +116,7 @@ def _shore_proximity_field_max(size_min: float, size_max: float, rows: int = 6) 
 @pytest.mark.parametrize(
   "path", sorted(set(MESH_CONFIGS.glob("*.toml")) - set(MESH_CONFIGS.glob("icosahedral_*.toml"))), ids=lambda p: p.name
 )
-def test_shipped_configs_are_valid(path):
+def test_shipped_configs_are_valid(path, data_dir):
   """Every shipped ocean mesh config validates and follows the conventions of its family, so that meshes of a family
   differ only in what their names say:
   - `uniform_<N>km`: a uniform field of N km, given in the description; `bathymetry_<N>km`: a bathymetry field and no
@@ -128,10 +128,10 @@ def test_shipped_configs_are_valid(path):
   `lambrechts.toml` reproduces the paper instead: the ocean's seed only, and the paper's sizes."""
   configs = read_configs(path, schema=MeshGenerationConfig)
   levels = configs.mesh_levels()
-  # Paths are container paths, used as they are; every model's grid is the training mask, with the encoder radius of
-  # the production model.
-  assert configs.domain.filepath.startswith("/data/")
-  assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
+  # Paths are relative to the data directory; every model's grid is the training mask, with the encoder radius of the
+  # production model.
+  assert configs.domain.filepath == str(data_dir / "geometry/ne_10m_coastline/ne_10m_coastline.shp")
+  assert configs.graph.mask == str(data_dir / "mask") and configs.graph.radius_query_fraction_edge_length == 0.6
   if path.stem == "lambrechts":
     (level,) = levels
     assert level.coarsen_boundaries.x0 == [NORTH_POLE_SEED]
