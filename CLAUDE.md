@@ -607,8 +607,19 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     shipped config, ≥ 1 so that a node inside a face is never dropped) from the face's circumcentre gets no edges
     (`basis_utils.circumcircle_distances`): a node in a basin or channel the mesh leaves out is no longer decoded
     from a face hundreds of km away. Kept nodes keep the clamped weights of the closest point. Such a grid node gets
-    only Leviathan's update of its own latent (the mesh2grid GNN updates every grid node); in the V-cycle the finer
-    mesh keeps its own state there.
+    only Leviathan's update of its own latent (the mesh2grid GNN updates every grid node), so since 16 Dec 2026 it is
+    left out of the loss and predicted as its input (`ModelGraphs.decoded_grid_mask`, combined into
+    `dataloader_utils.get_loss_masks`; training logs how many); in the V-cycle the finer mesh keeps its own state
+    there. **Ties** (16 Dec 2026): when the closest point is a vertex or lies on an edge, every face containing it is
+    as close, and the closest-face query returns any of them; the node is kept if any of them passes the cutoff, and
+    decoded from the one with the shortest longest edge among those that do (`model_graphs.break_ties`, weights below
+    1e-6 taken as 0), with the weights of the same closest point: Leviathan's decoder edges come from all 3 vertices
+    whatever their weights, so the largest face (the easiest to pass) would add long edges. Against the query's face:
+    `uniform_50km` 15 more grid nodes kept (none lost) and another face for 82 kept nodes, `uniform_25km` 9 and 69,
+    `hierarchy_50km_coast_10km` 11 and 55 (its mesh-to-mesh decoder: the same nodes, another face for 504); the
+    longest decoder edge is unchanged (62.1 km at 50 km). At 50 km 13,872 grid nodes have such a closest point; the
+    step takes 0.2 s (the query 13 s).
+    Graph files made before then differ in these nodes.
   The mask, the radius and the cutoff are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the
   mesh commands read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
   built themselves before (a test; and on 14 Dec 2026 on the laptop for `uniform_120km` and every level of
@@ -626,27 +637,27 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     `mesh2grid_edge_normalization_factor` (none) Leviathan divides decoder edge lengths by the longest decoder edge,
     which the cutoff shortens: a model trained on a graph file from before the cutoff gets other edge features on a
     file from after (do not mix them). `ModelGraphs` checks that each decoder gives every node 0 or 3 edges and
-    reaches some node. Open (a TODO in `model_graphs.decoder`): a point outside the mesh closest to a boundary vertex
-    is measured against the one face the query picks among those sharing the vertex.
+    reaches some node.
   - **Masks of the graph files** (16 Dec 2026): every graph file made on the laptop used `data/glorys_mask_surface`
     (693,310 sea points), which equals cell by cell the surface sea mask of ARCO-OCEAN version 2, `seafrac > 0` at
     the first level (`s3://ogs-arco-ocean/historical/res=0p25`, Icechunk, read anonymously; same grid; copy in
     `data/arco_ocean_v2_mask_surface`, 43,889 of its cells partly sea). The training mask on JUPITER (`glorys_mask`
     of version 1 at level 0, `moby-dick download-mask`) has 693,039 points: graph files made with it differ.
   - **Grid points with no mesh input** (16 Dec 2026, the meshes of 16 Dec, the version 2 mask): points with neither
-    encoder nor decoder edges (their prediction comes only from their own input, through the decoder's update of
-    their own state; they are in the loss): `uniform_50km` 4,829 (0.70 %; 5,210 without encoder edges, 5,845 without
-    decoder edges), `uniform_25km` 5,241, `uniform_100km` 4,398, `uniform_200km` 4,002, `bathymetry_50km` 4,895,
-    `hierarchy_20km_coast_20km` 5,334, `hierarchy_50km_coast_10km` 5,602 (0.81 %), `lambrechts` 2,438 (with the
-    Black Sea, Azov and Marmara, up to 1,180 km from the mesh); the 27 Nov hierarchy had 673. Half of them lie north of
-    60° N (2,391 at 50 km) and 902 are single coastal points; at 50 km they lie a median 23 km (90th percentile 78 km,
-    at most 276 km) from the nearest vertex. Largest clusters at 50 km (≥ 50 points): Khatanga Gulf, Franz Josef
-    Land, the north of the Gulf of California, the Alexander Archipelago, the fjords of Ellesmere Island, Svalbard,
-    northern and eastern Greenland (Uummannaq, Scoresby Sund) and Baffin Island, the Strait of Magellan, the Strait
-    of Georgia, the Seto Inland Sea and the Danish Belts. The count follows the mesh size at the coast more than the
-    coastline: both the encoder radius and the cutoff shrink with the coastal triangles (`hierarchy_50km_coast_10km`,
-    10 km at the coast: points a median 12 km from the mesh; the 27 Nov hierarchy had 50 km triangles at its 10 km
-    coastline). Script: `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/mask_v2/orphans.py` (laptop).
+    encoder nor decoder edges (their prediction comes only from their own input, through the decoder's update of their
+    own state; left out of the loss since 16 Dec 2026, with every other undecoded point): `uniform_50km` 4,829 (0.70 %;
+    5,210 without encoder edges, 5,845 without decoder edges), `uniform_25km` 5,241, `uniform_100km` 4,398,
+    `uniform_200km` 4,002, `bathymetry_50km` 4,895, `hierarchy_20km_coast_20km` 5,334, `hierarchy_50km_coast_10km` 5,602
+    (0.81 %), `lambrechts` 2,438 (with the Black Sea, Azov and Marmara, up to 1,180 km from the mesh); the 27 Nov
+    hierarchy had 673. Half of them lie north of 60° N (2,391 at 50 km) and 902 are single coastal points; at 50 km they
+    lie a median 23 km (90th percentile 78 km, at most 276 km) from the nearest vertex. Largest clusters at 50 km (≥ 50
+    points): Khatanga Gulf, Franz Josef Land, the north of the Gulf of California, the Alexander Archipelago, the fjords
+    of Ellesmere Island, Svalbard, northern and eastern Greenland (Uummannaq, Scoresby Sund) and Baffin Island, the
+    Strait of Magellan, the Strait of Georgia, the Seto Inland Sea and the Danish Belts. The count follows the mesh size
+    at the coast more than the coastline: both the encoder radius and the cutoff shrink with the coastal triangles
+    (`hierarchy_50km_coast_10km`, 10 km at the coast: points a median 12 km from the mesh; the 27 Nov hierarchy had 50
+    km triangles at its 10 km coastline). Script:
+    `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/mask_v2/orphans.py` (laptop).
 - **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the
