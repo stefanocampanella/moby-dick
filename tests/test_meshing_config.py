@@ -21,7 +21,7 @@ import pathlib
 import pytest
 from pydantic import ValidationError
 
-from mobydick.cli import options as cli_utils
+from mobydick.config import read_configs
 from mobydick.meshing.config import (
   BathymetryFieldConfig,
   IcosahedralMeshConfig,
@@ -127,7 +127,7 @@ def test_shipped_configs_are_valid(path):
     rounding), in every level coarser than the coastline;
   - the Black Sea is kept, as a piece of its own, by a seed at every level.
   `lambrechts.toml` reproduces the paper instead: the ocean's seed only, and the paper's sizes."""
-  configs = cli_utils.read_configs(path, schema=MeshGenerationConfig)
+  configs = read_configs(path, schema=MeshGenerationConfig)
   levels = configs.mesh_levels()
   # Paths are container paths, used as they are; every model's grid is the training mask, with the encoder radius of
   # the production model.
@@ -175,7 +175,7 @@ def test_shipped_configs_are_valid(path):
 @pytest.mark.parametrize("path", sorted(MESH_CONFIGS.glob("icosahedral_*.toml")), ids=lambda path: path.name)
 def test_shipped_icosahedral_configs_are_valid(path):
   """Every shipped icosahedral mesh config validates, and its name and description give its number of refinements."""
-  configs = cli_utils.read_configs(path, schema=IcosahedralMeshConfig)
+  configs = read_configs(path, schema=IcosahedralMeshConfig)
   assert configs.splits == int(path.stem.removeprefix("icosahedral_"))
   assert f"refined {configs.splits} times" in " ".join(configs.description.split())
   assert configs.license

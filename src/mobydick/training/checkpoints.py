@@ -21,12 +21,12 @@ from typing import Any
 import jax
 import numpy as np
 import orbax.checkpoint as ocp
+import orbax.checkpoint.logging
 from grain.checkpoint import CheckpointRestore as IterDatasetRestore
 from grain.checkpoint import CheckpointSave as IterDatasetSave
 from jax.experimental import multihost_utils
 from orbax.checkpoint.args import PyTreeRestore, PyTreeSave
 
-from mobydick.cli.options import OrbaxLogger
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX
 from mobydick.data.pipeline import (
   DatasetStream,
@@ -36,6 +36,14 @@ from mobydick.training.config import CheckpointConfig
 from mobydick.training.predictor import Params
 
 logger = logging.getLogger(__name__)
+
+
+class OrbaxLogger(orbax.checkpoint.logging.AbstractLogger):
+  def __init__(self):
+    self._logger = logging.getLogger(orbax.checkpoint.__name__)
+
+  def log_entry(self, msg, *args, **kwargs):
+    self._logger.info(msg, *args, **kwargs)
 
 
 # Checkpoint metric used to rank checkpoints (lower is better).

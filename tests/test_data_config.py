@@ -20,7 +20,7 @@ import click
 import pydantic
 import pytest
 
-from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 
 CONFIG_DIR = pathlib.Path(__file__).parents[1] / "configs" / "download"
@@ -68,7 +68,7 @@ def test_shipped_configs_exist():
 @pytest.mark.parametrize("path", CONFIGS, ids=lambda path: path.stem)
 def test_shipped_configs_are_valid(path):
   """Shipped store configs validate, with the masks and static variables of the data."""
-  configs = options.read_configs(path, schema=DownloadConfig)
+  configs = read_configs(path, schema=DownloadConfig)
   assert configs.zarr_format == (2 if path.stem == "zarr_v2" else 3)
   assert configs.static_variables == ["z", "lsm"]
   assert set(configs.masks) == {"glorys_mask", "waverys_mask", "glofas_mask"}
@@ -97,7 +97,7 @@ def test_invalid_toml_is_a_click_error(tmp_path):
   path = tmp_path / "invalid.toml"
   path.write_text("zarr_format = 5\n")
   with pytest.raises(click.ClickException, match="zarr_format"):
-    options.read_configs(path, schema=DownloadConfig)
+    read_configs(path, schema=DownloadConfig)
 
 
 def test_mask_defaults():
@@ -115,13 +115,13 @@ def test_invalid_mask_settings(settings):
 
 def test_shipped_mask_config_is_valid():
   """The shipped mask config validates."""
-  configs = options.read_configs(CONFIG_DIR / "mask.toml", schema=MaskDownloadConfig)
+  configs = read_configs(CONFIG_DIR / "mask.toml", schema=MaskDownloadConfig)
   assert (configs.name, configs.level) == ("glorys_mask", 0)
 
 
 def test_shipped_tendency_std_config_is_valid():
   """The shipped tendency_std config validates, sea ice zero-inflated."""
-  configs = options.read_configs(CONFIG_DIR / "tendency_std.toml", schema=TendencyStdConfig)
+  configs = read_configs(CONFIG_DIR / "tendency_std.toml", schema=TendencyStdConfig)
   assert configs.variables is None
   assert configs.zero_inflated == ["siconc", "sithick", "usi", "vsi"]
   assert "title" in configs.attrs

@@ -32,9 +32,11 @@ from jax.sharding import PartitionSpec as P
 from pydantic import ValidationError
 
 from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.data import pipeline
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainRuntimeConfig
 from mobydick.training import checkpoints as orbax_utils
+from mobydick.training import memory
 from mobydick.training import predictor as trn_utils
 from mobydick.training.config import TrainingConfig
 from mobydick.training.predictor import (
@@ -53,6 +55,10 @@ PREEMPTED_EXIT_STATUS = 75
 def first_step(restored_step: int | None) -> int:
   """The first step to run: a checkpoint holds the state after its step, so a restored run continues after it."""
   return 0 if restored_step is None else restored_step + 1
+
+
+def get_cwd() -> pathlib.Path:
+  return pathlib.Path.cwd()
 
 
 @atexit.register
@@ -98,7 +104,7 @@ def _shutdown_jax_distributed():
 @click.option(
   "--tensorboard-logdir",
   help="Tensorboard log directory.",
-  default=options.get_cwd() / "tb_logdir",
+  default=get_cwd() / "tb_logdir",
   type=click.Path(path_type=pathlib.Path, resolve_path=True),
 )
 @options.LOG_LEVEL_OPTION
@@ -114,7 +120,7 @@ def train(
   start_time = time.perf_counter()
   options.configure_logging(log_level)
 
-  configs = options.read_configs(config_path, schema=TrainingConfig)
+  configs = read_configs(config_path, schema=TrainingConfig)
   try:
     grain_runtime = GrainRuntimeConfig()
   except ValidationError as error:
@@ -310,7 +316,7 @@ def train(
           compiled_train_step = train_step.lower(
             params, opt_state, np.int32(current_step), batch, static_data
           ).compile()
-          options.run_analysis_and_report(compiled_train_step)
+          memory.run_analysis_and_report(compiled_train_step)
         params, opt_state, train_metrics = compiled_train_step(
           params, opt_state, np.int32(current_step), batch, static_data
         )

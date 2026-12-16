@@ -21,7 +21,7 @@ import jax.numpy as jnp
 import orbax.checkpoint as ocp
 import pytest
 
-from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.models import MODELS
 from mobydick.training import checkpoints as orbax_utils
 from mobydick.training import predictor
@@ -51,7 +51,7 @@ def test_output_path_may_be_an_existing_file(tmp_path):
 
 
 def test_save_interval_must_be_a_multiple_of_the_validation_interval():
-  configs = options.read_configs(PRODUCTION_CONFIG)
+  configs = read_configs(PRODUCTION_CONFIG)
   configs["checkpoints"]["save_interval_steps"] = 300
   configs["validation"]["interval_steps"] = 250
   with pytest.raises(ValueError, match="multiple of"):
@@ -101,7 +101,7 @@ def test_without_validation_the_latest_checkpoints_are_kept(tmp_path):
 @pytest.mark.parametrize("path", sorted(PRODUCTION_CONFIG.parent.glob("*.toml")), ids=lambda path: path.name)
 def test_shipped_training_configs_are_valid(path):
   """Every shipped training config validates (including its durations)."""
-  TrainingConfig.model_validate(options.read_configs(path))
+  TrainingConfig.model_validate(read_configs(path))
 
 
 @pytest.mark.parametrize(("section", "key"), [("task", "input_duration"), ("grain_dataset", "target_lead_times")])
@@ -109,7 +109,7 @@ def test_shipped_training_configs_are_valid(path):
 def test_durations_must_parse_without_deprecated_units(section, key, duration):
   """Durations are checked when the config is read: lowercase "d" for days is deprecated by pandas (an error in pandas
   4, so a run would fail when it reads the first sample), and the config shipped it."""
-  configs = options.read_configs(PRODUCTION_CONFIG)
+  configs = read_configs(PRODUCTION_CONFIG)
   configs[section][key] = duration
   with pytest.raises(ValueError, match="duration"):
     TrainingConfig.model_validate(configs)
@@ -119,7 +119,7 @@ def test_the_model_comes_from_the_architecture_setting():
   """`[model] architecture` selects the model in MODELS, whose frozen settings carry the name into the saved model;
   configs without it train Leviathan, and an unknown name is rejected when the config is read, not after the data
   are loaded."""
-  configs = options.read_configs(PRODUCTION_CONFIG)
+  configs = read_configs(PRODUCTION_CONFIG)
   model_config = predictor.get_model_config(TrainingConfig.model_validate(configs))
   assert model_config.architecture == "leviathan"
   assert isinstance(model_config, MODELS["leviathan"].model_config)

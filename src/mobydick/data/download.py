@@ -39,6 +39,7 @@ from dask.diagnostics import ProgressBar
 from zarr.codecs import BloscCodec, BytesCodec, ShardingCodec, TransposeCodec
 
 from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.data.config import CompressorConfig, DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 from mobydick.data.source import get_tensorstore_context
 
@@ -422,7 +423,7 @@ def _set_up[Config: (DownloadConfig, MaskDownloadConfig, TendencyStdConfig)](
 ) -> Config:
   """Configure logging, read the settings (defaults without a config file) and check the output path."""
   options.configure_logging(log_level)
-  configs = schema() if config_path is None else options.read_configs(config_path, schema=schema)
+  configs = schema() if config_path is None else read_configs(config_path, schema=schema)
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {configs!r}")

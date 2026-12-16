@@ -31,7 +31,7 @@ import xarray as xr
 from absl import flags
 from click.testing import CliRunner
 
-from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.data import pipeline as dataloader_utils
 from mobydick.data.download import compute_tendency_std
 from mobydick.data.grain_runtime import GrainRuntimeConfig
@@ -116,7 +116,7 @@ def test_pickled_source_reopens_the_store(source):
 @pytest.fixture
 def training_configs(standardized_path) -> TrainingConfig:
   """The full training config, with the synthetic store and its variables."""
-  configs = options.read_configs(PRODUCTION_CONFIG)
+  configs = read_configs(PRODUCTION_CONFIG)
   configs["dataset"] = {"path": standardized_path, "io_threads": 2}
   configs["task"].update(
     # Static fields are inputs, as in the shipped configs.
@@ -133,7 +133,7 @@ def test_shipped_training_configs_are_valid():
   """The training configs validate and read the store bound by scripts/train.sh and a graph file of the geometry
   directory (which holds the grid mask: scripts/train.sh binds no mask)."""
   for path in PRODUCTION_CONFIG.parent.glob("*.toml"):
-    configs = options.read_configs(path, schema=TrainingConfig)
+    configs = read_configs(path, schema=TrainingConfig)
     assert configs.dataset.path == "/data/dataset"
     assert configs.graph.path.startswith("/data/geometry/") and configs.graph.path.endswith(".nc")
 

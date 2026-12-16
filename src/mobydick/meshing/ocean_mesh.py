@@ -27,6 +27,7 @@ import numpy as np
 import seamsh
 
 from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.data.pipeline import Grid
 from mobydick.geometry.gis import CRSRegistry
 from mobydick.graphs.commands import read_grid, write_graphs
@@ -86,7 +87,7 @@ def make_ocean_mesh(
   for a level without a name)."""
   options.configure_logging(log_level)
   # Invalid settings and an existing output fail before meshing.
-  configs = options.read_configs(config_path, schema=MeshGenerationConfig)
+  configs = read_configs(config_path, schema=MeshGenerationConfig)
   outputs = [output_path, *(msh_paths(msh_path, configs.mesh_levels()) if msh_path else [])]
   for path in outputs:
     if path.exists() and not overwrite:

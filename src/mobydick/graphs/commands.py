@@ -23,6 +23,7 @@ import click
 import numpy as np
 
 from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.data.pipeline import Grid, get_grid
 from mobydick.graphs import icosahedral as icosahedral_mesh
 from mobydick.graphs import model_graphs
@@ -64,7 +65,7 @@ def make_icosahedral_mesh(
   edge of the finest mesh); the file can be used as the graphs of a training configuration.
   """
   options.configure_logging(log_level)
-  configs = options.read_configs(config_path, schema=IcosahedralMeshConfig)
+  configs = read_configs(config_path, schema=IcosahedralMeshConfig)
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {configs!r}")

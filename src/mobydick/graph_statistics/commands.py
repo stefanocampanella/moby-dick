@@ -25,6 +25,7 @@ import numpy as np
 from rich.console import Console
 
 from mobydick.cli import options
+from mobydick.config import read_configs
 from mobydick.graph_statistics import geometry, regions, squashed, structure
 from mobydick.graph_statistics.config import GraphStatisticsConfig, RegionsConfig, undefined_regions
 from mobydick.graph_statistics.graphs import Graph, graph_list
@@ -50,8 +51,8 @@ def finite_or_null(value: Any) -> Any:
 
 def read_settings(config_path: pathlib.Path, regions_path: pathlib.Path) -> tuple[GraphStatisticsConfig, RegionsConfig]:
   """The settings and the regions, checking that every basin connection names regions of the regions file."""
-  config = options.read_configs(config_path, schema=GraphStatisticsConfig)
-  regions = options.read_configs(regions_path, schema=RegionsConfig)
+  config = read_configs(config_path, schema=GraphStatisticsConfig)
+  regions = read_configs(regions_path, schema=RegionsConfig)
   if missing := undefined_regions(config, regions):
     raise click.ClickException(f"Basin connections of {config_path} refer to regions not in {regions_path}: {missing}")
   return config, regions
