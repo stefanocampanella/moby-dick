@@ -40,8 +40,9 @@ from mobydick.geometry.gis import (
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs.graph_file import read_graph_file, read_size_fields
 from mobydick.graphs.mesh import MeshData, boundary_vertices, face_components, faces_to_edges
+from mobydick.meshing.commands import make_ocean_mesh
 from mobydick.meshing.config import LevelConfig
-from mobydick.meshing.ocean_mesh import make_ocean_mesh, msh_paths
+from mobydick.meshing.ocean_mesh import msh_paths
 from mobydick.meshing.size_fields import PointRefinementField
 
 COAST_LATITUDE = -70.0

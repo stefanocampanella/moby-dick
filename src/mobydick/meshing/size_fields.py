@@ -17,14 +17,14 @@
 #   1. Some StereoMeshSizeField classes require several samples to average otherwise noisy criterion fields. These are
 #      The one based on the hessian norm (SST might be a good target) and the one leveraging the
 #      Courant–Friedrichs–Lewy condition. These require both to be implemented and some other machinery (a command in
-#      geospatial_mesh.py, and possibly a slurm script in leonardo/scripts) to compute the relevant statistics before a
+#      meshing/commands.py, and possibly a slurm script in leonardo/scripts) to compute the relevant statistics before a
 #      field object can be instantiated.
 #   3. Seamsh can ingest raster fields, use this feature to implement HessianField, BathymetryField and CourantField.
 import abc
 import atexit
 import logging
 import pathlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from typing import Any, Literal
 
 import gmsh
@@ -37,8 +37,6 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from mobydick.geometry.gis import (
   CoordinateReferenceSystem,
-  CRSName,
-  CRSRegistry,
   cartesian_crs,
   get_transform,
   lat_lon_to_cartesian,
@@ -366,27 +364,3 @@ class CompositeMeshSizeField(MinimumField):
       fields[config.name] = FieldsRegistry[config.name](**arguments)
     self.fields = fields
     super().__init__(fields.values())
-
-
-def load_domain(path: pathlib.Path, physical_name_field: str = "featurecla", curve_type: str = "bspline"):
-  # Path must be a shapefile.
-  if not path.name.endswith(".shp"):
-    raise ValueError(f"Path must be a shapefile, got {path}")
-  domain = seamsh.geometry.Domain(projection=stereographic_crs)
-  domain.add_boundary_curves_shp(str(path), physical_name_field, getattr(seamsh.geometry.CurveType, curve_type.upper()))
-  return domain
-
-
-def coarsen_boundaries(
-  domain: seamsh.geometry.Domain,
-  fields: Iterable[FieldConfig],
-  x0: Sequence[tuple[float, float]] | tuple[float, float] = ((0.0, 0.0),),
-  x0_projection_name: CRSName = "stereographic",
-):
-  """Creates a new Domain with the same projection and coarsened boundaries: resampled at the minimum of `fields`,
-  keeping the water reachable from any point of x0 (one point or several, see mesh_config.CoarsenBoundariesConfig).
-  seamsh logs a warning for each point whose basin the coarsening loses. A single uniform field gives exactly the
-  coarsening of the configs with one size (the minimum of one field is that field)."""
-  x0_projection = CRSRegistry[x0_projection_name]
-  size = CompositeMeshSizeField(fields, domain)
-  return seamsh.geometry.coarsen_boundaries(domain, x0=x0, x0_projection=x0_projection, mesh_size=size)

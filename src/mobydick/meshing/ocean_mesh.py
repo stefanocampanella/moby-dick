@@ -21,16 +21,13 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
-import click
 import gmsh
 import numpy as np
 import seamsh
 
-from mobydick.cli import options
-from mobydick.config import read_configs
 from mobydick.geometry.gis import CRSRegistry
 from mobydick.geometry.grid import Grid
-from mobydick.graphs.commands import read_grid, write_graphs
+from mobydick.graphs.commands import write_graphs
 from mobydick.graphs.mesh import (
   MeshData,
   MeshGraph,
@@ -39,65 +36,14 @@ from mobydick.graphs.mesh import (
   format_position,
   small_components,
 )
+from mobydick.meshing.coastline import coarsen_boundaries, load_domain
 from mobydick.meshing.config import LevelConfig, MeshGenerationConfig
-from mobydick.meshing.size_fields import CompositeMeshSizeField, coarsen_boundaries, load_domain
+from mobydick.meshing.size_fields import CompositeMeshSizeField
 
 logger = logging.getLogger(__name__)
 
 # Pieces of a mesh listed in the log after meshing, largest first.
 MAX_PIECES_LOGGED = 20
-
-
-@click.command()
-@click.argument(
-  "config_path",
-  required=True,
-  type=click.Path(path_type=pathlib.Path, file_okay=True, readable=True),
-)
-@click.argument(
-  "output_path",
-  required=True,
-  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True),
-)
-@click.option(
-  "--msh",
-  "msh_path",
-  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True),
-  default=None,
-  help="Also write the triangles and their nodes (no size fields) to this file in gmsh's format, to look at them in gmsh",
-)
-@click.option(
-  "--overwrite/--no-overwrite",
-  help="Whether to overwrite existing outputs",
-  default=False,
-  is_flag=True,
-)
-@options.LOG_LEVEL_OPTION
-def make_ocean_mesh(
-  config_path: pathlib.Path,
-  output_path: pathlib.Path,
-  msh_path: pathlib.Path | None = None,
-  overwrite: bool = False,
-  log_level: str = "info",
-):
-  """Mesh the ocean bounded by the coastline of CONFIG_PATH, one mesh or a hierarchy (`levels`, finest first), and
-  write it, with its mesh size fields, the grid of the mask of `graph` and the graphs of the model (encoders and
-  decoders between consecutive levels, processors), to OUTPUT_PATH, a graph file (NetCDF-4, e.g. .nc). With --msh and
-  a hierarchy, each level goes to a file of its own, named after the level (<stem>_<name>.msh, or <stem>_level<l>.msh
-  for a level without a name)."""
-  options.configure_logging(log_level)
-  # Invalid settings and an existing output fail before meshing.
-  configs = read_configs(config_path, schema=MeshGenerationConfig)
-  outputs = [output_path, *(msh_paths(msh_path, configs.mesh_levels()) if msh_path else [])]
-  for path in outputs:
-    if path.exists() and not overwrite:
-      raise click.ClickException(f"{path} exists: pass --overwrite to replace it")
-  logger.info(f"Using settings: {configs!r}")
-  grid = read_grid(configs.graph)
-  try:
-    write_ocean_mesh(configs, grid, output_path, msh_path)
-  except LevelOrderError as error:
-    raise click.ClickException(str(error)) from error
 
 
 def gmsh_triangles() -> tuple[np.ndarray, np.ndarray]:

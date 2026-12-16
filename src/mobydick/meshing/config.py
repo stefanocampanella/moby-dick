@@ -296,7 +296,7 @@ class MeshGenerationConfig(BaseModel):
       raise ValueError("one mesh needs both coarsen_boundaries and fields")
     if self.fields is not None:
       _check_unique_field_types(self.fields, "mesh")
-    # The stems of the levels' gmsh files (as `geospatial_mesh.msh_paths` names them), compared without case, as
+    # The stems of the levels' gmsh files (as `ocean_mesh.msh_paths` names them), compared without case, as
     # file systems may ignore it: a level named `level1` and an unnamed second level would share a file.
     stems = [level.name or f"level{number}" for number, level in enumerate(self.levels or [])]
     if len({stem.casefold() for stem in stems}) != len(stems):
@@ -315,5 +315,5 @@ class MeshGenerationConfig(BaseModel):
 
 
 def field_arguments(field: BaseModel) -> dict[str, Any]:
-  """Keyword arguments of a field's class (meshing.geospatial_mesh_utils.FieldsRegistry)."""
+  """Keyword arguments of a field's class (mobydick.meshing.size_fields.FieldsRegistry)."""
   return field.model_dump(exclude={"name"})
