@@ -34,19 +34,19 @@ from mobydick.graphs.config import GraphConfig
 CurveType = Literal["polyline", "strictpolyline", "spline", "bspline"]
 
 
-class ApplicationConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-
-class GmshConfig(ApplicationConfig):
+class GmshConfig(BaseModel):
   """gmsh options set before meshing."""
+
+  model_config = ConfigDict(extra="forbid")
 
   verbosity: int = Field(default=2, ge=0, le=99, description="General.Verbosity")
   algorithm: int = Field(default=6, ge=1, description="Mesh.Algorithm (6: Frontal-Delaunay)")
   msh_file_version: float = Field(default=4.1, gt=0, description="Mesh.MshFileVersion")
 
 
-class MesherConfig(ApplicationConfig):
+class MesherConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   smoothness: PositiveFloat = Field(default=0.3, description="Gradation of the mesh size, passed to seamsh")
   optimize: bool = Field(
     default=True,
@@ -60,9 +60,11 @@ class MesherConfig(ApplicationConfig):
   )
 
 
-class DomainConfig(ApplicationConfig):
+class DomainConfig(BaseModel):
   """Coastline shapefile bounding the ocean, its curve names and type. Paths, here and in the fields, are used as they
   are: absolute paths where the data are mounted, as in the training configs."""
+
+  model_config = ConfigDict(extra="forbid")
 
   filepath: str
   physical_name_field: str = "featurecla"
@@ -75,8 +77,10 @@ class DomainConfig(ApplicationConfig):
     return self
 
 
-class _BoundedFieldConfig(ApplicationConfig):
+class _BoundedFieldConfig(BaseModel):
   """A field interpolating between size_min and size_max (meters) according to a criterion."""
+
+  model_config = ConfigDict(extra="forbid")
 
   size_min: PositiveFloat
   size_max: PositiveFloat
@@ -88,7 +92,9 @@ class _BoundedFieldConfig(ApplicationConfig):
     return self
 
 
-class UniformFieldConfig(ApplicationConfig):
+class UniformFieldConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   name: Literal["uniform"]
   value: PositiveFloat = Field(description="Mesh size, in meters")
 
@@ -142,10 +148,12 @@ class BathymetryHessianFieldConfig(_RasterFieldConfig):
   filter_kwargs: dict[str, Any] | None = None
 
 
-class PointRefinementFieldConfig(ApplicationConfig):
+class PointRefinementFieldConfig(BaseModel):
   """`size` at the points, growing by `growth` meters per meter of distance from the nearest one (straight line
   through the Earth, close to the distance on the surface near the points). Combined with the other fields by the
   minimum, it refines only around the points, e.g. at straits narrower than the other fields' size."""
+
+  model_config = ConfigDict(extra="forbid")
 
   name: Literal["point_refinement"]
   points: list[tuple[float, float]] = Field(min_length=1, description="(latitude, longitude) of the points, degrees")
@@ -179,11 +187,13 @@ def _check_unique_field_types(fields: list[FieldConfig], what: str) -> None:
     raise ValueError(f"Each {what} field type may appear once, repeated: {duplicates}")
 
 
-class CoarsenBoundariesConfig(ApplicationConfig):
+class CoarsenBoundariesConfig(BaseModel):
   """Coarsening of the coastline (seamsh.geometry.coarsen_boundaries): the coastline is resampled at the minimum of
   `fields`, and only the water reachable from `x0` is kept. The water spreads across a gap between two shores only
   where the gap is wider than this size: straits narrower than it close, and the basins behind them are lost (e.g. the
   Black Sea at 10 km), unless a field refines the size there."""
+
+  model_config = ConfigDict(extra="forbid")
 
   fields: list[FieldConfig] = Field(
     min_length=1, description="Size fields (e.g. uniform 10 km, point_refinement at straits), combined by the minimum"
@@ -234,8 +244,10 @@ class CoarsenBoundariesConfig(ApplicationConfig):
     return list(self.x0)
 
 
-class LevelConfig(ApplicationConfig):
+class LevelConfig(BaseModel):
   """One mesh of a hierarchy: its coastline coarsening (with its own seeds) and its size fields."""
+
+  model_config = ConfigDict(extra="forbid")
 
   name: str = Field(
     default="",
@@ -252,10 +264,12 @@ class LevelConfig(ApplicationConfig):
     return self
 
 
-class MeshGenerationConfig(ApplicationConfig):
+class MeshGenerationConfig(BaseModel):
   """Settings of moby-dick make-ocean-mesh: one mesh (`coarsen_boundaries` and `fields`) or a hierarchy (`levels`,
   finest first, each with its own coarsening and fields), meshed from one coastline and written, with the grid and
   the graphs of `graph`, to one graph file. The target mesh size of a mesh is the minimum of its fields."""
+
+  model_config = ConfigDict(extra="forbid")
 
   description: str = ""
   license: str = ""

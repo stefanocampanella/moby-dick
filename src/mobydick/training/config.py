@@ -33,10 +33,6 @@ from pydantic import (
 from mobydick.leviathan.config import LeviathanConfig
 
 
-class ApplicationConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-
 def _check_duration(value: str) -> str:
   # Deprecated units (e.g. "d" for days, an error in pandas 4) are rejected now rather than when the first sample is read.
   with warnings.catch_warnings():
@@ -84,7 +80,9 @@ def source_read() -> ReadConfig:
   return ReadConfig(engine="zarr", chunks=None)
 
 
-class LevelSliceConfig(ApplicationConfig):
+class LevelSliceConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   start: Annotated[int, Field(strict=True, ge=0)] | None = None
   stop: Annotated[int, Field(strict=True, ge=0)] | None = None
   step: Annotated[int, Field(strict=True, gt=0)] = 1
@@ -99,7 +97,9 @@ class LevelSliceConfig(ApplicationConfig):
 Levels = tuple[NonNegativeInt, ...] | Literal["all"] | LevelSliceConfig
 
 
-class TaskConfig(ApplicationConfig):
+class TaskConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   input_variables: tuple[str, ...]
   target_variables: tuple[str, ...]
   forcing_variables: tuple[str, ...]
@@ -107,13 +107,17 @@ class TaskConfig(ApplicationConfig):
   input_duration: Duration
 
 
-class GraphFileConfig(ApplicationConfig):
+class GraphFileConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   path: str = Field(
     description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs"
   )
 
 
-class SourceConfig(ApplicationConfig):
+class SourceConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   path: str
   read: ReadConfig = Field(default_factory=source_read)
 
@@ -126,8 +130,10 @@ class SourceConfig(ApplicationConfig):
     return values
 
 
-class StoreConfig(ApplicationConfig):
+class StoreConfig(BaseModel):
   """A standardized anomaly store written by moby-dick download, read with TensorStore."""
+
+  model_config = ConfigDict(extra="forbid")
 
   path: str
   io_threads: PositiveInt = Field(
@@ -135,27 +141,35 @@ class StoreConfig(ApplicationConfig):
   )
 
 
-class MaskConfig(ApplicationConfig):
+class MaskConfig(BaseModel):
   """The value of the points outside the loss masks (the grid mask of the graph file and tendency_std > 0)."""
+
+  model_config = ConfigDict(extra="forbid")
 
   fill_value: float
 
 
-class PerformanceConfig(ApplicationConfig):
+class PerformanceConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   ram_budget_mb: PositiveInt | None = None
   max_workers: NonNegativeInt | None = None
   max_buffer_size: PositiveInt | None = None
   samples_to_check: PositiveInt | None = None
 
 
-class GrainDatasetConfig(ApplicationConfig):
+class GrainDatasetConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   target_lead_times: Duration
   split_date: str
   local_batch_size: PositiveInt = Field(default=1, description="Samples per local device")
   pick_performance_config: PerformanceConfig | None = None
 
 
-class PolicyConfig(ApplicationConfig):
+class PolicyConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   names_which_can_be_saved: list[str] = Field(default_factory=list)
   names_which_can_be_offloaded: list[str] = Field(default_factory=list)
   offload_src: str = "device"
@@ -182,7 +196,9 @@ class PolicyConfig(ApplicationConfig):
   )
 
 
-class NormalizationConfig(ApplicationConfig):
+class NormalizationConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   skip_names: list[str] = Field(default_factory=list)
 
 
@@ -191,12 +207,16 @@ class NamedOptaxConfig(BaseModel):
   name: Annotated[str, Field(min_length=1)]
 
 
-class OptimizerConfig(ApplicationConfig):
+class OptimizerConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   schedule: NamedOptaxConfig
   gradient_transformation: Annotated[list[NamedOptaxConfig], Field(min_length=1)]
 
 
-class CheckpointConfig(ApplicationConfig):
+class CheckpointConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   save_interval_steps: PositiveInt = Field(
     default=500,
     description="Save after every this many steps, after the last one, and at a preemption (SIGTERM). With "
@@ -214,7 +234,9 @@ class CheckpointConfig(ApplicationConfig):
   enable_async_checkpointing: bool = True
 
 
-class ValidationConfig(ApplicationConfig):
+class ValidationConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   interval_steps: PositiveInt = Field(
     default=250, description="Compute the validation loss every this many steps, and after the last one."
   )
@@ -229,7 +251,9 @@ class ValidationConfig(ApplicationConfig):
   )
 
 
-class TrainingConfig(ApplicationConfig):
+class TrainingConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   description: str = ""
   license: str = ""
   training_steps: PositiveInt

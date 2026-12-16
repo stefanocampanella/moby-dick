@@ -20,19 +20,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat, PositiveInt, model_validator
 
 
-class ApplicationConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-
-class CompressorConfig(ApplicationConfig):
+class CompressorConfig(BaseModel):
   """Blosc settings of all variables."""
+
+  model_config = ConfigDict(extra="forbid")
 
   cname: Literal["lz4", "lz4hc", "blosclz", "snappy", "zlib", "zstd"] = "lz4"
   clevel: int = Field(default=1, ge=0, le=9)
   shuffle: Literal["noshuffle", "shuffle", "bitshuffle"] = "shuffle"
 
 
-class DownloadConfig(ApplicationConfig):
+class DownloadConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   zarr_format: Literal[2, 3] = 2
   time_shard: PositiveInt = Field(default=256, description="Zarr v3: timesteps per shard of variables without depth")
   depth_time_shard: PositiveInt = Field(default=8, description="Zarr v3: timesteps per shard of variables with depth")
@@ -85,8 +85,10 @@ class DownloadConfig(ApplicationConfig):
     return self
 
 
-class TendencyStdConfig(ApplicationConfig):
+class TendencyStdConfig(BaseModel):
   """Settings of the standard deviation of the one-step differences of the standardized anomalies."""
+
+  model_config = ConfigDict(extra="forbid")
 
   variables: list[str] | None = Field(default=None, description="Time-dependent variables; all of them if omitted")
   zero_inflated: list[str] = Field(
@@ -102,7 +104,9 @@ class TendencyStdConfig(ApplicationConfig):
   attrs: dict[str, str] = Field(default_factory=dict, description="Global attributes of the output")
 
 
-class MaskDownloadConfig(ApplicationConfig):
+class MaskDownloadConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
   name: str = Field(default="glorys_mask", description="Mask variable of the dataset")
   level: NonNegativeInt = Field(default=0, description="Zero-based position along depth, as in task.levels")
   zarr_format: Literal[2, 3] = 2
