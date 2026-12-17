@@ -2167,3 +2167,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   mistyped OUTPUT (the checkpoint directory, or a folder containing it) would have been wiped after training. Before
   training, `check_writable_paths` now refuses an output that is or contains the checkpoint or TensorBoard directory,
   and replaces only an existing saved model (`saved_model.is_saved_model`).
+- 08:40, maintainer's review of #25: the comment on inputs, forcings and targets that stood above `DEFAULT_TASK` is
+  kept for documentation, now above `mobydick.task.Task`, with a note on static variables: they are input variables
+  without a time dimension (no task field marks them); the model stacks every dimension but batch, lat and lon into
+  channels, so a static field gives one channel (one per level for the 3D `glorys_mask`), a time-dependent input one
+  per input time and level (checked: `thetao` × 2 times × 3 levels, the mask × 3 levels and `glorys_deptho` give 10).

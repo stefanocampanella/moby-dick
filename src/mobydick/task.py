@@ -63,6 +63,24 @@ class LevelSlice(BaseModel):
 Levels = tuple[NonNegativeInt, ...] | Literal["all"] | LevelSlice
 
 
+# GraphCast includes the forcings within the input variables, but we do not.
+# Conceptually, the distinction between inputs, forcings and targets is given by
+#
+#              +--------+-----------+
+#              |  past  |  future   |
+#  +-----------+--------+-----------+
+#  | predictor | inputs | forcings  |
+#  +-----------+--------+-----------+
+#  | predicted |   //   |  targets  |
+#  +-----------+--------+-----------+
+#
+# Hence, the inputs are the targets and the static variables (plus derived ones such as the year progress), and not
+# targets + forcings + static variables as in GraphCast.
+#
+# Static variables (bathymetry, masks, ...) are input variables without a time dimension in the dataset: no field of
+# the task marks them. Selecting the input times leaves them whole, and the model stacks every dimension other than
+# batch, lat and lon into channels, so that a time-dependent input gives one channel per input time (and level), a
+# static one a single channel (per level, e.g. a 3D mask), the same at every step of a rollout.
 class Task(BaseModel):
   """Inputs, targets and forcings on which a model is trained and evaluated, at the given depth levels.
 
