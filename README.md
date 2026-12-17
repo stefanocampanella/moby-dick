@@ -21,13 +21,14 @@ GLORYS12 ocean reanalysis with ERA5 atmospheric fields:
 |---|---|
 | Targets, also inputs | sea surface height `zos`; temperature `thetao`, salinity `so` and currents `uo`, `vo` at depth |
 | Static inputs | bathymetry `deptho`; sea fraction of each cell `seafrac`; ERA5's geopotential `z` and land-sea mask `lsm` |
-| Forcings | seven ERA5 atmospheric variables (wind, dew point and temperature at the surface, sea-level pressure, downward radiation) |
+| Forcings | eight ERA5 atmospheric variables (wind, dew point and temperature at the surface, sea-level pressure, downward radiation, precipitation) and the top-of-atmosphere solar radiation |
 
 Sea ice is in the dataset but not used.
 
 The raw dataset is standardized once into a local store of z-scores (`moby-dick download`): anomalies with respect to
 a daily climatology divided by their standard deviation, with explicit conventions for leap days, constant series,
-masked points and static fields. Training reads that store with [TensorStore](https://google.github.io/tensorstore/)
+masked points and static fields. Precipitation becomes two features (wet day or not, and the amount on wet days as a
+normal score), shortwave radiation is 0 at night, and the top-of-atmosphere solar radiation is computed and added. Training reads that store with [TensorStore](https://google.github.io/tensorstore/)
 and [Grain](https://github.com/google/grain) workers.
 
 ## Models

@@ -26,12 +26,13 @@ import dask
 import numpy as np
 import pandas as pd
 import pytest
+import scipy.stats
 import xarray as xr
 import xarray_tensorstore
 from click.testing import CliRunner
 
-from mobydick.data import commands, download
-from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig
+from mobydick.data import commands, download, windows
+from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig, ToaConfig
 from mobydick.data.source import get_tensorstore_context
 from mobydick.geometry.grid import get_grid
 
@@ -47,6 +48,7 @@ def opened_inputs(input_paths) -> tuple[xr.Dataset, ...]:
     download.open_input(download.read_session(dataset_path)),
     download.open_input(statistics, "climatology"),
     download.open_input(statistics, "anomaly_std"),
+    download.open_input(statistics, "probability"),
   )
 
 
@@ -150,7 +152,7 @@ class TestInputs:
 def test_open_input_keeps_values_undecoded(opened_inputs, inputs):
   """Inputs are read undecoded (the sea fraction stays float32, NaN fills stay NaN), with time decoded and the cell
   bounds as coordinates."""
-  dataset, _, _ = opened_inputs
+  dataset = opened_inputs[0]
   assert dataset["seafrac"].dtype == np.float32
   assert {"lat_bnds", "lon_bnds", "depth_bnds"} <= set(dataset.coords)
   assert np.issubdtype(dataset["time"].dtype, np.datetime64)
@@ -179,7 +181,7 @@ class TestStandardize:
 
   def test_equal_to_the_climatology_is_zero(self, standardized, inputs, special_points):
     """A zero anomaly_std gives z = 0 where the value equals the climatology, and (x - c) / floor elsewhere."""
-    dataset, climatology, anomaly_std = inputs
+    dataset, climatology, anomaly_std, _ = inputs
     day = pd.Timestamp("2020-03-01")
     assert standardized["zos"].sel(time=day)[special_points["zos_equal"]] == 0
     point = special_points["zos_unequal"]
@@ -189,17 +191,18 @@ class TestStandardize:
 
   def test_values_within_the_tolerance_are_zero(self, opened_inputs, download_settings):
     """A value within the tolerance of the climatology has z = 0."""
-    dataset, climatology, anomaly_std = (xarray_tensorstore.read(data).compute() for data in opened_inputs)
+    dataset, climatology, anomaly_std, probability = (data.compute() for data in opened_inputs)
     shifted = dataset.copy(deep=True)
     # One float32 epsilon away from the climatology, with a tiny anomaly_std: within the tolerance of 4.
     day, point = 3, (2, 2)
     mean = float(climatology["zos"][(dataset.indexes["time"][day].dayofyear - 1, *point)])
     shifted["zos"][(day, *point)] = np.float32(mean) * (1 + np.finfo(np.float32).eps)
     configs = DownloadConfig.model_validate(download_settings)
-    standardized = download.standardize(shifted, climatology, anomaly_std, configs).compute()
+    standardized = download.standardize(shifted, climatology, anomaly_std, probability, configs).compute()
     assert standardized["zos"][(day, *point)] == 0
     loose = DownloadConfig.model_validate({**download_settings, "equal_tolerance": 1e-3})
-    assert download.standardize(shifted, climatology, anomaly_std, loose).compute()["zos"][(day, *point)] != 0
+    loose_zos = download.standardize(shifted, climatology, anomaly_std, probability, loose).compute()["zos"]
+    assert loose_zos[(day, *point)] != 0
 
   def test_static_variables(self, standardized, inputs):
     """Static fields are min-max normalized, except the unnormalized ones (the sea fraction, cell areas and sea
@@ -228,16 +231,16 @@ class TestStandardize:
 
   def test_non_finite_values_inside_masks_fail(self, opened_inputs, download_settings):
     """Missing values inside a mask (or without a mask) are an error."""
-    dataset, climatology, anomaly_std = (xarray_tensorstore.read(data).compute() for data in opened_inputs)
+    dataset, climatology, anomaly_std, probability = (data.compute() for data in opened_inputs)
     broken = dataset.copy(deep=True)
     broken["zos"][(2, 1, 2)] = np.nan
     configs = DownloadConfig.model_validate(download_settings)
     with pytest.raises(ValueError, match="zos: non-finite values inside its mask"):
-      download.standardize(broken, climatology, anomaly_std, configs).compute()
+      download.standardize(broken, climatology, anomaly_std, probability, configs).compute()
     # Without masks, the missing values of the land points fail too.
     with pytest.raises(ValueError, match="non-finite"):
       unmasked = DownloadConfig(variables=["thetao", "zos"])
-      download.standardize(dataset, climatology, anomaly_std, unmasked).compute()
+      download.standardize(dataset, climatology, anomaly_std, probability, unmasked).compute()
 
   def test_reference_period_caps_z_outside(self, opened_inputs, download_settings):
     """Outside the reference period |z| is capped at its in-period maximum."""
@@ -267,10 +270,14 @@ class TestStandardize:
 
   def test_requires_statistics(self, opened_inputs, download_settings):
     """Time-dependent variables need a climatology and an anomaly_std."""
-    dataset, climatology, anomaly_std = opened_inputs
+    dataset, climatology, anomaly_std, probability = opened_inputs
     with pytest.raises(ValueError, match="zos"):
       download.standardize(
-        dataset, climatology.drop_vars("zos"), anomaly_std, DownloadConfig.model_validate(download_settings)
+        dataset,
+        climatology.drop_vars("zos"),
+        anomaly_std,
+        probability,
+        DownloadConfig.model_validate(download_settings),
       )
 
   @pytest.mark.parametrize(("settings", "thetao", "zos"), [({}, 8, 15), (SMALL_SHARDS, 2, 4)], ids=["default", "small"])
@@ -281,6 +288,124 @@ class TestStandardize:
     assert standardized["thetao"].data.chunksize == (thetao, 3, 4, 5)
     assert standardized["zos"].data.chunksize == (zos, 4, 5)
     assert standardized["seafrac"].data.chunksize == (3, 4, 5)
+
+
+class TestEncodings:
+  """The hurdle encoding of precipitation, the night rule of shortwave radiation and the TOA incident solar radiation."""
+
+  @pytest.fixture
+  def standardized(self, opened_inputs, download_settings) -> xr.Dataset:
+    return download.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
+
+  def test_gamma_scores_are_standard_normal(self):
+    """Wet-day amounts drawn from the Gamma distribution with the statistics' moments get standard normal scores
+    (Kolmogorov-Smirnov), skewed shapes included."""
+    rng = np.random.default_rng(1)
+    threshold = 0.001
+    for shape, scale in ((0.4, 0.01), (1.0, 0.004), (5.0, 0.002)):
+      excess = rng.gamma(shape, scale, 20000)
+      mean = np.full_like(excess, threshold + shape * scale)
+      std = np.full_like(excess, np.sqrt(shape) * scale)
+      score = download.gamma_normal_score(excess + threshold, mean, std, threshold)
+      assert scipy.stats.kstest(score, "norm").pvalue > 0.01, shape
+
+  def test_extreme_values_give_finite_scores(self):
+    """Amounts far in either tail give finite scores, equal to the ppf/isf form where that is finite, and growing
+    with the amount where scipy's CDF or survival function underflows (no clip). A threshold of 0, so that tiny
+    excesses are representable."""
+    shape, scale = 1.0, 0.004
+    excess = np.array([1e-320, 1e-300, 1e-30, 1e-8, 0.004, 0.2, 2.0, 20.0, 200.0])
+    mean, std = np.full_like(excess, shape * scale), np.full_like(excess, np.sqrt(shape) * scale)
+    score = download.gamma_normal_score(excess, mean, std, 0.0)
+    assert np.isfinite(score).all()
+    assert np.all(np.diff(score) > 0)
+    cdf, sf = scipy.stats.gamma.cdf(excess, shape, scale=scale), scipy.stats.gamma.sf(excess, shape, scale=scale)
+    with np.errstate(divide="ignore"):
+      direct = np.where(cdf < 0.5, scipy.stats.norm.ppf(cdf), scipy.stats.norm.isf(sf))
+    finite = np.isfinite(direct)
+    assert not finite.all()
+    np.testing.assert_allclose(score[finite], direct[finite], rtol=1e-5)
+
+  def test_scores_without_a_distribution_are_zero(self):
+    """Dry days, and wet days whose statistics give no distribution (NaN, a zero std, a mean at the threshold), score
+    0; missing amounts stay missing."""
+    x = np.array([0.0, 0.0009, 0.005, 0.005, 0.005, np.nan])
+    mean = np.array([0.006, 0.006, np.nan, 0.006, 0.001, 0.006])
+    std = np.array([0.003, 0.003, 0.003, 0.0, 0.003, 0.003])
+    score = download.gamma_normal_score(x, mean, std, 0.001)
+    np.testing.assert_array_equal(score[:5], 0.0)
+    assert np.isnan(score[5])
+
+  def test_dry_days(self, standardized, inputs):
+    """On days below the threshold tp is 0 and tp_wet minus the probability of a wet day; on wet days tp_wet is 1
+    minus it."""
+    dataset, _, _, probability = inputs
+    days = download.climatology_index(dataset["time"])
+    p = probability["wet_day"].isel(time=days).values
+    dry = dataset["tp"].values < 0.001
+    assert dry.any() and (dataset["tp"].values[dry] > 0).any()
+    np.testing.assert_array_equal(standardized["tp"].values[dry], 0.0)
+    np.testing.assert_allclose(standardized["tp_wet"].values[dry], -p[dry], rtol=1e-6)
+    np.testing.assert_allclose(standardized["tp_wet"].values[~dry], 1 - p[~dry], rtol=1e-6)
+
+  def test_wet_days_without_statistics(self, standardized, inputs, special_points):
+    """Where the statistics are NaN (no wet days in the bins) or their mean is at the threshold, wet days score 0 and
+    the store stays finite."""
+    wet = inputs[0]["tp"] >= 0.001
+    for point in (special_points["tp_nan"], special_points["tp_at_threshold"]):
+      assert wet[(slice(None), *point)].any()
+      np.testing.assert_array_equal(standardized["tp"][(slice(None), *point)], 0.0)
+    assert np.isfinite(standardized["tp"]).all()
+
+  def test_night_rule(self, opened_inputs, standardized, download_settings, special_points):
+    """Shortwave radiation is 0 where its climatology is below the threshold (polar night), and a z-score elsewhere;
+    without the rule the noise of the night gets z-scores."""
+    night = (slice(None), *special_points["ssrd_night"])
+    np.testing.assert_array_equal(standardized["ssrd"][night], 0.0)
+    assert (standardized["ssrd"] != 0).sum() == standardized["ssrd"].size - standardized.sizes["time"]
+    settings = {**download_settings, "zero_below_climatology": {}}
+    plain = download.standardize(*opened_inputs, DownloadConfig.model_validate(settings)).compute()
+    assert (plain["ssrd"][night] != 0).all()
+    assert "below 10000" in standardized["ssrd"].attrs["comment"]
+
+  def test_toa_at_an_equinox(self):
+    """At the equator on an equinox the day's TOA radiation is about the total solar irradiance over pi (the Earth
+    near its mean distance from the Sun), and it is 0 in polar night."""
+    lat, lon = np.array([-89.0, 0.0, 89.0]), np.array([0.0, 90.0, 180.0])
+    toa = ToaConfig()
+    march, june = windows.toa_incident_solar_radiation(
+      np.array(["2020-03-20", "2020-06-21"], "datetime64[ns]"), lat, lon, toa
+    )
+    np.testing.assert_allclose(march[1], 1 / np.pi, rtol=0.015)
+    assert june[0].max() == 0 and june[2].min() > march[1].max()
+
+  def test_stored_toa_equals_the_computed_one(self, standardized):
+    """The stored TOA radiation equals the one computed in the data pipeline for a window without it (rollouts past
+    the store), and records its scale."""
+    window = standardized.drop_vars("toa_incident_solar_radiation").assign_coords(datetime=standardized["time"])
+    windows.add_tisr_var(window)
+    np.testing.assert_array_equal(window["toa_incident_solar_radiation"], standardized["toa_incident_solar_radiation"])
+    assert standardized["toa_incident_solar_radiation"].attrs["scale"] == ToaConfig().scale
+
+  def test_rules_in_the_attributes(self, standardized):
+    """The rules and constants used are recorded: thresholds on the variables, every rule in the history."""
+    assert standardized["tp"].attrs["threshold"] == 0.001
+    assert standardized["tp_wet"].attrs["threshold"] == 0.001
+    history = standardized.attrs["history"]
+    for text in ("tp_wet", "wet_day", "below 10000", "toa_incident_solar_radiation", "1.1759e+08"):
+      assert text in history, text
+
+  def test_requires_the_wet_day_probability(self, opened_inputs, download_settings):
+    """The hurdle encoding needs the wet-day probability of the statistics."""
+    dataset, climatology, anomaly_std, _ = opened_inputs
+    with pytest.raises(ValueError, match="wet-day probability"):
+      download.standardize(dataset, climatology, anomaly_std, None, DownloadConfig.model_validate(download_settings))
+
+  def test_added_variables_must_be_new(self, opened_inputs, download_settings):
+    """The variables the encodings add (tp_wet, the TOA radiation) must not replace variables of the dataset."""
+    configs = DownloadConfig.model_validate({**download_settings, "toa": {"name": "zos"}})
+    with pytest.raises(ValueError, match="already in the dataset"):
+      download.standardize(*opened_inputs, configs)
 
 
 def test_write(opened_inputs, reference, output_path, download_settings):
@@ -496,7 +621,7 @@ class TestTendencyStd:
   def test_matches_the_reference(self, standardized):
     """The standardization (or tendency_std) equals the direct computation of the rules."""
     result = download.tendency_std(standardized, TendencyStdConfig(time_chunk=4)).compute()
-    assert set(result.data_vars) == {"thetao", "zos"}
+    assert set(result.data_vars) == {"thetao", "zos", "tp", "tp_wet", "ssrd", "toa_incident_solar_radiation"}
     for name, values in result.data_vars.items():
       assert values.dtype == np.float32
       assert "time" not in values.dims

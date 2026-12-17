@@ -21,15 +21,19 @@ import pydantic
 import pytest
 
 from mobydick.config import read_configs
-from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig
+from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig, ToaConfig
 
 CONFIG_DIR = pathlib.Path(__file__).parents[1] / "configs" / "download"
 
 
 def test_defaults():
-  """Defaults: every variable, shards of 256 and 8 timesteps, Blosc lz4 level 1 with byte shuffle."""
+  """Defaults: every variable, shards of 256 and 8 timesteps, Blosc lz4 level 1 with byte shuffle, no encodings
+  besides the z-scores and no TOA radiation (whose settings default to the reference daily sum as the scale)."""
   configs = DownloadConfig()
   assert configs.variables is None and configs.unnormalized == []
+  assert configs.hurdle == {} and configs.zero_below_climatology == {} and configs.toa is None
+  assert (configs.probability_group, configs.wet_day_probability) == ("probability", "wet_day")
+  assert ToaConfig().name == "toa_incident_solar_radiation" and ToaConfig().scale == 1361.0 * 86400.0
   assert (configs.time_shard, configs.depth_time_shard) == (256, 8)
   assert (configs.compressor.cname, configs.compressor.clevel, configs.compressor.shuffle) == ("lz4", 1, "shuffle")
 
@@ -45,6 +49,9 @@ def test_defaults():
     {"compressor": {"cname": "gzip"}},
     {"compressor": {"clevel": 10}},
     {"storage_options": {"anon": True}},
+    {"hurdle": {"tp": 0.0}},
+    {"toa": {"scale": 0}},
+    {"toa": {"integration_period": "1h"}},
   ],
 )
 def test_invalid_settings(settings):
@@ -64,6 +71,8 @@ def test_shipped_config_is_valid():
   assert configs.masks == {"seafrac": ["thetao", "so", "uo", "vo", "zos", "deptho"]}
   assert configs.unnormalized == ["seafrac", "areacello", "volcello"]
   assert configs.equal_tolerance == 4.0 and configs.reference_period is None
+  assert configs.hurdle == {"tp": 0.001} and configs.zero_below_climatology == {"ssrd": 1.0e4}
+  assert configs.toa == ToaConfig()
 
 
 @pytest.mark.parametrize(
@@ -78,12 +87,17 @@ def test_shipped_config_is_valid():
     ({"variables": ["zos"], "masks": {"seafrac": ["zos"]}}, "among the variables"),
     ({"variables": ["zos", "seafrac"], "masks": {"seafrac": ["zos", "thetao"]}}, "among the variables"),
     ({"variables": ["zos"], "unnormalized": ["areacello"]}, "among the variables"),
+    ({"variables": ["zos"], "hurdle": {"tp": 0.001}}, "among the variables"),
+    ({"variables": ["zos"], "zero_below_climatology": {"ssrd": 1.0e4}}, "among the variables"),
+    ({"hurdle": {"tp": 0.001, "cp": 0.001}}, "at most one"),
+    ({"hurdle": {"tp": 0.001}, "zero_below_climatology": {"tp": 1.0}}, "neither unnormalized"),
+    ({"hurdle": {"lsm": 0.5}, "unnormalized": ["lsm"]}, "neither unnormalized"),
   ],
 )
 def test_invalid_mask_and_tolerance_settings(settings, message):
   """Overlapping masks, inverted periods, a period with a reference period (whose cap would be taken over the
-  period's days only), a zero tolerance, and masks, masked or unnormalized variables left out of `variables` are
-  rejected."""
+  period's days only), a zero tolerance, variables of the masks or encodings left out of `variables`, more than one
+  hurdle variable (there is one wet-day probability) and a hurdle variable with another rule are rejected."""
   with pytest.raises(pydantic.ValidationError, match=message):
     DownloadConfig.model_validate(settings)
 

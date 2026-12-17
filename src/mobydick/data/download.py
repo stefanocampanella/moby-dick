@@ -16,9 +16,10 @@
 
 The dataset and its statistics are read from Icechunk repositories (a local path, or s3://bucket/prefix read
 anonymously) at a branch, tag or snapshot; the snapshots read are recorded in the attributes of the outputs.
-Time-dependent variables become anomaly z-scores with respect to a 365-day climatology and anomaly standard deviation,
-static variables are min-max normalized (unless written as they are), missing values are filled with 0 and all
-variables are float32. Training
+Time-dependent variables become anomaly z-scores with respect to a 365-day climatology and anomaly standard deviation
+(precipitation-like variables two features of a hurdle encoding), static variables are min-max normalized (unless
+written as they are), missing values are filled with 0 and all variables are float32; the top-of-atmosphere incident
+solar radiation may be added. Training
 reads these stores (mobydick.data.source.StandardizedAnomalySource), adding the batch dimension and relative time.
 """
 
@@ -33,13 +34,16 @@ import humanize
 import icechunk
 import numcodecs
 import numpy as np
+import scipy.special
+import scipy.stats
 import tensorstore
 import xarray as xr
 import xarray_tensorstore
 from dask.diagnostics import ProgressBar
 from zarr.codecs import BloscCodec, BytesCodec, ShardingCodec
 
-from mobydick.data.config import CompressorConfig, DownloadConfig, MaskDownloadConfig, TendencyStdConfig
+from mobydick.data import windows
+from mobydick.data.config import CompressorConfig, DownloadConfig, MaskDownloadConfig, TendencyStdConfig, ToaConfig
 from mobydick.data.source import get_tensorstore_context
 
 logger = logging.getLogger(__name__)
@@ -204,17 +208,94 @@ def _min_max(values: xr.DataArray, inside: xr.DataArray | None) -> xr.DataArray:
   return ((values - minimum) / span.where(span != 0, 1)).astype(np.float32)
 
 
+def _gamma_log_cdf_sf(excess: np.ndarray, shape: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+  """Logarithms of the CDF and the survival function of the unit-scale Gamma distribution with the given shape, finite
+  for every positive excess: where scipy's underflow (below about 1e-308), their leading terms, exact to rounding
+  there, k log x - log Gamma(k + 1) near 0 and (k - 1) log x - x - log Gamma(k) in the tail."""
+  log_cdf = scipy.stats.gamma.logcdf(excess, shape)
+  log_sf = scipy.stats.gamma.logsf(excess, shape)
+  log_x = np.log(excess)
+  log_cdf = np.where(np.isneginf(log_cdf), shape * log_x - scipy.special.gammaln(shape + 1), log_cdf)
+  log_sf = np.where(np.isneginf(log_sf), (shape - 1) * log_x - excess - scipy.special.gammaln(shape), log_sf)
+  return log_cdf, log_sf
+
+
+def gamma_normal_score(x: np.ndarray, mean: np.ndarray, std: np.ndarray, threshold: float) -> np.ndarray:
+  """Normal score of the excess of x over threshold where x is at or above it (a wet day), 0 elsewhere (NaN where x
+  is): Phi^-1(F(x - threshold)), F the Gamma distribution with mean `mean - threshold` and standard deviation `std`
+  (the statistics of the wet days), by moments (shape k = (m / std)^2, scale std^2 / m).
+
+  Computed from the logarithms of the CDF below the median and of the survival function above it, so that the scores
+  stay finite in both tails. 0 also where the statistics give no distribution (NaN, std <= 0 or mean <= threshold).
+  """
+  x, mean, std = (np.asarray(values, np.float64) for values in (x, mean, std))
+  m = mean - threshold
+  # Comparisons with NaN are false.
+  valid = (x >= threshold) & (std > 0) & (m > 0)
+  shape = np.where(valid, (m / np.where(valid, std, 1.0)) ** 2, 1.0)
+  scale = np.where(valid, std**2 / np.where(valid, m, 1.0), 1.0)
+  # The excess in units of the scale; at 0 the CDF is 0 and the score -inf, so it is at least the smallest normal.
+  excess = np.where(valid, np.maximum((x - threshold) / scale, np.finfo(np.float64).tiny), 1.0)
+  log_cdf, log_sf = _gamma_log_cdf_sf(excess, shape)
+  score = np.where(log_cdf < np.log(0.5), scipy.special.ndtri_exp(log_cdf), -scipy.special.ndtri_exp(log_sf))
+  return np.where(valid, score, np.where(np.isnan(x), np.nan, 0.0)).astype(np.float32)
+
+
+def _hurdle(
+  x: xr.DataArray, mean: xr.DataArray, std: xr.DataArray, probability: xr.DataArray, threshold: float
+) -> tuple[xr.DataArray, xr.DataArray]:
+  """The two features of a variable's hurdle encoding (lazily): its normal score on wet days (`gamma_normal_score`),
+  and the wet-day indicator minus the wet-day probability (NaN where x is)."""
+  score = xr.apply_ufunc(
+    gamma_normal_score, x, mean, std, kwargs={"threshold": threshold}, dask="parallelized", output_dtypes=[np.float32]
+  )
+  wet = xr.where(x >= threshold, 1.0, 0.0).where(x.notnull()) - probability
+  return score, wet
+
+
+def _toa(time: xr.DataArray, lat: xr.DataArray, lon: xr.DataArray, toa: ToaConfig, time_shard: int) -> xr.DataArray:
+  """The TOA incident solar radiation (`windows.toa_incident_solar_radiation`) at each time, lazily, one Dask chunk per
+  shard."""
+  times = dask.array.from_array(time.values, chunks=time_shard)
+  values = times.map_blocks(
+    lambda block: windows.toa_incident_solar_radiation(block, lat.values, lon.values, toa),
+    new_axis=[1, 2],
+    chunks=(times.chunks[0], (lat.size,), (lon.size,)),
+    dtype=np.float32,
+  )
+  return xr.DataArray(
+    values,
+    dims=("time", "lat", "lon"),
+    coords={"time": time, "lat": lat, "lon": lon},
+    attrs={
+      "long_name": "TOA incident solar radiation over the day after the time, divided by the scale",
+      "units": "1",
+      "scale": toa.scale,
+      "scale_units": "J m-2",
+      "comment": f"Sum of the top-of-atmosphere incident solar radiation over [time, time + 1 day), trapezoidal rule "
+      f"over {windows.TOA_INTEGRATION_BINS} bins, ERA5's total solar irradiance, divided by {toa.scale:g} J m-2 "
+      "(moby-dick download).",
+    },
+  )
+
+
 def standardize(
   dataset: xr.Dataset,
   climatology: xr.Dataset,
   anomaly_std: xr.Dataset,
+  probability: xr.Dataset | None,
   configs: DownloadConfig,
 ) -> xr.Dataset:
-  """Return the anomaly z-scores of the time-dependent variables and the normalized static variables (lazily).
+  """Return the anomaly z-scores of the time-dependent variables and the normalized static variables (lazily);
+  probability: the probabilities of the statistics, needed only by `hurdle`.
 
   - z = (x - climatology) / max(anomaly_std, floor), with the floor of `_anomaly_std_floor`; z = 0 where x equals the
     climatology within `equal_tolerance` float32 epsilons, whatever the anomaly_std (constant series).
   - Outside `reference_period`, if set, |z| is capped at its largest value inside it, per variable and level.
+  - z = 0 where the climatology is below the value of `zero_below_climatology`.
+  - `hurdle` variables are written as two features instead (`gamma_normal_score` and `<name>_wet`, the wet-day
+    indicator minus `wet_day_probability` of probability).
+  - The TOA incident solar radiation is added with `toa`.
   - Only `variables`, if set, are written. Static variables are min-max normalized, except `unnormalized` ones.
   - Values outside the variable's mask (`masks`) are 0; non-finite values elsewhere are an error.
   """
@@ -225,6 +306,13 @@ def standardize(
     dataset = dataset[configs.variables].assign_coords(dataset.coords)
   if not_static := sorted(name for name in configs.unnormalized if "time" in dataset[name].dims):
     raise ValueError(f"Unnormalized variables must be static: {not_static}")
+  added = [f"{name}_wet" for name in configs.hurdle] + ([configs.toa.name] if configs.toa else [])
+  if taken := sorted(set(added) & set(dataset.variables)):
+    raise ValueError(f"Variables to add are already in the dataset: {taken}")
+  if missing := sorted(name for name in [*configs.hurdle, *configs.zero_below_climatology] if name not in dataset):
+    raise ValueError(f"hurdle and zero_below_climatology variables not in the dataset: {missing}")
+  if configs.hurdle and (probability is None or configs.wet_day_probability not in probability):
+    raise ValueError(f"hurdle needs the wet-day probability {configs.wet_day_probability!r} of the statistics")
   missing = [
     name
     for name, values in dataset.data_vars.items()
@@ -238,6 +326,9 @@ def standardize(
   index = climatology_index(dataset["time"])
   aligned_climatology = climatology.isel(time=index).assign_coords(time=dataset["time"])
   aligned_anomaly_std = anomaly_std.isel(time=index).assign_coords(time=dataset["time"])
+  aligned_wet = None
+  if configs.hurdle and probability is not None:
+    aligned_wet = probability[configs.wet_day_probability].isel(time=index).assign_coords(time=dataset["time"])
   if configs.reference_period is None:
     in_period = None
   else:
@@ -254,6 +345,20 @@ def standardize(
     elif "time" not in values.dims:
       # One chunk, as written (in memory after the normalization).
       result = _min_max(values, inside).chunk({})
+    elif name in configs.hurdle and aligned_wet is not None:
+      chunks = _write_chunks(values.variable, configs)
+      result, wet = _hurdle(
+        values.chunk(chunks),
+        aligned_climatology[name].chunk(chunks),
+        aligned_anomaly_std[name].chunk(chunks),
+        aligned_wet.chunk(chunks),
+        configs.hurdle[str(name)],
+      )
+      if inside is not None:
+        result, wet = result.where(inside, 0.0), wet.where(inside, 0.0)
+      standardized[name] = _check_finite(result.astype(np.float32), name)
+      standardized[f"{name}_wet"] = _check_finite(wet.astype(np.float32), f"{name}_wet")
+      continue
     else:
       chunks = _write_chunks(values.variable, configs)
       x = values.chunk(chunks)
@@ -265,6 +370,8 @@ def standardize(
       tolerance = configs.equal_tolerance * np.finfo(np.float32).eps
       equal = abs(x - mean) <= tolerance * xr.ufuncs.maximum(abs(x), abs(mean))
       result = xr.where(equal, 0.0, result)
+      if name in configs.zero_below_climatology:
+        result = xr.where(mean < configs.zero_below_climatology[str(name)], 0.0, result)
       if in_period is not None:
         reduced = [dim for dim in result.dims if dim != "depth"]
         cap = abs(result.where(in_period)).max(reduced)
@@ -273,14 +380,50 @@ def standardize(
       result = result.where(inside, 0.0)
     standardized[name] = _check_finite(result.astype(np.float32), name)
 
+  if configs.toa is not None:
+    standardized[configs.toa.name] = _toa(
+      dataset["time"], dataset["lat"], dataset["lon"], configs.toa, configs.time_shard
+    )
+
   # The dataset's coordinates, bounds included (arithmetic with the statistics drops those that differ or are missing).
   result = xr.Dataset(standardized, coords=dataset.coords, attrs=dataset.attrs).drop_encoding()
+  for name, threshold in configs.hurdle.items():
+    result[name].attrs = {
+      "long_name": f"Normal score of {name} on wet days",
+      "units": "1",
+      "threshold": threshold,
+      "comment": f"Phi^-1(F({name} - {threshold:g})) on days with {name} >= {threshold:g}, F the Gamma distribution "
+      "with the mean (minus the threshold) and standard deviation of the climatology and anomaly_std, fitted by moments; "
+      "0 on the other days and where the statistics give no distribution (moby-dick download).",
+    }
+    result[f"{name}_wet"].attrs = {
+      "long_name": f"Wet-day indicator of {name} minus its probability",
+      "units": "1",
+      "threshold": threshold,
+      "comment": f"1 on days with {name} >= {threshold:g}, else 0, minus {configs.wet_day_probability} of the "
+      "statistics (moby-dick download).",
+    }
+  for name, value in configs.zero_below_climatology.items():
+    result[name].attrs["comment"] = f"z = 0 where the climatology is below {value:g} (moby-dick download)."
+  rules = [
+    (
+      "z = (x - climatology) / max(anomaly_std, smallest positive anomaly_std), 0 where x equals the climatology "
+      f"within {configs.equal_tolerance:g} float32 epsilons"
+    ),
+    *(
+      f"0 where the climatology of {name} is below {value:g}" for name, value in configs.zero_below_climatology.items()
+    ),
+    *(
+      f"{name} as {name}_wet (wet-day indicator at {threshold:g} minus {configs.wet_day_probability}) and the Gamma "
+      "normal score on wet days"
+      for name, threshold in configs.hurdle.items()
+    ),
+    f"static variables min-max normalized{f' except {configs.unnormalized}' if configs.unnormalized else ''}",
+    "0 outside the masks of the variables",
+    *([f"{configs.toa.name}: daily TOA incident solar radiation / {configs.toa.scale:g} J m-2"] if configs.toa else []),
+  ]
   result.attrs["history"] = (
-    f"{dataset.attrs.get('history', '')}\n"
-    "Standardized anomalies: z = (x - climatology) / max(anomaly_std, smallest positive anomaly_std), 0 where x equals "
-    f"the climatology within {configs.equal_tolerance:g} float32 epsilons; static variables min-max normalized"
-    f"{f' except {configs.unnormalized}' if configs.unnormalized else ''}; 0 "
-    "outside the masks of the variables (moby-dick download)."
+    f"{dataset.attrs.get('history', '')}\nStandardized anomalies: {'; '.join(rules)} (moby-dick download)."
   ).strip()
   return result
 
@@ -469,8 +612,9 @@ def write_standardized_store(
       raise ValueError(f"No timesteps of {dataset_path} in the period {configs.period[0]} to {configs.period[1]}")
   climatology = open_input(statistics_session, configs.climatology_group)
   anomaly_std = open_input(statistics_session, configs.anomaly_std_group)
+  probability = open_input(statistics_session, configs.probability_group) if configs.hurdle else None
 
-  standardized = standardize(dataset, climatology, anomaly_std, configs)
+  standardized = standardize(dataset, climatology, anomaly_std, probability, configs)
   standardized.attrs.update(
     _provenance(dataset=(dataset_path, dataset_session), statistics=(statistics_path, statistics_session))
   )

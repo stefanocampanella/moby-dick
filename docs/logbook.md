@@ -2300,3 +2300,30 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - `/code-review high` of PR B (18:45): one finding, fixed: the training configs name v2's variables while `.env` and
   JUBE still point at the v1 stores, so training, the mesh study and the benchmarks fail on JUPITER until v2 stores
   are written; said in `.env`, the JUBE README and CLAUDE.md (the paths change with the stores, PR F).
+
+## 2026-12-17 20:15: PR C of the ARCO-OCEAN v2 stack, encodings of the forcings
+
+- PR B published as #31 (stacked on #30). The token set up on the VM could not push at first, then GitHub refused
+  commits with the maintainer's private email ("push declined due to email privacy restrictions"): the VM's
+  repository uses the GitHub noreply address, as the laptop did, and PR B's unpushed commits were rewritten with it.
+- PR C, `feature/forcing-encodings` (stacked on PR B). Maintainer's answers: no factor on `tp_wet`; night threshold
+  1e4 J m⁻²; flat settings.
+  - `hurdle = {tp = 0.001}`: `tp_wet` (wet-day indicator minus the published probability) and `tp`, the normal score
+    of the excess over 1 mm under a Gamma distribution fitted by moments to v2's wet-day statistics, 0 on dry days.
+    scipy 1.18's `gamma.logcdf`/`logsf` underflow with the CDF and SF (beyond about 700 scale units, or an excess
+    near 0 for shapes ≥ 1), so their leading asymptotic terms replace them there: scores are finite for any excess.
+  - `zero_below_climatology = {ssrd = 1.0e4}`: shortwave z-scores 0 in polar night.
+  - `[toa]`: the TOA incident solar radiation in the store, the sum over the day after each timestamp divided by
+    1361 W m⁻² × 1 day, with 96 integration bins (0.22 s per day at 0.25° on the VM, against 0.6 s with 360; error at
+    most 1.2e-4 of the scale). The data pipeline computes it with the same function when a window lacks it.
+  - Training configs: forcings `tp`, `tp_wet`, `toa_incident_solar_radiation` added.
+- Check from the VM (`data/arco_ocean_v2/prC_check.zarr`, five days at 1°, shipped settings): `tp` equal to the
+  scipy ppf/isf form within 1.3e-7 (37 % wet days; scores on wet days mean 0.10, std 0.94, skew 0.08, range −7.3 to
+  4.6, 8e-6 beyond ±5), `tp_wet` exact (std 0.40), `ssrd` exact with 2.7 % of the cell-days zeroed (late February),
+  TOA equal to the pipeline's; `ssrd` ≤ 0.88 × TOA on every cell-day with TOA > 1e6 J m⁻². The window: counts of
+  `ssrd` > TOA where TOA > 1e5 J m⁻², TOA of the day before / the same day / the day after: 0 / 0 / 0 on 2020-02-27 to
+  03-02 and 566 / 0 / 370 on 2020-09-20 to 24, so the same day's window fits. Same-day violations remain below 1e5
+  J m⁻² at the polar-night edge (27 and 502 cell-days above 1e4), and 295 cell-days in September have `ssrd` > 1e4
+  where TOA at the cell centre is 0: likely 1° cell means of `ssrd` against TOA at the centre latitude, where TOA
+  changes steeply (a sub-day offset of ARCO-OCEAN's daily sums is not excluded). 5.6 min (run beside the tests),
+  3.3 GB peak. Tests: 788 passed, bats 35, every hook.

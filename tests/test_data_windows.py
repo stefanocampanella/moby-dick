@@ -24,6 +24,9 @@ import pytest
 import xarray as xa
 
 from mobydick.data import windows
+from mobydick.data.config import ToaConfig
+
+TOA_NAME = ToaConfig().name
 
 
 @pytest.fixture(autouse=True)
@@ -242,7 +245,7 @@ def test_add_tisr_var_variable_added():
 
   windows.add_tisr_var(data)
 
-  assert windows._DEFAULT_TISR_NAME in set(data.variables)
+  assert TOA_NAME in set(data.variables)
 
 
 def test_add_tisr_var_existing_var_not_overridden():
@@ -251,7 +254,7 @@ def test_add_tisr_var_existing_var_not_overridden():
   data = xa.Dataset(
     data_vars={
       "var1": (dims, np.full((2, 2, 2), 8.0)),
-      windows._DEFAULT_TISR_NAME: (dims, np.full((2, 2, 2), 1200.0)),
+      TOA_NAME: (dims, np.full((2, 2, 2), 1200.0)),
     },
     coords={
       "lat": np.array([2.0, 1.0]),
@@ -263,7 +266,7 @@ def test_add_tisr_var_existing_var_not_overridden():
 
   windows.add_derived_vars(data)
 
-  np.testing.assert_allclose(data[windows._DEFAULT_TISR_NAME], 1200.0)
+  np.testing.assert_allclose(data[TOA_NAME], 1200.0)
 
 
 def test_add_tisr_var_works_with_batch_dim_size_one():
@@ -285,7 +288,7 @@ def test_add_tisr_var_works_with_batch_dim_size_one():
 
   windows.add_tisr_var(data)
 
-  assert windows._DEFAULT_TISR_NAME in set(data.variables)
+  assert TOA_NAME in set(data.variables)
 
 
 def test_add_tisr_var_fails_with_batch_dim_size_greater_than_one():
