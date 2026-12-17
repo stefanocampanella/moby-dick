@@ -2226,3 +2226,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   licensing (GLORYS meshes are now `bathymetry_*` and `lambrechts`), the encoder/decoder inspection (graph-statistics
   gives statistics; plots missing), "logged twice in training.py" (now `training/loop.py`), protobuf (the commented
   `PYTHONWARNINGS` in `.env`).
+- Maintainer's notes on #27: the notebooks and the boundary GNN are medium priority; ARCO-OCEAN v2 is a much larger
+  refactoring than the `msl` rename and of extreme priority (the item now lists the breaking changes found in the
+  review of 14 Dec 2026: Icechunk inputs, renamed variables and `seafrac`, 49 levels, conditional statistics, data
+  beyond the reference period); the undecoded grid points are already out of the loss since #22, as if out of the
+  training mask, so only bringing them into the mesh domain stays open.

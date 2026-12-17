@@ -4,7 +4,18 @@ Open items by area, with their priority. A finished item moves to **Done** at th
 starting with the date it was finished, followed by what was done and, when known, the PR or the report.
 
 ## Core
-* Fix the notebooks. **HIGH PRIORITY**
+* Move to ARCO-OCEAN v2: a refactoring of the data pipeline larger than a rename (review of 14 Dec 2026).
+  **EXTREME PRIORITY**
+  * The inputs are Icechunk repositories (`s3://ogs-arco-ocean/historical/res=0p25`, statistics in their own
+    repository), which TensorStore cannot read: the downloader reads them with zarr-python and Icechunk, with the
+    snapshots it read recorded in its outputs.
+  * Variables renamed or dropped (e.g. `msl` to `mslp`, the sea-ice variables), the masks replaced by `seafrac`, a
+    per-level sea fraction; 49 levels instead of 50.
+  * `tp` and the sea-ice variables have conditional statistics (NaN where the event never occurs): the standardization
+    of zero-inflated variables needs a decision.
+  * The data run to 2026-06-30, beyond the 1993–2023 reference period of the statistics: periods, splits and caps.
+  * Then regenerate the stores, the mask, tendency_std and the graph stores, and retrain.
+* Fix the notebooks. (Medium priority)
   * They import the module paths from before the subpackages refactoring (16 Dec 2026, #23: `mobydick.mesh_graph`,
     `dataloader_utils`, …) and have not followed the library since; `mesh_comparison.ipynb` goes OOM.
   * `forward.ipynb` needs a total rewrite: besides the configs (now `read_configs` with `TrainingConfig`), it uses
@@ -16,8 +27,7 @@ starting with the date it was finished, followed by what was done and, when know
   * Then run them all with papermill and validate the results.
 * Implement optimization using autoregressive steps/noise injection. **HIGH PRIORITY**
 * Use a different GNN to encode processor mesh boundaries, exclude boundaries from processor message-passing steps.
-  **HIGH PRIORITY**
-* Rename `msl` to `mslp` in ARCO-OCEAN v2. **HIGH PRIORITY**
+  (Medium priority)
 
 ## Checks and improvements
 * On JUPITER, after the refactoring PRs (#9–#26). **HIGH PRIORITY**
@@ -44,9 +54,9 @@ starting with the date it was finished, followed by what was done and, when know
     points have mesh vertices, but no message passes between them and the ocean (before, the Black Sea was 28–30 steps
     from the Aegean through the 3 km elements of the refined straits). Options: long-range edges across the straits,
     or the hierarchy of the next item.
-  * Grid points too far from the mesh to be decoded (5,100–6,200 per uniform mesh: coastal channels, fjords, ice-shelf
-    fronts; left out of the loss and predicted as their input since #22): bring them into the mesh domain or take them
-    out of the training mask.
+  * Bring into the mesh domain the grid points too far from the mesh to be decoded (5,100–6,200 per uniform mesh:
+    coastal channels, fjords, ice-shelf fronts). Since #22 (16 Dec 2026) they are out of the loss and predicted as
+    their input, as if out of the training mask.
 * Hierarchical processor (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass messages over
   long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over 50 km × 16 (8 Nov
   2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs and the graphs
