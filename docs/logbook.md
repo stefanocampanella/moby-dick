@@ -2102,3 +2102,29 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   face of the nearest circumcircle; the review found that it favours large faces, whose far vertices make long
   decoder edges in Leviathan (which ignores the weights). On the meshes of 16 Dec: 9–15 more grid points kept, none
   lost, another face for 55–82 kept points, the longest decoder edge unchanged; 0.2 s per grid decoder.
+
+## 2026-12-16 22:32: the package in subpackages
+
+- The maintainer asked for a PR stacked on #22 that makes the codebase easier to browse, continuing #13; the plan was
+  revised after review: packages mirror one another (`config.py` for settings, `commands.py` for click commands), no
+  `ApplicationConfig` base class, and config paths relative to one data root in a follow-up PR (with pydantic
+  settings and Orbax saved models in another).
+- `mobydick` is split into `cli` (commands imported lazily), `config`, `task`, `geometry`, `graphs`, `meshing`,
+  `graph_statistics`, `data`, `gnn`, `predictors`, `leviathan`, `models`, `training`, `xarray_utils` and `plotting`;
+  the catch-all modules (`dataloader_utils`, `training_utils`, `cli_utils`, `mesh_config`, `mesh_graph`) are split,
+  commands are separate from their logic (`training.loop.run`, `data.download.write_*_store`), and `notebooks_utils`
+  (unused) is gone. Tests are flat, renamed `test_<package>_<module>.py`; the moves are one commit, ignored by
+  `git blame`.
+- Dependencies fixed on the way: the data pipeline takes its settings sections instead of `TrainingConfig` (no
+  `training` import); `geometry` and `graphs` load no JAX (frozen dataclasses instead of chex's, barycentric
+  coordinates from arrays); one longitude wrapper (`gis.wrap_longitude`, the same code as `data_utils.fix_longitude`).
+  `tests/test_dependencies.py` checks the rules with `ast`, that settings reject unknown keys, and that the CLI, the
+  mesh settings and the graph files load no JAX, Grain or Orbax: `import mobydick.meshing.config` takes 0.06 s and
+  226 modules (`mobydick.mesh_config`: 1.5 s, 3,422 modules, before the CLI became lazy).
+- No file format or config schema changes. The notebooks still import the old paths.
+- The review found that the images' `moby-dick` command (console script `from mobydick import cli`) fails on the new
+  sources (`mobydick.cli` is now a package: TypeError), so every job with the current image would fail. The maintainer
+  decided both: rebuild the images (training and mesh) before using this code on JUPITER, and the launchers
+  (`scripts/train.sh`, `scripts/download.sh`) run `python -m mobydick`, which works with any image (`__main__` passes
+  `prog_name="moby-dick"`, so help and errors read the same). Also fixed: with lazy commands, the group set Grain's
+  flags before Grain defined them, so the commands that read no data failed through the group.

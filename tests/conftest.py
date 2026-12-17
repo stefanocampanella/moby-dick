@@ -25,7 +25,8 @@ import pytest
 import xarray as xr
 
 if TYPE_CHECKING:
-  from mobydick.mesh_graph import MeshData
+  from mobydick.graphs.mesh import MeshData
+  from mobydick.training.config import TrainingConfig
 
 # The tests run on CPU: without this, in a shell of the image (e.g. apptainer run) on a node without GPUs, the CUDA
 # plugin fails to initialize ("No visible GPU devices") instead of falling back to the CPU.
@@ -200,7 +201,7 @@ def standardized_path(input_paths, tmp_path_factory) -> str:
   """The inputs standardized by moby-dick download into a Zarr v2 store."""
   from click.testing import CliRunner
 
-  from mobydick.downloader import download
+  from mobydick.data.commands import download
 
   root = tmp_path_factory.mktemp("standardized")
   config = root / "download.toml"
@@ -216,12 +217,45 @@ def mask_path(input_paths, tmp_path_factory) -> str:
   """The surface mask of the inputs written by moby-dick download-mask."""
   from click.testing import CliRunner
 
-  from mobydick.downloader import download_mask
+  from mobydick.data.commands import download_mask
 
   path = tmp_path_factory.mktemp("mask") / "mask"
   result = CliRunner().invoke(download_mask, [input_paths[0], str(path), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   return str(path)
+
+
+@pytest.fixture
+def training_configs(standardized_path) -> "TrainingConfig":
+  """The full training config, with the synthetic store and its variables."""
+  from mobydick.config import read_configs
+  from mobydick.training.config import TrainingConfig
+
+  configs = read_configs(pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml")
+  configs["dataset"] = {"path": standardized_path, "io_threads": 2}
+  configs["task"].update(
+    # Static fields are inputs, as in the shipped configs.
+    input_variables=["thetao", "zos", "deptho", "glorys_mask", "lsm", "year_progress_sin", "year_progress_cos"],
+    target_variables=["thetao", "zos"],
+    forcing_variables=["year_progress_sin", "year_progress_cos"],
+    # Zero-based depth positions in a non-sorted order, to check that the order is kept.
+    levels=[2, 0],
+  )
+  configs["grain_dataset"]["split_date"] = "2020-03-01"
+  return TrainingConfig.model_validate(configs)
+
+
+@pytest.fixture
+def tendency_std_path(standardized_path, tmp_path) -> str:
+  """tendency_std of the synthetic store, written by moby-dick compute-tendency-std."""
+  from click.testing import CliRunner
+
+  from mobydick.data.commands import compute_tendency_std
+
+  output = tmp_path / "tendency_std"
+  result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(output), "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  return str(output)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -239,8 +273,8 @@ class TinyModel:
 
   def graphs(self, mask: np.ndarray | None = None):
     """The graphs of the model on the grid with `mask` (every point by default) and the mesh, as in a graph file."""
-    from mobydick import model_graphs
-    from mobydick.dataloader_utils import Grid
+    from mobydick.geometry.grid import Grid
+    from mobydick.graphs import model_graphs
 
     mask = np.ones((self.lat.size, self.lon.size), bool) if mask is None else mask
     return model_graphs.build([self.mesh_data], Grid(lat=self.lat, lon=self.lon, mask=mask), 0.6, 1.5)
@@ -260,7 +294,7 @@ class TinyModel:
 @pytest.fixture(scope="session")
 def tiny_model() -> TinyModel:
   """Inputs `zos`, targets `zos`, forcings `2t` over a batch of 8, a loss mask with land at the northernmost row."""
-  from mobydick import icosahedral_mesh
+  from mobydick.graphs import icosahedral
   from mobydick.leviathan.model import ModelConfig, TaskConfig
 
   lat, lon, batch_size = np.arange(-75.0, 90.0, 30.0), np.arange(0.0, 360.0, 45.0), 8
@@ -281,7 +315,7 @@ def tiny_model() -> TinyModel:
       input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
     ),
     model_config=ModelConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1),
-    mesh_data=icosahedral_mesh.get_multi_mesh_data(1),
+    mesh_data=icosahedral.get_multi_mesh_data(1),
     batch_size=batch_size,
     batch=(xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})),
     mask=xr.DataArray(ocean, dims=("lat", "lon"), coords={"lat": lat, "lon": lon}),

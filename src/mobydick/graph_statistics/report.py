@@ -18,14 +18,21 @@ Each function reads the results of `cli.compute` (the JSON content) and builds o
 values, with their descriptions.
 """
 
+import json
+import logging
 import math
+import pathlib
 from typing import Any
 
 from rich.console import Console
 from rich.table import Table
 
+from mobydick.graph_statistics.config import GraphStatisticsConfig
 from mobydick.graph_statistics.geometry import TRIANGLE_QUALITY
 from mobydick.graph_statistics.quantities import SUMMARY_KEYS
+from mobydick.graphs.model_graphs import ModelGraphs
+
+logger = logging.getLogger(__name__)
 
 
 def _format(value: Any) -> str:
@@ -232,3 +239,34 @@ def print_summary(results: dict[str, Any], console: Console) -> None:
       console.print(quality_shares_table(name, triangles))
       console.print(poor_locations_table(name, triangles))
   console.print(quality_targets_table(graphs))
+
+
+def finite_or_null(value: Any) -> Any:
+  """`value` with NaN and infinite floats replaced by None (null in JSON, which has no NaN or Infinity): e.g. the
+  summary of no values, or the aspect ratio of a degenerate triangle."""
+  if isinstance(value, dict):
+    return {key: finite_or_null(item) for key, item in value.items()}
+  if isinstance(value, list | tuple):
+    return [finite_or_null(item) for item in value]
+  if isinstance(value, float) and not math.isfinite(value):
+    return None
+  return value
+
+
+def write_json(
+  path: pathlib.Path,
+  results: dict[str, Any],
+  config: GraphStatisticsConfig,
+  regions_path: pathlib.Path,
+  model_graphs: ModelGraphs,
+) -> None:
+  """Write the results, with the settings, the regions file and the graph settings of the graph file, to `path`."""
+  path.parent.mkdir(parents=True, exist_ok=True)
+  output = {
+    "settings": config.model_dump(mode="json"),
+    "regions_file": str(regions_path),
+    "radius_query_fraction_edge_length": model_graphs.radius_query_fraction_edge_length,
+    "decoder_circumradius_factor": model_graphs.decoder_circumradius_factor,
+  }
+  path.write_text(json.dumps(finite_or_null({**output, **results}), indent=1, allow_nan=False))
+  logger.info(f"Wrote {path}")

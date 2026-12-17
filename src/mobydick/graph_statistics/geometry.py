@@ -34,7 +34,7 @@ import pyproj
 from mobydick.graph_statistics.config import QualityTargetsConfig
 from mobydick.graph_statistics.graphs import Graph
 from mobydick.graph_statistics.quantities import described, fraction, summarize
-from mobydick.mesh_graph import MeshGraph, face_rows_from_boundary, format_position, small_components
+from mobydick.graphs.mesh import MeshGraph, face_rows_from_boundary, format_position, small_components
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +129,7 @@ QUALITY_THRESHOLDS = {
 # A face is poor below this gamma (the threshold of the share target).
 POOR_GAMMA = 0.8
 
-# Where the poor faces are: row from the boundary (`mesh_graph.face_rows_from_boundary`) -> name.
+# Where the poor faces are: row from the boundary (`mobydick.graphs.mesh.face_rows_from_boundary`) -> name.
 POOR_LOCATIONS = {0: "touching_boundary", 1: "one_row_in", 2: "deeper"}
 
 

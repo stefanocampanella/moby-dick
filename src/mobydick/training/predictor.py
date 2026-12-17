@@ -1,0 +1,121 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS-IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""The predictor training builds (the model of `[model] architecture` in its wrappers), its graphs and its initial
+parameters."""
+
+import logging
+import pathlib
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import haiku as hk
+import jax
+import xarray as xr
+from jax import checkpoint_policies as cp
+
+from mobydick.data.source import InputsTargetsForcings
+from mobydick.graphs.graph_file import read_graph_file
+from mobydick.graphs.model_graphs import ModelGraphs
+from mobydick.models import MODELS
+from mobydick.predictors.base import Predictor
+from mobydick.predictors.casting import Bfloat16Cast
+from mobydick.predictors.mask import Mask
+from mobydick.predictors.normalization import InputNormalization, OutputNormalization
+from mobydick.task import TaskConfig
+from mobydick.training.config import TrainingConfig
+from mobydick.xarray_utils import xarray_jax
+
+logger = logging.getLogger(__name__)
+
+Datasets = tuple[xr.Dataset, ...]
+MaybeDatasets = tuple[Datasets | None, ...]
+DatasetsOrDataArrays = tuple[xr.Dataset | xr.DataArray, ...]
+Paths = tuple[pathlib.Path, ...]
+Params = hk.Params | hk.MutableParams | dict[str, Any]
+JAXLossAndDiagnostics = tuple[jax.Array, Mapping[str, jax.Array]]
+
+
+def get_graphs(configs: TrainingConfig) -> ModelGraphs:
+  """The grid, meshes and graphs of the model, from the graph file of `[graph] path`."""
+  logger.info(f"Reading the graphs from {configs.graph.path}")
+  return read_graph_file(configs.graph.path)
+
+
+def get_model_config(configs: TrainingConfig) -> Any:
+  """The frozen settings the model of `[model] architecture` is built and saved with."""
+  return MODELS[configs.model.architecture].model_config(**configs.model.model_dump())
+
+
+def get_policy(configs: TrainingConfig) -> Callable:
+  return cp.save_and_offload_only_these_names(
+    **configs.policy.model_dump(exclude={"remat_loss", "prevent_cse", "scan", "edge_chunk_size"})
+  )
+
+
+def get_predictor(
+  configs: TrainingConfig,
+  model_config: Any,
+  task_config: TaskConfig,
+  graphs: ModelGraphs,
+  mean_by_level: xr.Dataset | None,
+  stddev_by_level: xr.Dataset | None,
+  loss_masks: xr.Dataset,
+  diffs_stddev_by_level: xr.Dataset | None = None,
+) -> Predictor:
+  """Wrap the model of `[model] architecture`, outermost first: Mask (per-variable loss masks) -> OutputNormalization
+  (residuals divided by diffs_stddev_by_level) -> InputNormalization (only with mean_by_level or stddev_by_level) ->
+  Bfloat16Cast."""
+  # Deeper one-step predictor, the model named by its settings.
+  predictor = MODELS[model_config.architecture].predictor(
+    _model_config=model_config,
+    _task_config=task_config,
+    _graphs=graphs,
+    _scan=configs.policy.scan,
+    _remat=True,
+    _policy=get_policy(configs),
+    _prevent_cse=configs.policy.prevent_cse,
+    _edge_chunk_size=configs.policy.edge_chunk_size,
+  )
+
+  # Modify inputs/outputs of the model to handle conversion to from/to float32 to/from BFloat16.
+  predictor = Bfloat16Cast(predictor)
+
+  # Normalization wraps `casting.Bfloat16Cast`, so the casting to/from BFloat16 happens on normalized values. The
+  # standardized anomaly store needs no input normalization: inputs are normalized only if statistics are given.
+  if mean_by_level is not None or stddev_by_level is not None:
+    predictor = InputNormalization(
+      predictor, scales=stddev_by_level, locations=mean_by_level, skip_names=configs.normalization.skip_names
+    )
+  predictor = OutputNormalization(
+    predictor, residual_scales=diffs_stddev_by_level, scales=stddev_by_level, locations=mean_by_level
+  )
+
+  # Mask inputs/outputs. Notice, other not finite values (i.e., inf) are not filled with mask.fill_value.
+  predictor = Mask(predictor, mask=loss_masks, value=configs.mask.fill_value)
+
+  return predictor
+
+
+def get_params(
+  init_fn: Callable[..., Params],
+  sample: InputsTargetsForcings,
+  configs: TrainingConfig,
+  seed: int | None = None,
+) -> Params:
+  """Initialize the parameters from a sample (mobydick.data.pipeline.get_init_sample): only its shapes matter."""
+  seed = configs.seed if seed is None else seed
+  rng_key = jax.random.key(seed)
+  logger.info(f"Initializing parameters with {seed=}")
+  return init_fn(rng_key, xarray_jax.device_put(sample))

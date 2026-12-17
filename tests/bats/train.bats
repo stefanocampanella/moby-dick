@@ -50,7 +50,7 @@ train() {
     train demo model ckpt
     assert_success
     run calls
-    assert_output --regexp "^apptainer run --nv --pwd ${PROJECT} .* ${PROJECT}/moby-dick.sif moby-dick train \
+    assert_output --regexp "^apptainer run --nv --pwd ${PROJECT} .* ${PROJECT}/moby-dick.sif python -m mobydick train \
 --log-level=info --tensorboard-logdir=${PROJECT}/data/tensorboard --no-overwrite -- \
 ${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/data/training/ckpt$"
 }
@@ -60,7 +60,7 @@ ${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/da
     train --continue demo --overwrite model ckpt --log-level=debug
     assert_success
     run calls
-    assert_output --partial 'moby-dick train --log-level=debug'
+    assert_output --partial 'python -m mobydick train --log-level=debug'
     assert_output --partial ' --overwrite --continue -- '
 }
 

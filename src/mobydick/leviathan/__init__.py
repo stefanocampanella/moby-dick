@@ -12,4 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Leviathan: an encoder-processor-decoder graph neural network on unstructured ocean meshes."""
+"""Leviathan: an encoder-processor-decoder graph neural network on unstructured ocean meshes.
+
+The model (`model`), its node and edge features (`features`) and its settings (`config`). It runs on the graphs of a
+graph file (`mobydick.graphs`) with the networks of `mobydick.gnn`; no data or training code.
+"""

@@ -33,21 +33,21 @@ setup() {
     run "${REPO}/scripts/download.sh" s3://bucket/dataset /local/climatology anomaly_std out \
         --config configs/download/zarr_v2.toml --overwrite
     assert_success
-    assert_equal "$(calls)" "apptainer exec ${IMAGE} moby-dick download s3://bucket/dataset /local/climatology \
+    assert_equal "$(calls)" "apptainer exec ${IMAGE} python -m mobydick download s3://bucket/dataset /local/climatology \
 anomaly_std out --config configs/download/zarr_v2.toml --overwrite"
 }
 
 @test "--mask runs download-mask with two positional arguments" {
     run "${REPO}/scripts/download.sh" --mask dataset mask --config configs/download/mask.toml
     assert_success
-    assert_equal "$(calls)" "apptainer exec ${IMAGE} moby-dick download-mask dataset mask --config \
+    assert_equal "$(calls)" "apptainer exec ${IMAGE} python -m mobydick download-mask dataset mask --config \
 configs/download/mask.toml"
 }
 
 @test "--tendency-std runs compute-tendency-std" {
     run "${REPO}/scripts/download.sh" --tendency-std standardized tendency_std
     assert_success
-    assert_equal "$(calls)" "apptainer exec ${IMAGE} moby-dick compute-tendency-std standardized tendency_std"
+    assert_equal "$(calls)" "apptainer exec ${IMAGE} python -m mobydick compute-tendency-std standardized tendency_std"
 }
 
 @test "--mask with one argument fails" {
@@ -70,7 +70,7 @@ configs/download/mask.toml"
     touch "${PROJECT}/moby-dick.sif"
     run "${PROJECT}/scripts/download.sh" dataset climatology anomaly_std out
     assert_success
-    assert_equal "$(calls)" "apptainer exec ${PROJECT}/moby-dick.sif moby-dick download dataset climatology \
+    assert_equal "$(calls)" "apptainer exec ${PROJECT}/moby-dick.sif python -m mobydick download dataset climatology \
 anomaly_std out"
 }
 

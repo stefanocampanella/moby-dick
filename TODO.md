@@ -46,7 +46,7 @@
   cut the step-independent part from ~54 to ~35 GiB on the 120 km mesh (grid-mesh edge updates of encoder and
   decoder); the processor costs ~1.2 GiB per step at 50 km, ~2 GiB at 35-40 km (with chunks), 5.6-5.8 GiB on the
   fine mesh. **HIGH PRIORITY**
-* Project icosahedral meshes produced by functions in `icosahedral_mesh.py` to WGS84 using GIS utilities, and produce either a `.msh` file or a `mesh_graph.MeshData`, such that the global ocean model can be init with either a triangular mesh or a geodesic grid. **HIGH PRIORITY**
+* Project icosahedral meshes produced by functions in `graphs/icosahedral.py` to WGS84 using GIS utilities, and produce either a `.msh` file or a `graphs.mesh.MeshData`, such that the global ocean model can be init with either a triangular mesh or a geodesic grid. **HIGH PRIORITY**
 * Bring the Black Sea into the ocean meshes' domain (or out of the training mask): `moby-dick graph-statistics` (8 Nov
   2026) found ~900 of its ocean points decoded from Aegean vertices up to 1,232 km away and never encoded; 2,222
   (120 km) / 2,342 (50 km) ocean points had no encoder edge in all. The per-vertex radius from the longest triangle
@@ -86,7 +86,7 @@
 * Experiment with typed graphs context (i.e., a global graph attribute which might embed variables as year_progress).
 * Make the model serializable and save along other data (e.g., mesh info). (Medium priority)
 * Solve protobuf gencode warnings. (Medium priority)
-* Implement a script that produces a shapefile with an equilateral triangle with some edge length at the south pole, then use the `geospatial_mesh.py` functions to produce a mesh pretending that was the coastline. Then vary the edge length and check the mesh quality metrics, one should see some peaks corresponding to geodetic polyhedra. (Low priority)
+* Implement a script that produces a shapefile with an equilateral triangle with some edge length at the south pole, then use the `mobydick.meshing` functions to produce a mesh pretending that was the coastline. Then vary the edge length and check the mesh quality metrics, one should see some peaks corresponding to geodetic polyhedra. (Low priority)
 * Refactor code base to have a `models` module, move the `model.py` and all global ocean related code to a model-specific module. Update `pyproject.toml` accordingly. (Low priority)
 * Revise older code to use Python logging properly and check that expensive format strings are not interpolated. (Low priority)
 
@@ -96,13 +96,13 @@
 * Add routines to compute mesh quality metrics (e.g., mean edge length, mean node degree, etc.). In particular, the volume-length metric should be implemented, see: https://scicomp.stackexchange.com/a/27095 **HIGH PRIORITY**
 * Set up documentation with Sphinx and add documentation generation to GitHub CI. (Low priority)
 * Add a proof that geodetic polyhedra are optimal (i.e., they maximize the volume-length metric). (Low priority)
-* Add a proof of the algorithm sketched in `graph_pruning.py`. (Low priority)
+* Add a proof of the algorithm sketched in `graphs/pruning.py`. (Low priority)
 * Finish the notebook with technical notes on data download and post-processing.
 * Run all notebooks on Leonardo using papermill, validate results. (Low priority)
 * Download a reduced-resolution version of the ARCO-OCEAN and update to AWS. (Medium priority)
 * Integrate and revise notebooks to explain details of mesh generation. (Medium priority)
 * Port the original codebase tests (abseil/unittest, probably broken) to pytest, adopted for new code in `tests/`. Add pytest to the image. Implement CI using GitHub actions. (Low priority)
-* Add animation and plot routines to `plot_utils.py`. (Low priority)
+* Add animation and plot routines to `plotting.py`. (Low priority)
 * Merge into main branch. (Low priority)
 * Most of the documentation is missing or outdated, fix it. (Low priority)
 * Notebooks have not been updated to the current version of library code and might be broken. (Low priority)
@@ -150,7 +150,7 @@
 * Experiment with ideas contained in ICLR25 proposal, add routines to fit on meshes and project back to Cartesian grids, perform experiments on reconstruction errors. (Low priority)
 * Create a similar model for Mediterranean sea biogeochemistry, it should require minimal changes to download scripts and model code. However, more thinking is needed on how to deal with open boundaries. (Low priority)
 * Implement pipeline-parallelism for the autoregressive predictor. (Medium priority)
-* Implement the algorithm sketched in `graph_pruning.py`, then implement a derived predictor class that does domain decomposition and measure memory consumption of the graph pruned version. (Low priority)
+* Implement the algorithm sketched in `graphs/pruning.py`, then implement a derived predictor class that does domain decomposition and measure memory consumption of the graph pruned version. (Low priority)
 * Implement hierarchical graph model.
 * Implement latent space rollout.
 

@@ -23,7 +23,7 @@ dependencies = [
     "gdal[numpy] == 3.13.3 ; sys_platform == 'darwin'",
     "grain >= 0.2.16",
     "graphviz >= 0.21",
-    # Graph files: NetCDF-4 groups (mobydick.graph_file), read and written with xarray.
+    # Graph files: NetCDF-4 groups (mobydick.graphs.graph_file), read and written with xarray.
     "h5netcdf",
     "humanize",
     "ipywidgets",
@@ -69,7 +69,7 @@ classifiers = ["Development Status :: 3 - Alpha",
     "Topic :: Scientific/Engineering :: Physics"]
 
 [project.scripts]
-moby-dick = "mobydick:cli"
+moby-dick = "mobydick.cli:cli"
 
 [project.urls]
 Homepage = "https://github.com/stefanocampanella/moby-dick"
@@ -107,8 +107,8 @@ requires = ["setuptools (>= 67.0)"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.package-data]
-# The banner of the command line (mobydick.banner).
-mobydick = ["assets/*.txt"]
+# The banner of the command line (mobydick.cli.banner).
+"mobydick.cli" = ["assets/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -130,7 +130,7 @@ source = ["src/mobydick"]
 branch = true
 # Also measure Python subprocesses (the end-to-end training test runs moby-dick train in one).
 patch = ["subprocess"]
-omit = ["src/mobydick/__main__.py", "src/mobydick/notebooks_utils.py"]
+omit = ["src/mobydick/__main__.py"]
 
 [tool.coverage.report]
 show_missing = true
@@ -159,5 +159,5 @@ exclude = ["tests/bats/helpers"]
 # gmsh and seamsh are the optional `mesh` extra: without it (e.g. in the training image) their imports cannot be
 # resolved, only in the mesh generator and its tests.
 [[tool.ty.overrides]]
-include = ["src/mobydick/meshing/**", "tests/test_ocean_mesh.py", "tests/test_mesh_size_fields.py"]
+include = ["src/mobydick/meshing/**", "tests/test_meshing_ocean_mesh.py", "tests/test_meshing_size_fields.py"]
 rules = { unresolved-import = "ignore" }

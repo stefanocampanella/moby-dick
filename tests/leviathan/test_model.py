@@ -22,9 +22,10 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from mobydick import icosahedral_mesh, model_graphs, xarray_jax
-from mobydick.dataloader_utils import Grid
+from mobydick.geometry.grid import Grid
+from mobydick.graphs import icosahedral, model_graphs
 from mobydick.leviathan.model import Leviathan, TaskConfig, _check_rollout_inputs
+from mobydick.xarray_utils import xarray_jax
 
 
 def _task(input_variables: tuple[str, ...]) -> TaskConfig:
@@ -84,7 +85,7 @@ def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
 
 def test_a_hierarchy_is_refused(tiny_model):
   """Leviathan has one processor: graphs of several meshes (a hierarchy) are refused rather than run on the finest."""
-  meshes = [icosahedral_mesh.get_multi_mesh_data(splits) for splits in (2, 1)]
+  meshes = [icosahedral.get_multi_mesh_data(splits) for splits in (2, 1)]
   graphs = model_graphs.build(
     meshes, Grid(lat=tiny_model.lat, lon=tiny_model.lon, mask=tiny_model.mask.values), 0.6, 1.5
   )

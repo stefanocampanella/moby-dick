@@ -35,13 +35,23 @@ import xarray as xr
 from click.testing import CliRunner
 from rich.console import Console
 
-from mobydick import icosahedral_mesh, model_graphs, xarray_jax
-from mobydick.dataloader_utils import Grid, get_grid
-from mobydick.gis_utils import lat_lon_to_cartesian
-from mobydick.graph_file import write_graph_file
-from mobydick.graph_statistics import cli, config, geometry, graphs, quantities, regions, report, squashed, structure
-from mobydick.leviathan.model import Leviathan, ModelConfig, TaskConfig
-from mobydick.mesh_graph import (
+from mobydick.geometry.gis import lat_lon_to_cartesian
+from mobydick.geometry.grid import Grid, get_grid
+from mobydick.graph_statistics import (
+  commands,
+  compute,
+  config,
+  geometry,
+  graphs,
+  quantities,
+  regions,
+  report,
+  squashed,
+  structure,
+)
+from mobydick.graphs import icosahedral, model_graphs
+from mobydick.graphs.graph_file import write_graph_file
+from mobydick.graphs.mesh import (
   MeshGraph,
   boundary_vertices,
   face_rows_from_boundary,
@@ -50,6 +60,8 @@ from mobydick.mesh_graph import (
   longest_incident_edges,
   small_components,
 )
+from mobydick.leviathan.model import Leviathan, ModelConfig, TaskConfig
+from mobydick.xarray_utils import xarray_jax
 
 
 def _grid(ocean_below: float = 70.0) -> Grid:
@@ -103,7 +115,7 @@ def _reach_matrix(built: list[graphs.Graph], steps: list[int]) -> np.ndarray:
 
 
 def _config(steps: list[int], **settings) -> config.GraphStatisticsConfig:
-  """Settings for `cli.compute` on graphs already built (the graph file is not opened)."""
+  """Settings for `commands.compute` on graphs already built (the graph file is not opened)."""
   return config.GraphStatisticsConfig.model_validate({"graph": "/graph.nc", "message_passing_steps": steps, **settings})
 
 
@@ -146,7 +158,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   """With N meshes there are N encoders, N processors and N decoders, in the order of the data flow; the mesh-to-mesh
   encoder connects the finer vertices within the radius of each coarser vertex (0.6 × its longest triangle edge, brute
   force) and the decoder sends 3 edges to every finer vertex."""
-  meshes = [icosahedral_mesh.get_multi_mesh_data(splits) for splits in (2, 1)]
+  meshes = [icosahedral.get_multi_mesh_data(splits) for splits in (2, 1)]
   built = _built(meshes, _grid(), 0.6)
   assert [g.name for g in built] == [
     "grid_to_mesh_0",
@@ -164,7 +176,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   assert set(zip(encoder.senders.tolist(), encoder.receivers.tolist(), strict=True)) == set(zip(*np.nonzero(within)))
   assert decoder.sender_nodes.name == "mesh_1" and decoder.receiver_nodes.size == len(fine)
   np.testing.assert_array_equal(np.bincount(decoder.receivers), 3)
-  results = cli.compute(
+  results = compute.compute(
     model_graphs.build(meshes, _grid(), 0.6, 1.5), _config([2, 1], num_sources=4, squashed={"num_sources": 8})
   )
   assert [(c["lower"], c["upper"]) for c in results["coverage"]] == [("grid", "mesh_0"), ("mesh_0", "mesh_1")]
@@ -257,13 +269,13 @@ def test_json_output_has_no_nan_or_infinity():
   """JSON has no NaN or Infinity: they are written as null (e.g. the summary of no values, the edge ratio of a
   degenerate triangle), so strict parsers read the output."""
   value = {"a": float("nan"), "b": [1.0, float("inf"), {"c": -float("inf")}], "d": 2}
-  assert cli.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
+  assert report.finite_or_null(value) == {"a": None, "b": [1.0, None, {"c": None}], "d": 2}
 
 
 def test_inverted_faces_are_counted():
   """Faces whose vertex order makes their normal point to the Earth's centre are counted as inverted, and only
   they."""
-  mesh = icosahedral_mesh.get_multi_mesh_data(1).mesh_graph
+  mesh = icosahedral.get_multi_mesh_data(1).mesh_graph
   faces = np.asarray(mesh.faces).copy()
   faces[:3] = faces[:3, ::-1]  # Three inverted faces.
   flipped = dataclasses.replace(mesh, faces=faces)
@@ -329,7 +341,7 @@ def test_triangle_quality_of_equilateral_and_degenerate_triangles():
 def test_icosahedral_triangles_are_nearly_equilateral():
   """The finest faces of the refined icosahedron on the ellipsoid are close to equilateral and none is inverted (all
   faces of a closed mesh are oriented outwards)."""
-  mesh = icosahedral_mesh.get_multi_mesh_data(3).mesh_graph
+  mesh = icosahedral.get_multi_mesh_data(3).mesh_graph
   quality = geometry.triangle_quality(np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces))
   assert not quality["inverted"].any()
   assert quality["gamma"].min() > 0.9
@@ -365,7 +377,7 @@ def test_boundary_vertices_and_rows_of_faces_from_the_boundary():
   rows = face_rows_from_boundary(faces, len(vertices))
   # Cells by their distance from the outline: 20 outer cells, 12 in the next ring, 4 inner ones.
   assert np.bincount(rows).tolist() == [2 * 20, 2 * 12, 2 * 4]
-  closed = icosahedral_mesh.get_multi_mesh_data(1).mesh_graph
+  closed = icosahedral.get_multi_mesh_data(1).mesh_graph
   assert not boundary_vertices(closed.faces, len(closed.vertices)).any()
   assert (face_rows_from_boundary(closed.faces, len(closed.vertices)) == 2).all()
 
@@ -456,7 +468,7 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   number of meshes are refused."""
   graph_path = tmp_path / "graphs.nc"
   grid = get_grid(mask_path)
-  write_graph_file(graph_path, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], grid, 0.6, 1.5))
+  write_graph_file(graph_path, model_graphs.build([icosahedral.get_multi_mesh_data(2)], grid, 0.6, 1.5))
   config_path = write_config(
     {
       "graph": str(graph_path),
@@ -477,7 +489,7 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   )
   output = tmp_path / "stats.json"
   arguments = [str(config_path), str(regions_path), "--json", str(output), "--log-level", "warning"]
-  result = CliRunner().invoke(cli.graph_statistics_command, arguments)
+  result = CliRunner().invoke(commands.graph_statistics_command, arguments)
   assert result.exit_code == 0, result.output
   titles = [
     "Graphs",
@@ -520,15 +532,17 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   assert stats["settings"]["graph"] == str(graph_path) and stats["radius_query_fraction_edge_length"] == 0.6
   (halves,) = stats["basin_connections"]
   assert halves["basin"] == "west" and halves["basin_nodes"]["value"] > 0 and halves["ocean_nodes"]["value"] > 0
-  result = CliRunner().invoke(cli.graph_statistics_command, arguments)
+  result = CliRunner().invoke(commands.graph_statistics_command, arguments)
   assert result.exit_code != 0 and "exists" in result.output
   files = sorted(tmp_path.iterdir())
-  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], "--log-level", "warning"])
+  result = CliRunner().invoke(commands.graph_statistics_command, [*arguments[:2], "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   assert "Quality targets" in result.output and sorted(tmp_path.iterdir()) == files
   two_meshes = config_path.read_text().replace("message_passing_steps = [1]", "message_passing_steps = [1, 1]")
   config_path.write_text(two_meshes)
-  result = CliRunner().invoke(cli.graph_statistics_command, [*arguments[:2], "--json", str(tmp_path / "other.json")])
+  result = CliRunner().invoke(
+    commands.graph_statistics_command, [*arguments[:2], "--json", str(tmp_path / "other.json")]
+  )
   assert result.exit_code != 0 and "1 meshes for 2 message passing steps" in str(result.exception)
 
 
@@ -540,7 +554,7 @@ def test_squashed_reach_equals_the_matrix_product(splits, steps):
   the squashed graph's adjacency, computed independently as a product of dense matrices, for one mesh and a V-cycle
   on two meshes with different steps: every grid node reaches itself, and the backward pass is the transpose of the
   forward one."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(s) for s in splits], _grid(), 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(s) for s in splits], _grid(), 0.6)
   expected = _reach_matrix(built, steps)
   operations, sizes = squashed.schedule(built, steps), squashed.node_sizes(built)
   nodes = np.arange(expected.shape[0])
@@ -553,7 +567,7 @@ def test_squashed_statistics_are_exact_with_every_node_sampled():
   sums without the self-loops, the edge estimate is exact, and the horizon is the mean geodesic distance over the
   pairs it links; batches of any size give the same values."""
   grid = _grid()
-  built = _built([icosahedral_mesh.get_multi_mesh_data(1)], grid, 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(1)], grid, 0.6)
   adjacency = _reach_matrix(built, [1]) & ~np.eye(built[0].sender_nodes.size, dtype=bool)
   nodes = np.arange(adjacency.shape[0])
   stats = squashed.squashed_statistics(built, [1], nodes, 10_000, 5, np.random.default_rng(0))
@@ -605,7 +619,7 @@ def test_reach_matches_the_models_dependencies(steps):
   lat, lon = np.arange(-87.5, 90.0, 5.0), np.arange(0.0, 360.0, 5.0)
   mask = np.broadcast_to(lat[:, None] < 70.0, (lat.size, lon.size)).copy()
   mask[10:14, 20:30] = False  # A continent: grid points without nodes, and coasts.
-  mesh = icosahedral_mesh.get_multi_mesh_data(3)
+  mesh = icosahedral.get_multi_mesh_data(3)
   model_config = ModelConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
   model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
   task = TaskConfig(
@@ -671,7 +685,7 @@ def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
   connections, as in a U-Net), so the squashed graph of a hierarchy contains that of its finest mesh alone with the
   same steps: the paths that never leave mesh 0 still count."""
   grid = _grid()
-  meshes = [icosahedral_mesh.get_multi_mesh_data(s) for s in (2, 1)]
+  meshes = [icosahedral.get_multi_mesh_data(s) for s in (2, 1)]
   hierarchy = _built(meshes, grid, 0.6)
   single = _built(meshes[:1], grid, 0.6)
   nodes = np.arange(hierarchy[0].sender_nodes.size)
@@ -683,7 +697,7 @@ def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
 def test_sampled_horizon_weights_senders_by_their_out_degree():
   """When only a few edges per sender are measured, each counts for out-degree / measured edges, so the horizon stays
   an estimate of the mean over all edges (not over senders): close to the exact value on a fine icosahedral mesh."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(2)], _grid(), 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(2)], _grid(), 0.6)
   nodes = np.arange(built[0].sender_nodes.size)
   exact = squashed.squashed_statistics(built, [2], nodes, 10_000, 64, np.random.default_rng(0))
   sampled = squashed.squashed_statistics(built, [2], nodes, 8, 64, np.random.default_rng(0))
@@ -717,7 +731,7 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
   matrix product), and the fewest steps that connect the regions are the smallest n whose adjacency with n steps on every
   mesh links them, in each direction; regions too far apart for the largest number of steps tried give None."""
   grid = _grid()
-  built = _built([icosahedral_mesh.get_multi_mesh_data(s) for s in splits], grid, 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(s) for s in splits], grid, 0.6)
   nodes = built[0].sender_nodes
   basin = (nodes.lat < -50) & (nodes.lon < 100)  # Far south.
   ocean = (nodes.lat > 40) & (nodes.lon > 200)  # Far north, on the other side.
@@ -743,7 +757,7 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
 def test_nodes_in_both_regions_count_for_the_basin():
   """Regions that overlap (polygons meeting at a strait) would be linked with no step: the shared nodes count for the
   basin only, so the ocean is the rest of its region."""
-  built = _built([icosahedral_mesh.get_multi_mesh_data(2)], _grid(), 0.6)
+  built = _built([icosahedral.get_multi_mesh_data(2)], _grid(), 0.6)
   nodes = built[0].sender_nodes
   basin = nodes.lat < -50
   ocean = (nodes.lat < -50) & (nodes.lon < 100) | (nodes.lat > 40)
@@ -764,28 +778,28 @@ def test_regions_file_is_validated(tmp_path, write_config):
     {"graph": "/g.nc", "message_passing_steps": [1], "basin_connections": [{"basin": "a", "ocean": "b"}]}
   )
   both = write_config({"regions": [{"name": "a", "polygons": square}, {"name": "b", "polygons": square}]}, "r.toml")
-  config_read, regions_read = cli.read_settings(settings, both)
+  config_read, regions_read = commands.read_settings(settings, both)
   assert [region.name for region in regions_read.regions] == ["a", "b"] and len(config_read.basin_connections) == 1
   only_a = write_config({"regions": [{"name": "a", "polygons": square}]}, "a.toml")
   with pytest.raises(click.ClickException, match=r"not in .*a.toml: \['b'\]"):
-    cli.read_settings(settings, only_a)
+    commands.read_settings(settings, only_a)
   twice = write_config({"regions": [{"name": "a", "polygons": square}] * 2}, "twice.toml")
   with pytest.raises(click.ClickException, match="unique"):
-    cli.read_settings(settings, twice)
+    commands.read_settings(settings, twice)
   outside = write_config({"regions": [{"name": "a", "polygons": [[[400.0, 0.0], [1.0, 0.0], [1.0, 1.0]]]}]}, "o.toml")
   with pytest.raises(click.ClickException, match="longitude"):
-    cli.read_settings(settings, outside)
+    commands.read_settings(settings, outside)
   extra = write_config({"regions": [{"name": "a", "polygons": square}], "seed": 1}, "extra.toml")
   with pytest.raises(click.ClickException, match="seed"):
-    cli.read_settings(settings, extra)
+    commands.read_settings(settings, extra)
 
 
 def test_compute_rejects_connections_without_regions():
   """`compute` called without the regions that the basin connections name fails at once, before any statistics."""
-  meshes = [icosahedral_mesh.get_multi_mesh_data(1)]
+  meshes = [icosahedral.get_multi_mesh_data(1)]
   settings = _config([1], basin_connections=[{"basin": "a", "ocean": "b"}])
   with pytest.raises(ValueError, match="undefined regions"):
-    cli.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
+    compute.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
 
 
 def test_regions_across_the_antimeridian():
@@ -804,7 +818,7 @@ def test_shipped_settings_describe_the_production_model():
   file and message passing steps, so its statistics are those of the graphs that model trains on (the values are
   repeated in the two files, and this test keeps them equal)."""
   configs = pathlib.Path(__file__).parents[1] / "configs"
-  settings, _ = cli.read_settings(
+  settings, _ = commands.read_settings(
     configs / "analysis" / "graph_statistics.toml", configs / "analysis" / "ocean_regions.toml"
   )
   with (configs / "training" / "production_run.toml").open("rb") as file:
@@ -818,7 +832,7 @@ def test_graph_statistics_is_imported_only_when_it_runs():
   other commands (training on every rank) do not import it; the command is still listed and runs through the group."""
   import subprocess
 
-  probe = "import sys, mobydick; print('mobydick.graph_statistics.cli' in sys.modules)"
+  probe = "import sys, mobydick.cli; print('mobydick.graph_statistics.commands' in sys.modules)"
   result = subprocess.run(
     [sys.executable, "-c", probe],
     capture_output=True,
@@ -827,10 +841,10 @@ def test_graph_statistics_is_imported_only_when_it_runs():
     env={**os.environ, "MOBYDICK_NO_BANNER": "1", "PYTHONPATH": os.pathsep.join(sys.path)},
   )
   assert result.stdout.strip().splitlines()[-1] == "False"
-  import mobydick
+  from mobydick.cli import cli
 
-  assert "graph-statistics" in CliRunner().invoke(mobydick.cli, ["--help"]).output
-  result = CliRunner().invoke(mobydick.cli, ["graph-statistics", "--help"])
+  assert "graph-statistics" in CliRunner().invoke(cli, ["--help"]).output
+  result = CliRunner().invoke(cli, ["graph-statistics", "--help"])
   assert result.exit_code == 0 and "REGIONS_PATH" in result.output
 
 
@@ -851,6 +865,6 @@ def test_shipped_settings_are_valid():
   """configs/analysis/graph_statistics.toml and ocean_regions.toml validate together: the settings' top-level keys come
   before the tables (keys after a table header belong to the table), and every connection's regions exist."""
   directory = pathlib.Path(__file__).parents[1] / "configs" / "analysis"
-  settings, regions_read = cli.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
+  settings, regions_read = commands.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
   assert settings.message_passing_steps == [16] and str(settings.graph) == "/data/geometry/uniform_50km.nc"
   assert len(settings.basin_connections) == 11 and len(regions_read.regions) == 18

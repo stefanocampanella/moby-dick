@@ -28,7 +28,7 @@ with the boolean product (OR of ANDs). One message passing step on a mesh is x <
 OR. The identity matters: P^L alone holds the walks of exactly L edges, but information also arrives over shorter
 paths and stays. By induction, (I + P)^L = I + P + P^2 + ... + P^L, i.e. (I + P)^L x marks the nodes within at most
 L hops: true for L = 1, and (I + P)^(L+1) x = (I + P)^L x OR P (I + P)^L x adds the neighbours of the nodes within L
-hops, which are the nodes within L + 1 hops. This is the OR of the powers of P that the comment of `graph_pruning.py`
+hops, which are the nodes within L + 1 hops. This is the OR of the powers of P that the comment of `mobydick.graphs.pruning`
 sums, computed one step at a time.
 
 The schedule (`schedule`) is a V-cycle, as in the planned hierarchical processor (mesh 0 the finest, L_i steps on
@@ -64,7 +64,7 @@ Forward or backward
 The two differ per node: encoders (radius query) and decoders (containing triangle) are not transposes of each
 other, and a grid node without encoder edges reaches no other node but is reached through the decoder. The mean
 out-degree and in-degree are equal (both are edges / nodes), so their sampled means estimate the same number. A node
-is on a path from the grid to the grid (the mask of `graph_pruning.py`) only if it is reached forward from some grid
+is on a path from the grid to the grid (the mask of `mobydick.graphs.pruning`) only if it is reached forward from some grid
 node and backward from some grid node: pruning needs both directions, statistics of one end need one.
 
 The horizon is the geodesic length of the squashed graph's edges, estimated from the sampled senders, each with at
