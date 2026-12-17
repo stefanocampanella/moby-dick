@@ -2297,3 +2297,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   NumPy (max difference 0), `seafrac`, `areacello`, `volcello` equal to the input. 4.0 min, 3.3 GB peak: the floors
   over all 49 levels (365 days of anomaly_std) took 3.7 min (over 15 min from the laptop). At 1° `areacello` is finite
   everywhere, `volcello` and `deptho` are 0 on land. Tests: 773 passed (6 min), bats 35, every hook.
+- `/code-review high` of PR B (18:45): one finding, fixed: the training configs name v2's variables while `.env` and
+  JUBE still point at the v1 stores, so training, the mesh study and the benchmarks fail on JUPITER until v2 stores
+  are written; said in `.env`, the JUBE README and CLAUDE.md (the paths change with the stores, PR F).

@@ -342,6 +342,9 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     store keeps the dataset's coordinates, the bounds `lat_bnds`, `lon_bnds`, `depth_bnds` (dimension `bnds`)
     included; training ignores them (`select_levels` selects `depth_bnds` with the levels). At 1° `areacello` is
     finite everywhere (land too), `volcello` 0 on land, `deptho` 0 on land (19,832 cells).
+  - **The v1 stores no longer train:** the shipped training configs (and with them `train.slurm`, `mesh_study.sh`
+    and JUBE) name v2's variables, while `clusters/jupiter/.env` and JUBE still point at the v1 stores, until v2
+    stores are written on JUPITER (KeyError on `mslp`, `deptho`, `seafrac`).
   - **One layout, Zarr v3 lexicographic** (`zarr_v3_lexi.toml`): `zarr_format` and `subchunk_order` are gone from
     `DownloadConfig` with `zarr_v2.toml`, `zarr_v3_colexi.toml` and the transpose codec (the benchmarks of 29 Oct
     2026 found the layouts within a few percent). The mask and tendency_std keep `zarr_format` (default 2).

@@ -28,6 +28,9 @@ uv run jube --version         # JUBE, version 2.7.1
 
 ## Running
 
+**Until the ARCO-OCEAN v2 stores are written**, every case fails: `production_run.toml` names v2's variables (since
+17 Dec 2026) while `anomalies_dir` holds the v1 stores.
+
 Every run needs at least one sweep tag. The baseline is zarr_v3_lexi with 4 Grain workers x 2 threads, 16 TensorStore
 I/O threads, 1 node and 72 CPUs per task (the benchmark uses the coarse mesh with 8 message passing steps unless a tag
 says otherwise). Until Dec 2026 the downloader also wrote zarr v2 and colexicographic zarr v3 stores, and the baseline
