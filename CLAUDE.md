@@ -125,7 +125,10 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
   (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
   store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
-  14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands).
+  14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands). Since 17 Dec 2026 `.env` and JUBE's
+  `training.xml` point at the ARCO-OCEAN v2 stores in `$FSCRATCH/graphcast/data/anomalies_v2/` (`zarr_v3_lexi`,
+  `seafrac_mask`, `tendency_std`), which are still to be written with the shipped download configs; the v1 stores stay
+  in `anomalies/` until the v2 baselines exist.
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and

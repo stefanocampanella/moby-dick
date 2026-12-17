@@ -2365,3 +2365,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   - 1° store: sea surface 3.62e14 m², 37.5 % of the 45,328 sea cells partly sea; thickness 1.0 m to 448 m.
   - Tests: 798 passed, every hook.
 
+## 2026-12-17 21:37: PR F of the ARCO-OCEAN v2 stack, documentation
+
+- PR E published as #34 (stacked on #33); its review found nothing.
+- PR F, `docs/arco-ocean-v2` (stacked on PR E), the last of the stack:
+  - TODO.md: the move to v2 done (code), with an open item to regenerate the data, check the first stores and run
+    the baselines; a tendency_std floor to decide; the deferred items of the plan (drift, a clearness-index score for
+    `ssrd`, the rivers of v2.1, sea ice); the reduced-resolution item done upstream, the sea-ice loss dropped.
+  - `docs/arco-ocean-findings.md`: a column with the status of each finding in v2.
+  - README: the data attributions (Copernicus Marine GLORYS12, C3S ERA5).
+  - `clusters/jupiter/.env` and JUBE's `training.xml`: the v2 stores in `anomalies_v2/` (to be written).
+  - `notebooks/dataset_preparation.ipynb` marked stale.
+- Next: the 1° smoke test on bjoe (mask, 200 km graph store, a month of data, tendency_std, a few CPU training steps).
+

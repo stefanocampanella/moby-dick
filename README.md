@@ -183,6 +183,13 @@ Limited, Apache-2.0): files with code from GraphCast keep its copyright notice a
 grants no rights to the names of DeepMind, Google or GraphCast, which are used here only to describe the origin of
 the work. Licensing follows the [REUSE specification](https://reuse.software/spec-3.3/).
 
+Data: the training data are ARCO-OCEAN v2, built from the Copernicus Marine Service's global ocean reanalysis
+GLORYS12 (product GLOBAL_MULTIYEAR_PHY_001_030, https://doi.org/10.48670/moi-00021) and from the Copernicus Climate
+Change Service's ERA5 reanalysis (Hersbach et al. 2020, https://doi.org/10.1002/qj.3803; data
+https://doi.org/10.24381/cds.adbb2d47). Models trained on them, their predictions and derived data must credit
+"E.U. Copernicus Marine Service Information" and "Contains modified Copernicus Climate Change Service information"
+(the attribution terms of the two licences). The coastlines of the meshes are Natural Earth's (public domain).
+
 Third-party software:
 - **Mesh generation:** the optional `mesh` extra installs gmsh (GPL-2.0-or-later) and seamsh (GPL-3.0-or-later as
   of 0.6.0+fork). Only `moby-dick make-ocean-mesh` loads them (`mobydick.meshing`). The mesh image (`containers/mesh.def`) combines them

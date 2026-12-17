@@ -22,22 +22,24 @@ as input for future revisions of `arco-make` and of the published dataset.
 
 ## Summary
 
-| # | Finding | Affected | Impact on users | Recommendation |
-|---|---|---|---|---|
-| 1 | `diff_std` drops Feb 29 (365-day calendar); the dataset keeps it | `tendency_std`, all variables | Median relative difference 3–6e-4; up to 18 % where an extreme day falls near Feb 29 | Keep Feb 29 everywhere; document how the climatology indexes it |
-| 2 | z = (x − c) / σ is 0/0 = NaN where σ = 0, and such days are skipped | Sea ice, waves, `dis24`, deep `so`, `lsm` | `tendency_std` 11–54 % too large at 11–42 % of points | Define z = 0 where x equals the climatology; floor σ |
-| 3 | Constant fields (`z`, `lsm`) get a climatology and anomaly_std | `z`, `lsm` | Standardized values are float32 rounding noise (0, ±1, ±1.41) | Publish static fields as static (no time), min-max or raw |
-| 4 | `z` and `lsm` are not constant | `z` (2022-10-01), `lsm` (1998-05-04, 2014-04-05) | Glitches propagate into statistics | Fix upstream; take a glitch-free day |
-| 5 | Wave data outside `waverys_mask` on some days | `swh`, `mwp`, `mwd`, `usd`, `vsd` | Statistics undefined or wrong at 401 points | Use the same bathymetry version for mask and fields; investigate the source |
-| 6 | Waves are 0 under sea ice (`masked_fill`) | Wave variables | Zero-inflated series; σ = 0 days | Document it; consider an explicit flag |
-| 7 | GLORYS values outside the 3D `glorys_mask` | `thetao`, `so`, `uo`, `vo` | 6,315 points at level 10, 13,206 at level 40 | Make data and mask consistent |
-| 8 | Static fields inconsistent outside their masks | `glorys_deptho` (0 or NaN, 3 tiny values), `uparea` (NaN) | Each user must re-mask | Use one fill convention (0 or NaN) per dataset |
-| 9 | `uo`/`vo` at depth index 49 are 0 at all sea points | `uo`, `vo` | anomaly_std 0 everywhere at that level | Drop or document the level |
-| 10 | `tendency_std` is NaN where a series is constant or missing, never 0 | `tendency_std` | Indistinguishable from "no data"; needs a separate mask | 0 for constant series, NaN only for no data |
-| 11 | Sea-ice differences are zero-inflated | `siconc`, `sithick`, `usi`, `vsi` | Plain std is dominated by zeros | Offer the std of the non-zero differences |
-| 12 | Statistics cover 1993–2023 | All | Held-out years leak into normalization | Make the reference period configurable |
-| 13 | Very small anomaly_std inside the masks | `siconc` 4e-12, `dis24` 1.5e-11, `tp` 1.5e-8 | Huge z-scores | Publish a per-variable floor |
-| 14 | Layout: zarr v2, one ~4 MB chunk per day and level | Dataset and statistics | 2.5 M objects for a 5 TB copy; slow with zarr-python | Offer a sharded zarr v3 layout |
+The last column gives the status in ARCO-OCEAN v2 (Icechunk repositories, read by moby-dick since 17 Dec 2026).
+
+| # | Finding | Affected | Impact on users | Recommendation | Status in ARCO-OCEAN v2 (Dec 2026) |
+|---|---|---|---|---|---|
+| 1 | `diff_std` drops Feb 29 (365-day calendar); the dataset keeps it | `tendency_std`, all variables | Median relative difference 3–6e-4; up to 18 % where an extreme day falls near Feb 29 | Keep Feb 29 everywhere; document how the climatology indexes it | Resolved: Feb 29 kept and its indexing documented, as moby-dick does |
+| 2 | z = (x − c) / σ is 0/0 = NaN where σ = 0, and such days are skipped | Sea ice, waves, `dis24`, deep `so`, `lsm` | `tendency_std` 11–54 % too large at 11–42 % of points | Define z = 0 where x equals the climatology; floor σ | Unchanged upstream; moby-dick's rule stays (equal to the climatology within a tolerance → z = 0) |
+| 3 | Constant fields (`z`, `lsm`) get a climatology and anomaly_std | `z`, `lsm` | Standardized values are float32 rounding noise (0, ±1, ±1.41) | Publish static fields as static (no time), min-max or raw | Resolved: static (no time) |
+| 4 | `z` and `lsm` are not constant | `z` (2022-10-01), `lsm` (1998-05-04, 2014-04-05) | Glitches propagate into statistics | Fix upstream; take a glitch-free day | Resolved: static |
+| 5 | Wave data outside `waverys_mask` on some days | `swh`, `mwp`, `mwd`, `usd`, `vsd` | Statistics undefined or wrong at 401 points | Use the same bathymetry version for mask and fields; investigate the source | Moot: no waves in v2 |
+| 6 | Waves are 0 under sea ice (`masked_fill`) | Wave variables | Zero-inflated series; σ = 0 days | Document it; consider an explicit flag | Moot: no waves in v2 |
+| 7 | GLORYS values outside the 3D `glorys_mask` | `thetao`, `so`, `uo`, `vo` | 6,315 points at level 10, 13,206 at level 40 | Make data and mask consistent | Resolved: values exactly where `seafrac > 0` |
+| 8 | Static fields inconsistent outside their masks | `glorys_deptho` (0 or NaN, 3 tiny values), `uparea` (NaN) | Each user must re-mask | Use one fill convention (0 or NaN) per dataset | Resolved: one convention per field |
+| 9 | `uo`/`vo` at depth index 49 are 0 at all sea points | `uo`, `vo` | anomaly_std 0 everywhere at that level | Drop or document the level | Resolved: the level is dropped (49 levels) |
+| 10 | `tendency_std` is NaN where a series is constant or missing, never 0 | `tendency_std` | Indistinguishable from "no data"; needs a separate mask | 0 for constant series, NaN only for no data | Moot: moby-dick computes tendency_std (0 for constant series) |
+| 11 | Sea-ice differences are zero-inflated | `siconc`, `sithick`, `usi`, `vsi` | Plain std is dominated by zeros | Offer the std of the non-zero differences | Moot: no sea ice in v2 (dropped by moby-dick too) |
+| 12 | Statistics cover 1993–2023 | All | Held-out years leak into normalization | Make the reference period configurable | Unchanged (1993–2023); moby-dick keeps 2024-01 → 2026-06 as a test period and takes tendency_std over the training years |
+| 13 | Very small anomaly_std inside the masks | `siconc` 4e-12, `dis24` 1.5e-11, `tp` 1.5e-8 | Huge z-scores | Publish a per-variable floor | Sea ice moot; `tp` encoded as a hurdle (`tp_wet` and a Gamma score); new case `ssrd` at night (z = 0 where its climatology is below 1e4 J m⁻²) |
+| 14 | Layout: zarr v2, one ~4 MB chunk per day and level | Dataset and statistics | 2.5 M objects for a 5 TB copy; slow with zarr-python | Offer a sharded zarr v3 layout | Resolved: sharded Zarr v3 in Icechunk repositories |
 
 ## Details
 
