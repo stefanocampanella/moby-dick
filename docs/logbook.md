@@ -2378,3 +2378,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   - `notebooks/dataset_preparation.ipynb` marked stale.
 - Next: the 1° smoke test on bjoe (mask, 200 km graph store, a month of data, tendency_std, a few CPU training steps).
 
+## 2026-12-17 21:58: the 1° smoke test of the ARCO-OCEAN v2 stack
+
+- PR F published as #35; CI green on #30–#35.
+- Smoke test on bjoe with the code of #35: 1° mask, `uniform_200km` graph store, January 2020 standardized with the
+  shipped config, tendency_std, 30 CPU training steps (validation loss 0.159 → 0.149), saved model loaded. Training
+  outside Slurm needs one local `jax.distributed` process first (as the tests do).
+- z in 5 days of January 2025 (test period, uncapped): atmosphere, `zos` and `tp` in range; the ocean's 3D variables
+  shifted at every depth, more with depth (|z| > 3 for 1–9 % of the values against 0.3–0.6 % in January 2020, max |z|
+  82 for `so`). Numbers in CLAUDE.md; caps or a trend correction to decide on the whole record.
+

@@ -7,7 +7,8 @@ starting with the date it was finished, followed by what was done and, when know
 * Regenerate the data from ARCO-OCEAN v2 and retrain (the code moved with #30–#35): the standardized store, the mask,
   tendency_std and the graph stores at 1° first, then at 0.25°; checks on the first stores: the largest |z| per
   variable and level in 2024–2026 against 1993–2023 (z is no longer capped: fixed caps return if the test years go far
-  beyond), the largest `tp` score against the other forcings' tails, |z| > 10 in partial cells with small `seafrac`;
+  beyond: in the 1° smoke test, 5 days of January 2025 put 1–9 % of the deep ocean values beyond |z| = 3, max 82;
+  CLAUDE.md), the largest `tp` score against the other forcings' tails, |z| > 10 in partial cells with small `seafrac`;
   then the baselines (`demo_5000`, `production_run`) with scores per year and for the polar caps, and retire the v1
   stores and their tendency_std. Rebuild the image first (icechunk). **EXTREME PRIORITY**
 * Decide on a tendency_std floor from the 1° and 0.25° numbers (deep `thetao`/`so` reach 3–8e-4; CLAUDE.md,
