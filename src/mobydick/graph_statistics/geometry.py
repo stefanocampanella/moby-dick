@@ -33,7 +33,7 @@ import pyproj
 
 from mobydick.graph_statistics.config import QualityTargetsConfig
 from mobydick.graph_statistics.graphs import Graph
-from mobydick.graph_statistics.quantities import described, fraction, histogram, summarize
+from mobydick.graph_statistics.quantities import described, fraction, summarize
 from mobydick.mesh_graph import MeshGraph, face_rows_from_boundary, format_position, small_components
 
 logger = logging.getLogger(__name__)
@@ -62,11 +62,7 @@ def edge_lengths_km(graph: Graph) -> np.ndarray:
 # Triangle quality metrics and their descriptions (also the JSON descriptions).
 TRIANGLE_QUALITY = {
   "area_km2": "Area of the flat triangle through the vertices (km²)",
-  "aspect_ratio": "Longest edge / smallest height (the height on the longest edge), times √3/2: 1 for an equilateral "
-  "triangle, larger for worse ones",
   "gamma": "gmsh's gamma, 2 × inradius / circumradius: 1 for an equilateral triangle, 0 for a degenerate one",
-  "volume_length": "4/√3 × area / mean squared edge length: 1 for an equilateral triangle, 0 for a degenerate one, "
-  "negative when the normal points to the Earth's centre (inverted)",
   "angle": "Interior angles of all faces (degrees)",
   "min_angle": "Smallest angle of each face (degrees)",
   "max_angle": "Largest angle of each face (degrees)",
@@ -75,7 +71,8 @@ TRIANGLE_QUALITY = {
 
 
 def triangle_quality(vertices: np.ndarray, faces: np.ndarray) -> dict[str, np.ndarray]:
-  """The metrics of `TRIANGLE_QUALITY` for each face (`angle`: three values per face).
+  """The metrics of `TRIANGLE_QUALITY` for each face (`angle`: three values per face), and whether it is `inverted`
+  (its normal, with the vertices in order, points to the Earth's centre).
 
   Args:
     vertices: Earth-centred coordinates [num_vertices, 3] (metres).
@@ -93,8 +90,8 @@ def _triangle_quality(vertices: np.ndarray, faces: np.ndarray) -> dict[str, np.n
   lengths = np.stack([np.linalg.norm(b - c, axis=1), np.linalg.norm(c - a, axis=1), np.linalg.norm(a - b, axis=1)], 1)
   normal = np.cross(b - a, c - a)
   area = 0.5 * np.linalg.norm(normal, axis=1)
-  # +1 when the normal points away from the Earth's centre (the centroid is along a + b + c), -1 for inverted faces.
-  orientation = np.sign(np.einsum("ij,ij->i", normal, a + b + c))
+  # The centroid is along a + b + c: an inverted face's normal points the other way.
+  inverted = np.einsum("ij,ij->i", normal, a + b + c) < 0
   longest, shortest = lengths.max(1), lengths.min(1)
   inradius = 2 * area / lengths.sum(1)
   circumradius = lengths.prod(1) / (4 * area)
@@ -111,14 +108,12 @@ def _triangle_quality(vertices: np.ndarray, faces: np.ndarray) -> dict[str, np.n
   angles = np.degrees(np.arccos(np.clip(cosines, -1, 1)))
   return {
     "area_km2": area / 1e6,
-    # The smallest height is the one on the longest edge: 2 * area / longest.
-    "aspect_ratio": np.sqrt(3) / 2 * longest / (2 * area / longest),
     "gamma": 2 * inradius / circumradius,
-    "volume_length": orientation * 4 / np.sqrt(3) * area / np.mean(lengths**2, axis=1),
     "angle": angles.reshape(-1),
     "min_angle": angles.min(1),
     "max_angle": angles.max(1),
     "edge_ratio": longest / shortest,
+    "inverted": inverted,
   }
 
 
@@ -175,7 +170,7 @@ def quality_targets(quality: dict[str, np.ndarray], targets: QualityTargetsConfi
   worst_gamma, smallest_angle = worst(gamma), worst(min_angle)
   degenerate = not (np.isfinite(gamma).all() and np.isfinite(min_angle).all())
   poor_percent = float(100 * (~(gamma >= POOR_GAMMA)).mean()) if num_faces else float("nan")
-  inverted = int((quality["volume_length"] < 0).sum())
+  inverted = int(quality["inverted"].sum())
   checks = {
     "min_gamma": (
       "Worst gamma (of the non-degenerate faces)",
@@ -210,31 +205,21 @@ def quality_targets(quality: dict[str, np.ndarray], targets: QualityTargetsConfi
 
 def triangle_statistics(
   mesh: MeshGraph,
-  bins: int,
   targets: QualityTargetsConfig | None = None,
   small_component_max_faces: int = 3,
   name: str = "mesh",
 ) -> dict[str, Any]:
-  """Summaries of the triangle quality of a mesh, with histograms of the bounded metrics, the shares of faces beyond
-  thresholds, the location of the poor faces, the quality targets, and the components of at most
-  `small_component_max_faces` faces (each logged as a warning: an enclosed sea meshed as one triangle, say)."""
+  """Summaries of the triangle quality of a mesh, the shares of faces beyond thresholds, the location of the poor
+  faces and the quality targets. Components of at most `small_component_max_faces` faces are logged as warnings (an
+  enclosed sea meshed as one triangle, say)."""
   vertices, faces = np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces)
   quality = triangle_quality(vertices, faces)
-  histogram_bins = {
-    "gamma": np.linspace(0.0, 1.0, bins + 1),
-    # Negative for inverted faces: over [-1, 1], so that the counts add up to the faces.
-    "volume_length": np.linspace(-1.0, 1.0, 2 * bins + 1),
-    "angle": np.linspace(0.0, 180.0, bins + 1),
-  }
-  result = {
+  result: dict[str, Any] = {
     "faces": described("Triangles of the mesh", len(faces)),
-    "inverted": described("Faces whose normal points to the Earth's centre", int((quality["volume_length"] < 0).sum())),
+    "inverted": described("Faces whose normal points to the Earth's centre", int(quality["inverted"].sum())),
   }
-  for metric, values in quality.items():
-    entry: dict[str, Any] = summarize(values)
-    if metric in histogram_bins:
-      entry["histogram"] = histogram(values, histogram_bins[metric])
-    result[metric] = described(TRIANGLE_QUALITY[metric], entry)
+  for metric, description in TRIANGLE_QUALITY.items():
+    result[metric] = described(description, summarize(quality[metric]))
   result["thresholds"] = described("Faces beyond quality thresholds", threshold_shares(quality))
   result["poor_faces"] = described(
     f"Where the faces with gamma < {POOR_GAMMA:g} are (percentages of them)",
@@ -249,9 +234,4 @@ def triangle_statistics(
       f"{name}: a connected component of {component['faces']} face(s) and {component['vertices']} vertices at "
       f"{format_position(component['lat'], component['lon'])} (an enclosed sea smaller than the elements?)"
     )
-  result["small_components"] = described(
-    f"Connected components of at most {small_component_max_faces} faces, largest first (faces, vertices, latitude "
-    "and longitude of their centre in degrees)",
-    small,
-  )
   return result

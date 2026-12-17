@@ -15,7 +15,7 @@
 """How statistics are represented in the JSON output.
 
 Every quantity is a dict with a "description": the other fields of a dict value (e.g. a summary's mean, std, ...), or
-"value" for anything else. Distributions are summaries (`summarize`), possibly with a histogram.
+"value" for anything else. Distributions are summaries (`summarize`).
 """
 
 from typing import Any
@@ -67,17 +67,6 @@ def weighted_summarize(values: np.ndarray, weights: np.ndarray) -> dict[str, flo
     "p75": float(p75),
     "max": float(values.max()),
   }
-
-
-def histogram(values: np.ndarray, bins: np.ndarray) -> dict[str, list]:
-  """Counts of the values in the bins (`bin_edges` has one more entry than `counts`)."""
-  counts, edges = np.histogram(values, bins=bins)
-  return {"bin_edges": edges.tolist(), "counts": counts.tolist()}
-
-
-def degree_summary(degrees: np.ndarray) -> dict[str, Any]:
-  """Summary of integer degrees, with the number of nodes of each degree (index = degree)."""
-  return {**summarize(degrees), "nodes_by_degree": np.bincount(degrees).tolist()}
 
 
 def fraction(selected: np.ndarray) -> dict[str, float]:

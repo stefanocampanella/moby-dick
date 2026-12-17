@@ -14,7 +14,8 @@
 # limitations under the License.
 """Summary tables of the statistics, printed to stdout (rich).
 
-Each function reads the results of `cli.compute` (the JSON content) and builds one table; the JSON holds every value.
+Each function reads the results of `cli.compute` (the JSON content) and builds one table; the JSON holds the same
+values, with their descriptions.
 """
 
 import math
@@ -91,10 +92,10 @@ def processors_table(graphs: dict[str, Any]) -> Table:
       _format(stats[key]["value"])
       for key in ("density", "edges_without_reverse", "connected_components", "isolated_nodes")
     ]
-    if not stats["components"]["value"]:  # No component of more than one node: no paths.
+    largest = stats["largest_component"]
+    if "diameter" not in largest:  # No component of more than one node: no paths.
       table.add_row(name, *structure, *("-",) * 6)
       continue
-    largest = stats["components"]["value"][0]
     path = largest["shortest_path_length"]
     bound = "" if largest["diameter_exact"]["value"] else " (≥)"
     table.add_row(
@@ -105,21 +106,6 @@ def processors_table(graphs: dict[str, Any]) -> Table:
       _format(largest["sources"]["value"]),
       *(_format(path[key]) for key in ("mean", "p50", "max")),
     )
-  return table
-
-
-def distances_table(graphs: dict[str, Any]) -> Table:
-  """Hops and distances in each processor's largest component, from its sampled sources: the mean hops × the median
-  edge length against the mean path length along the mesh and the mean geodesic distance."""
-  columns = ["graph", "hops", "median edge km", "hops × edge km", "along mesh km", "geodesic km", "detour mean"]
-  table = _table("Distances in the largest component (means over the sampled pairs)", columns)
-  for name, stats in graphs.items():
-    if stats["kind"] != "processor" or not stats["components"]["value"]:
-      continue
-    largest, edge = stats["components"]["value"][0], stats["edge_length_km"]["p50"]
-    hops = largest["shortest_path_length"]["mean"]
-    cells = [hops, edge, hops * edge, largest["path_length_km"]["mean"], largest["geodesic_distance_km"]["mean"]]
-    table.add_row(name, *(_format(value) for value in cells), _format(largest["detour"]["mean"]))
   return table
 
 
@@ -150,22 +136,17 @@ def squashed_table(entry: dict[str, Any]) -> Table:
 
 
 def basins_table(entries: list[dict[str, Any]], steps: list[int]) -> Table:
-  """Connectivity of each basin and its nearby ocean in the squashed graph: shares of the nodes of each region linked
-  to the other, and the fewest steps that link them."""
-  columns = ["basin", "ocean", "basin nodes", "ocean nodes", "basin → ocean: basin nodes", "ocean nodes reached"]
-  columns += ["ocean → basin: ocean nodes", "basin nodes reached", "steps basin → ocean", "steps ocean → basin"]
-  title = f"Basin connectivity, squashed graph with {', '.join(map(str, steps))} steps (fewest steps: on every mesh)"
+  """Connectivity of each basin and its nearby ocean in the squashed graph: the shares of the nodes of each region
+  whose input reaches the other, and the fewest steps that link them."""
+  columns = ["basin", "ocean", "basin nodes", "ocean nodes", "basin → ocean", "ocean → basin"]
+  columns += ["steps basin → ocean", "steps ocean → basin"]
+  title = (
+    f"Basin connectivity, squashed graph with {', '.join(map(str, steps))} steps (shares of the nodes whose input "
+    "reaches the other region; fewest steps: on every mesh)"
+  )
   table = _table(title, columns, left=2)
   for entry in entries:
-    shares = [
-      entry[key]["percent"]
-      for key in (
-        "basin_nodes_reaching_ocean",
-        "ocean_nodes_reached_from_basin",
-        "ocean_nodes_reaching_basin",
-        "basin_nodes_reached_from_ocean",
-      )
-    ]
+    shares = [entry[key]["percent"] for key in ("basin_nodes_reaching_ocean", "ocean_nodes_reaching_basin")]
     table.add_row(
       entry["basin"],
       entry["ocean"],
@@ -230,14 +211,13 @@ def quality_targets_table(graphs: dict[str, Any]) -> Table:
 
 
 def print_summary(results: dict[str, Any], console: Console) -> None:
-  """All tables: graphs, edge lengths, degrees, processors, distances, coverage, squashed graph, basin connectivity,
-  then the triangle quality and the poor triangles of each processor, and the quality targets."""
+  """All tables: graphs, edge lengths, degrees, processors, coverage, squashed graph, basin connectivity, then the
+  triangle quality and the poor triangles of each processor, and the quality targets."""
   graphs = results["graphs"]
   console.print(graphs_table(graphs))
   console.print(summary_table("Edge lengths (km)", [(name, stats["edge_length_km"]) for name, stats in graphs.items()]))
   console.print(degrees_table(graphs))
   console.print(processors_table(graphs))
-  console.print(distances_table(graphs))
   console.print(coverage_table(results["coverage"], graphs))
   console.print(squashed_table(results["squashed"]))
   if results["basin_connections"]:

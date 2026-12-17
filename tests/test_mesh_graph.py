@@ -187,16 +187,3 @@ def test_typed_to_latlon():
   ring = mesh_graph.typed_to_latlon(graph, "ring")
   np.testing.assert_allclose(ring.vertices[1], EXPECTED_LONGITUDES[1:], atol=1e-9)
   np.testing.assert_array_equal(np.stack(ring.edges), [[0, 1, 2, 3], [1, 2, 3, 0]])
-
-
-def test_latlon_to_nx():
-  """The networkx graph has a node per vertex with its latitude and longitude, and the directed edges; the summary
-  counts them."""
-  wgs_graph = mesh_graph.EquirectangularGraph(
-    vertices=(np.array([10.0, 20.0, 30.0]), np.array([100.0, 110.0, 120.0])), edges=(np.array([0, 1]), np.array([1, 2]))
-  )
-  graph = mesh_graph.latlon_to_nx(wgs_graph)
-
-  assert graph.nodes[1] == {"latitude": 20.0, "longitude": 110.0}
-  assert list(graph.edges) == [(0, 1), (1, 2)]
-  assert mesh_graph.graph_summary(graph) == "Nodes: 3, Edges: 2, Average degree: 1.3333333333333333"

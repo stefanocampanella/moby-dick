@@ -1970,3 +1970,22 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Training reads `[graph] path`, takes the grid from the file and checks that the dataset (and tendency_std) have its
   coordinates.
 - Saved models from before cannot be loaded (accepted: no compatibility yet).
+
+
+## 2026-12-15 10:55: simpler graph statistics (`feature/simpler-graph-statistics`)
+
+- Request (14 Dec, after reviewing the output of graph-statistics on the 50/120/300 km hierarchy): streamline the
+  statistics, drop the uninformative ones and unneeded dependencies (networkx).
+- Kept: the graphs, edge lengths, degrees, processors, coverage and squashed tables (the planned decoder PR changes
+  the coverage columns). Dropped: the distances table (km along the mesh, geodesic, detour), the path metrics of all
+  but the largest component, aspect ratio and volume-length, histograms, per-degree counts, the decoder's 3-edges
+  check, duplicate edges, the timings in the log; the JSON holds what the tables show.
+- Processors use scipy `csgraph` (components, breadth-first searches in chunks of 64 sources); networkx, its stubs and
+  the `graph-gpu` extra are gone, with `mesh_graph.latlon_to_nx` and `graph_summary` (no caller but a notebook).
+- Basin table: 8 columns (node counts, the two shares of nodes whose input reaches the other region, fewest steps in
+  each direction); 11 of the 30 connections kept, and only their 18 regions (still partly IHO-based: CC BY-NC-SA).
+- Verification: on the hierarchy × [16, 16, 16] every kept value equals the previous run's, except mesh_2's sampled
+  path metrics (other sources: the smaller components of mesh_1 no longer draw from the generator); 31 s instead of
+  56 s, JSON 44 KB instead of 160 KB.
+- Request (15 Dec): the JSON output becomes optional, `--json FILE` (as `make-ocean-mesh --msh`); without it the
+  command only prints the tables.
