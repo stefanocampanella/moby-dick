@@ -5,11 +5,11 @@
 <jube>
     <tags forced="true">
         <check_tags>loader|io_threads|cpus|scaling|memfit</check_tags>
-        <tag name="loader">Store layouts (zarr v2, zarr v3 sharded with lexicographic and colexicographic chunk order, and SquashFS images of each) with 0x4, 1x2, 2x2, 4x2 and 8x2 Grain workers x threads</tag>
+        <tag name="loader">The store (zarr v3, sharded) as a directory and as a SquashFS image, with 0x4, 1x2, 2x2, 4x2 and 8x2 Grain workers x threads</tag>
         <tag name="io_threads">TensorStore I/O threads per reader (dataset.io_threads): 8, 16 and 32 on the baseline</tag>
         <tag name="cpus">8 and 72 CPUs per task on the baseline</tag>
         <tag name="scaling">1, 2 and 4 nodes on the baseline</tag>
-        <tag name="memfit">GPU memory fit: uniform meshes from coarse (120 km) to fine (704078 nodes) with 8 to 16 message passing steps, zarr_v2 2x2</tag>
+        <tag name="memfit">GPU memory fit: uniform meshes from coarse (120 km) to fine (704078 nodes) with 8 to 16 message passing steps, zarr_v3_lexi 2x2</tag>
         <tag name="one_worker">memfit with 1 Grain worker x 2 threads instead of 2 x 2 (less host memory)</tag>
         <tag name="no_workers">memfit with Grain threads only (0 workers x 4 threads, no worker processes)</tag>
         <tag name="fine">Use the finest mesh (uniform_25km.zarr) instead of the 120 km one (the benchmark default)</tag>
@@ -25,24 +25,23 @@
     </tags>
 
     <benchmark name="training_io" outpath="bench_run">
-        <comment>Training at all depth levels with different store layouts, Grain and TensorStore settings</comment>
+        <comment>Training at all depth levels with the store as a directory or SquashFS image, Grain and TensorStore settings</comment>
 
         <!-- One value per case: format:grain_workers:grain_threads:io_threads:nodes:cpus_per_task.
              Tagged values are concatenated; the sweeps other than loader vary one factor around the baseline
-             zarr_v2:4:2:16:1:72 (the loader defaults of .env and production_run.toml when it ran). -->
+             zarr_v3_lexi:4:2:16:1:72 (zarr_v2 until the store layouts other than zarr_v3_lexi were removed in Dec 2026). -->
         <parameterset name="case_set" duplicate="concat">
             <parameter name="case" tag="loader" mode="python">",".join(f"{f}:{w}:16:1:72"
-                for f in ("zarr_v2", "zarr_v3_lexi", "zarr_v3_colexi", "squashfs_v2", "squashfs_v3_lexi",
-                          "squashfs_v3_colexi")
+                for f in ("zarr_v3_lexi", "squashfs_v3_lexi")
                 for w in ("0:4", "1:2", "2:2", "4:2", "8:2"))
             </parameter>
-            <parameter name="case" tag="io_threads">zarr_v2:4:2:8:1:72,zarr_v2:4:2:16:1:72,zarr_v2:4:2:32:1:72</parameter>
-            <parameter name="case" tag="cpus">zarr_v2:4:2:16:1:8,zarr_v2:4:2:16:1:72</parameter>
-            <parameter name="case" tag="scaling">zarr_v2:4:2:16:1:72,zarr_v2:4:2:16:2:72,zarr_v2:4:2:16:4:72</parameter>
+            <parameter name="case" tag="io_threads">zarr_v3_lexi:4:2:8:1:72,zarr_v3_lexi:4:2:16:1:72,zarr_v3_lexi:4:2:32:1:72</parameter>
+            <parameter name="case" tag="cpus">zarr_v3_lexi:4:2:16:1:8,zarr_v3_lexi:4:2:16:1:72</parameter>
+            <parameter name="case" tag="scaling">zarr_v3_lexi:4:2:16:1:72,zarr_v3_lexi:4:2:16:2:72,zarr_v3_lexi:4:2:16:4:72</parameter>
             <!-- one_worker and no_workers free host memory (for offloading): 1 Grain worker, or threads only. -->
-            <parameter name="case" tag="memfit+!one_worker+!no_workers">zarr_v2:2:2:16:1:72</parameter>
-            <parameter name="case" tag="memfit+one_worker">zarr_v2:1:2:16:1:72</parameter>
-            <parameter name="case" tag="memfit+no_workers">zarr_v2:0:4:16:1:72</parameter>
+            <parameter name="case" tag="memfit+!one_worker+!no_workers">zarr_v3_lexi:2:2:16:1:72</parameter>
+            <parameter name="case" tag="memfit+one_worker">zarr_v3_lexi:1:2:16:1:72</parameter>
+            <parameter name="case" tag="memfit+no_workers">zarr_v3_lexi:0:4:16:1:72</parameter>
         </parameterset>
 
         <parameterset name="param_set">
@@ -88,15 +87,11 @@
                 + max($num_workers, 1) * $num_threads * 10.0, 1)
             </parameter>
 
-            <!-- Standardized anomaly stores (moby-dick download) and SquashFS images of them, all on fscratch, so that
-                 only the format differs: zarr v2; zarr v3 sharded 8 time x 50 depth, with the chunks of each shard in
-                 lexicographic or colexicographic order. -->
+            <!-- The standardized anomaly store (moby-dick download; zarr v3 sharded 8 time x all depths, chunks in
+                 lexicographic order) and its SquashFS image, both on fscratch, so that only the format differs. -->
             <parameter name="anomalies_dir">/e/fscratch/e-dev-2026d09-119/graphcast/data/anomalies</parameter>
-            <parameter name="dataset_path" mode="python">{"squashfs_v2": "$anomalies_dir/squashfs/zarr_v2.sqsh",
-                "squashfs_v3_lexi": "$anomalies_dir/squashfs/zarr_v3_lexi.sqsh",
-                "squashfs_v3_colexi": "$anomalies_dir/squashfs/zarr_v3_colexi.sqsh",
-                "zarr_v2": "$anomalies_dir/zarr_v2",
-                "zarr_v3_lexi": "$anomalies_dir/zarr_v3_lexi", "zarr_v3_colexi": "$anomalies_dir/zarr_v3_colexi"}["$format"]
+            <parameter name="dataset_path" mode="python">{"squashfs_v3_lexi": "$anomalies_dir/squashfs/zarr_v3_lexi.sqsh",
+                "zarr_v3_lexi": "$anomalies_dir/zarr_v3_lexi"}["$format"]
             </parameter>
             <!-- Small, loaded once (tendency statistics): the same for all formats. -->
             <parameter name="tendency_std_path">$anomalies_dir/tendency_std</parameter>

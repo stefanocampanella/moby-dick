@@ -131,7 +131,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
   submit from the worktree.
 - Standardized anomaly stores (preprocessing done once): `bash clusters/jupiter/slurm/download.slurm DATASET
-  STATISTICS OUTPUT --config configs/download/{zarr_v2,zarr_v3_lexi,zarr_v3_colexi}.toml [--dataset-ref REF]
+  STATISTICS OUTPUT --config configs/download/zarr_v3_lexi.toml [--dataset-ref REF]
   [--statistics-ref REF]` on a login node (S3 or local inputs), or the same with `sbatch` on a booster node (no
   internet: local inputs only; since 17 Dec 2026 the inputs are Icechunk repositories, see "Inputs" below); the mask
   with `bash clusters/jupiter/slurm/download.slurm --mask DATASET OUTPUT --config configs/download/mask.toml`, the
@@ -166,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (779 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (773 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -249,7 +249,8 @@ dataset once
 training reads it with `data.source.StandardizedAnomalySource`, which adds the batch dimension, the `datetime`
 coordinate and relative time (the previous `ARCOTimeseriesSource` did all of this per sample from the raw dataset,
 climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick download-mask` writes the training mask: the
-mask variable (`name`, default `glorys_mask`) at one depth position (`level`), as a single boolean `(lat, lon)`
+mask variable where positive (`name`, default `seafrac`, the sea fraction of ARCO-OCEAN v2; `glorys_mask` of v1
+until 17 Dec 2026) at one depth position (`level`), as a single boolean `(lat, lon)`
 DataArray (`configs/download/mask.toml`); the mesh commands read it (`geometry.grid.get_grid`: lat, lon, mask) and
 store it in the graph store, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
 
@@ -323,6 +324,27 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
      residuals divided only where tendency_std > 0; `Mask` per variable, keeping the input at excluded points. Targets
      are the ocean variables.
   Normalization statistics over 1993–2023 include the held-out period after `split_date`: accepted for now.
+- **ARCO-OCEAN v2 variables** (17 Dec 2026, PR "arco-ocean-v2-variables"; maintainer's answers): v2 renamed and dropped
+  variables (`mslp` for `msl`, `deptho` for `glorys_deptho`, `sivol`, `usic`, `vsic` for the sea ice; no waves,
+  rivers, bottom fields, `uparea` or masks other than `seafrac`), has 49 levels, values NaN exactly where `seafrac`
+  is 0, and `z`, `lsm` without time. What changed in the conventions above:
+  - **Sea ice is dropped** (`siconc`, `sivol`, `usic`, `vsic` stay in the dataset, not in the store): with it
+    `TendencyStdConfig.zero_inflated` (7) is gone, and the wave rules (3) and the GLOFAS/WAVERYS masks (8) are moot.
+  - **Masks are `seafrac > 0`** (8): one mask, `masks = {seafrac = [thetao, so, uo, vo, zos, deptho]}`; a partly sea
+    cell is sea. `_as_bool` takes every mask where it is positive (NaN false), no threshold setting.
+  - **`static_variables` is gone** (2): `z` and `lsm` are static in v2 (still min-max normalized, like `deptho`).
+  - **`variables`** selects what the store holds (the shipped config: the ocean state, seven ERA5 forcings, `deptho`,
+    `seafrac`, `z`, `lsm`, `areacello`, `volcello`; `tp` comes with its own encoding in a later PR); masks, masked and
+    unnormalized variables must be among them (validated). Without it every variable is written, and those without
+    statistics fail.
+  - **The cell geometry is kept** as published: `unnormalized` static variables are written as they are, not min-max
+    normalized (`seafrac`, `areacello` in m², `volcello` in m³, for the area and volume weights of a later PR), and the
+    store keeps the dataset's coordinates, the bounds `lat_bnds`, `lon_bnds`, `depth_bnds` (dimension `bnds`)
+    included; training ignores them (`select_levels` selects `depth_bnds` with the levels). At 1° `areacello` is
+    finite everywhere (land too), `volcello` 0 on land, `deptho` 0 on land (19,832 cells).
+  - **One layout, Zarr v3 lexicographic** (`zarr_v3_lexi.toml`): `zarr_format` and `subchunk_order` are gone from
+    `DownloadConfig` with `zarr_v2.toml`, `zarr_v3_colexi.toml` and the transpose codec (the benchmarks of 29 Oct
+    2026 found the layouts within a few percent). The mask and tendency_std keep `zarr_format` (default 2).
 - **Residual connection was disabled from 27 Mar to 28 Oct 2026** (commit 21edee5): `normalization.InputsAndResiduals`
   (since split into `InputNormalization` and `OutputNormalization`) took its residual branch only
   `if self._residual_locations is not None`, always `None`, so training predicted the standardized targets directly and `tendency_std` was loaded but unused; models trained in that period are direct
@@ -402,12 +424,13 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   xarray-tensorstore too, metadata through fsspec. `period` and `reference_period` cannot both be set (the cap would
   be taken over the period's days only; the cap goes in a later PR of the v2 stack).
 - Writing: `to_zarr(compute=False)` writes metadata and coordinates, then `dask.array.store` into TensorStore arrays
-  (`zarr`/`zarr3` drivers, `lock=False`). Dask chunks are shards (8 timesteps with depth, 256 without); chunks are one
-  timestep and level.
-- Chunk order within v3 shards: colexicographic (by depth, then time) is a `transpose` codec (time and depth swapped)
-  before an explicit `ShardingCodec`. TensorStore fills shards in lexicographic order of the transposed grid and still
-  reads single chunks, while zarr-python reads whole shards of such arrays ("Combining a `sharding_indexed` codec
-  disables partial reads"). Morton order (zarr-python writer only) was dropped: 2 h to write, no faster to read.
+  (`zarr3` driver, `lock=False`). Dask chunks are shards (8 timesteps with depth, 256 without), with an explicit
+  `ShardingCodec`; chunks are one timestep and level, in lexicographic order within a shard (by time, then depth).
+- Chunk order within v3 shards (until 17 Dec 2026): colexicographic (by depth, then time) was a `transpose` codec (time
+  and depth swapped) before the `ShardingCodec`. TensorStore filled shards in lexicographic order of the transposed
+  grid and still read single chunks, while zarr-python read whole shards of such arrays ("Combining a
+  `sharding_indexed` codec disables partial reads"). Morton order (zarr-python writer only) was dropped: 2 h to write,
+  no faster to read. Only the lexicographic layout is left.
 - Leap years: `data.download.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
   `_handle_leap_years` gave Feb 26 and 27 the same day).
 - S3 credentials: none for the inputs since 17 Dec 2026 (public, read anonymously). Until then they came from the
@@ -544,12 +567,17 @@ task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, 
 TOML are relative to the data directory (`scripts/train.sh` passes `--data-dir /data`, where it binds the inputs). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
 variables (`data.grain_runtime.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker
 count.
-Variables (29 Oct 2026): targets `zos`, `thetao`, `so`, `uo`, `vo` and sea ice (`siconc`, `sithick`, `usi`, `vsi`),
-which are also inputs; static inputs `glorys_deptho`, `glorys_mask`, `glofas_mask`, `uparea`, `z`, `lsm` (no time
-dimension, as `land_sea_mask` in GraphCast); forcings the 8 ERA5 variables and `dis24`; year progress in both. Waves
-(for a later study), `thetao_bottom` and `so_bottom` are unused. Level weights sum to 1 (upstream GraphCast: mean 1),
+Variables (ARCO-OCEAN v2, 17 Dec 2026): targets `zos`, `thetao`, `so`, `uo`, `vo`, which are also inputs; static
+inputs `deptho`, `seafrac`, `z`, `lsm` (no time dimension, as `land_sea_mask` in GraphCast); forcings 7 ERA5 variables
+(`10u`, `10v`, `2d`, `2t`, `mslp`, `ssrd`, `strd`; `tp` and the top-of-atmosphere radiation come with their encodings
+in a later PR); year progress in both. Until then (v1, 29 Oct 2026) the targets included sea ice (`siconc`,
+`sithick`, `usi`, `vsi`), the static inputs `glorys_deptho`, `glorys_mask`, `glofas_mask`, `uparea`, and the forcings
+`msl`, `tp` and river discharge `dis24`. Leviathan sizes its output from the targets (one channel per level of a
+variable with depth, one for a variable without; `features.stacked_channels`), so any targets work (before, from
+hard-coded lists of v1 names). Level weights sum to 1 (upstream GraphCast: mean 1),
 so a volume variable's loss is about 1/n_levels of a surface variable's: surface variables have
-`per_variable_weights` 0.02 = 1/50 to count as one volume variable each (change them with the number of levels).
+`per_variable_weights` 0.0204 = 1/49 to count as one volume variable each (change them with the number of levels;
+0.02 = 1/50 in v1).
 `model.level_weights_coord` (default `depth`) and `model.level_weights_decreasing` (default true) set the level
 weights: linear in that coordinate, summing to 1.
 

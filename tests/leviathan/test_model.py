@@ -118,6 +118,33 @@ def test_forcings_without_grid_dimensions(tiny_model):
   assert predictions["zos"].shape == targets["zos"].shape
 
 
+def test_outputs_follow_the_targets(tiny_model):
+  """The decoder's output size comes from the targets: one channel per level of a variable with depth, one for a
+  variable without, whatever their names (before, from hard-coded lists of dataset variables, which failed on the
+  names of another dataset)."""
+  inputs, targets, forcings = tiny_model.batch
+  rng = np.random.default_rng(1)
+  tracer = xr.DataArray(
+    rng.normal(size=(tiny_model.batch_size, 1, 2, tiny_model.lat.size, tiny_model.lon.size)).astype(np.float32),
+    dims=("batch", "time", "level", "lat", "lon"),
+    coords={"time": targets.time, "level": [0, 1], "lat": tiny_model.lat, "lon": tiny_model.lon},
+  )
+  targets = targets.assign(tracer=tracer)
+  task = tiny_model.task.model_copy(update={"target_variables": ("zos", "tracer"), "levels": (0, 1)})
+
+  def predict(inputs, targets, forcings):
+    model = Leviathan(_settings=tiny_model.settings, _task=task, _graphs=tiny_model.graphs())
+    return model(inputs, targets, forcings)
+
+  transformed = hk.transform(predict)
+  params = transformed.init(jax.random.key(0), inputs, targets, forcings)
+  predictions = transformed.apply(params, None, inputs, targets, forcings)
+  for name in ("zos", "tracer"):
+    assert predictions[name].dims == targets[name].dims, name
+    assert predictions[name].shape == targets[name].shape, name
+    assert np.isfinite(np.asarray(xarray_jax.unwrap_data(predictions[name]))).all(), name
+
+
 def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
   """A grid node that the decoder leaves out (too far from the mesh) still gets a finite prediction, from the update of
   its own state, and the other nodes are predicted as before. The decoder's edge lengths are normalized by a fixed

@@ -2270,3 +2270,30 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   (the laptop's check passed only through the environment: without an AWS config "A region must be set"):
   `s3_region` setting, default `eu-south-1`; (5) float masks cast NaN to True: `fillna(0)` before the cast.
   The 1° check and mask rerun with no AWS config or region in the environment: equal again, 45,328 sea points.
+
+## 2026-12-17 18:30: development moves to the project VM; PR B of the ARCO-OCEAN v2 stack
+
+- The session moved from the maintainer's laptop to the ARCO-OCEAN project VM (Ubuntu 26.04, x86_64, 32 cores,
+  110 GB, no GPU), set up like CI's `tests` job: a micromamba environment from `containers/mesh-environment.yml` plus
+  `pip install -e ".[mesh]" --group dev`. The micromamba environment must be activated, or `PROJ_DATA` set: without
+  it PROJ fails to open `proj.db` and the 15 meshing tests error. On `develop` + PR A all tests pass there (779; 7 min),
+  as do the bats tests (35) and every pre-commit hook.
+- PR B, `feature/arco-ocean-v2-variables` (stacked on PR A, #30). Maintainer's answers: keep all of v2's cell geometry
+  in the store (`areacello`, `volcello`, every `*_bnds`); masks are `seafrac > 0`; keep only the `zarr_v3_lexi` layout.
+  - `DownloadConfig`: `variables` (what the store holds), `unnormalized` (static variables written as they are: the
+    sea fraction, cell areas and volumes, the weights of PR E); masks are taken where positive; `static_variables`
+    (v2's `z`, `lsm` are static), `zarr_format`, `subchunk_order` and the transpose codec are gone, with
+    `zarr_v2.toml` and `zarr_v3_colexi.toml`. The store keeps the dataset's coordinates, bounds included (selecting
+    variables dropped the coordinates of `bnds`, a dimension no variable has). `MaskDownloadConfig.name` defaults to
+    `seafrac`. `TendencyStdConfig.zero_inflated` is gone with the sea ice.
+  - Leviathan sizes its decoder output from the targets template (`features.stacked_channels`), not from hard-coded
+    lists of v1 names, which the v2 names (`mslp`, `deptho`, `seafrac`) failed.
+  - Training configs on v2: targets `zos`, `thetao`, `so`, `uo`, `vo`; static inputs `deptho`, `seafrac`, `z`,
+    `lsm`; forcings `10u`, `10v`, `2d`, `2t`, `mslp`, `ssrd`, `strd` (`tp` and TOA come in PR C); `zos` weight 1/49.
+    JUBE's loader sweep compares the store as a directory and as a SquashFS image; its baseline is `zarr_v3_lexi`.
+- Check from the VM (`data/arco_ocean_v2/prB_check.zarr`): `moby-dick download` of five days at 1° (2020-02-27 to
+  03-02) with the shipped `zarr_v3_lexi.toml` (8 Dask threads, `period` set): 18 variables, 49 levels, bounds kept, no
+  sea ice; z-scores of `thetao` (levels 0, 20, 48), `so`, `uo`, `zos`, `2t`, `ssrd` and the min-max fields equal to
+  NumPy (max difference 0), `seafrac`, `areacello`, `volcello` equal to the input. 4.0 min, 3.3 GB peak: the floors
+  over all 49 levels (365 days of anomaly_std) took 3.7 min (over 15 min from the laptop). At 1° `areacello` is finite
+  everywhere, `volcello` and `deptho` are 0 on land. Tests: 773 passed (6 min), bats 35, every hook.

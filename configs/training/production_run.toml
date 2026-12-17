@@ -3,7 +3,7 @@
 
 description = """
   Leviathan (Moby-Dick) ocean model at 0.25deg resolution, \
-  50 depth levels and sea ice, forced by atmospheric variables and river discharge. \
+  49 depth levels, forced by atmospheric variables. \
   This model is trained on ARCO-OCEAN data from 01-01-1993 to 30-06-2019, \
   and can be causally evaluated on later years. \
   It uses a global ocean mesh with uniform target mesh size of 50 km and 16 message passing steps. \
@@ -17,9 +17,9 @@ license = """
   Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0). You \
   may obtain a copy of the License at: \
   https://creativecommons.org/licenses/by-nc-sa/4.0/. \
-  The weights were trained on ARCO-OCEAN data, see README at \
-  https://github.com/inogs/arco-ocean \
-  for attribution statement. \
+  The weights were trained on ARCO-OCEAN data (https://doi.org/10.5281/zenodo.24471954), \
+  see the README at https://github.com/stefanocampanella/arco-ocean \
+  for the attribution statement. \
   """
 training_steps = 40_000
 seed = 42
@@ -32,14 +32,8 @@ input_variables = [
     "so",
     "uo",
     "vo",
-    "siconc",
-    "sithick",
-    "usi",
-    "vsi",
-    "glorys_deptho",
-    "glorys_mask",
-    "glofas_mask",
-    "uparea",
+    "deptho",
+    "seafrac",
     "z",
     "lsm",
     "year_progress_sin",
@@ -51,22 +45,16 @@ target_variables = [
     "so",
     "uo",
     "vo",
-    "siconc",
-    "sithick",
-    "usi",
-    "vsi",
 ]
-# Given at the target time: atmosphere and river discharge (waves are not used yet).
+# Given at the target time: the atmosphere.
 forcing_variables = [
     "10u",
     "10v",
     "2d",
     "2t",
-    "msl",
+    "mslp",
     "ssrd",
     "strd",
-    "tp",
-    "dis24",
     "year_progress_sin",
     "year_progress_cos",
 ]
@@ -86,14 +74,10 @@ latent_size = 512
 gnn_msg_steps = 16
 hidden_layers = 1
 
-# Level weights sum to 1, so a volume variable's loss is about 1/50 of a surface variable's at 50 levels: weights of
-# 1/50 = 0.02 make each surface variable count as one volume variable. Change them with the number of levels.
+# Level weights sum to 1, so a volume variable's loss is about 1/49 of a surface variable's at 49 levels: a weight of
+# 1/49 makes the surface variable count as one volume variable. Change it with the number of levels.
 [model.per_variable_weights]
-zos = 0.02
-siconc = 0.02
-sithick = 0.02
-usi = 0.02
-vsi = 0.02
+zos = 0.0204
 thetao = 1.0
 so = 1.0
 uo = 1.0

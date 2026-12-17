@@ -39,10 +39,12 @@ if "--xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", "
   os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " --xla_force_host_platform_device_count=4").strip()
 
 DEPTH, LAT, LON = 3, 4, 5
-# Download settings matching the synthetic inputs (as configs/download/zarr_*.toml do for the real ones).
-MASKS = {"glorys_mask": ["thetao", "zos", "deptho"]}
-STATIC_VARIABLES = ["lsm"]
-DOWNLOAD_SETTINGS = {"masks": MASKS, "static_variables": STATIC_VARIABLES}
+# Download settings matching the synthetic inputs (as configs/download/zarr_v3_lexi.toml does for the real ones): every
+# variable but the unused siconc, the sea fraction as the mask, the geometry written as it is.
+VARIABLES = ["thetao", "zos", "deptho", "seafrac", "lsm", "areacello", "volcello"]
+MASKS = {"seafrac": ["thetao", "zos", "deptho"]}
+UNNORMALIZED = ["seafrac", "areacello", "volcello"]
+DOWNLOAD_SETTINGS = {"variables": VARIABLES, "masks": MASKS, "unnormalized": UNNORMALIZED}
 # Points of zos with a zero anomaly_std on 2020-03-01 (climatology day 59): equal to the climatology, and not.
 ZOS_EQUAL, ZOS_UNEQUAL = (0, 1), (1, 1)
 LAND_COLUMN = (3, 4)
@@ -72,10 +74,12 @@ def to_toml(settings: dict) -> str:
 
 @pytest.fixture(scope="session")
 def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset]:
-  """Dataset, 365-day climatology and anomaly_std, around February 29 of a leap year.
+  """Dataset, 365-day climatology and anomaly_std, around February 29 of a leap year, shaped like the published ones.
 
-  Missing values are outside the mask only: a land column, and land below the first level at another point. A
-  time-dependent field (lsm) is constant, and zos has a zero anomaly_std on one day at two points.
+  Missing values are outside the sea only (sea fraction 0): a land column, and land below the first level at another
+  point; one cell is partly sea. Static fields (depth 0 on land, lsm, cell areas and sea volumes) have no time
+  dimension, the grid has bounds, siconc has no statistics (unused), and zos has a zero anomaly_std on one day at two
+  points.
   """
   rng = np.random.default_rng(0)
   time = pd.date_range("2020-02-20", "2020-03-05", freq="D")
@@ -96,10 +100,25 @@ def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset]:
     zos[:, land[0]] = np.nan
     return {"thetao": (("time", "depth", "lat", "lon"), thetao), "zos": (("time", "lat", "lon"), zos)}
 
-  dataset = xr.Dataset(fields(len(time), 10.0, 5.0), coords={"time": time, **coords})
-  dataset["deptho"] = (("lat", "lon"), np.where(land[0], np.nan, rng.uniform(100.0, 5000.0, (LAT, LON))))
-  dataset["glorys_mask"] = (("depth", "lat", "lon"), (~land).astype(np.int8))
-  dataset["lsm"] = (("time", "lat", "lon"), np.broadcast_to(rng.random((LAT, LON)), (len(time), LAT, LON)).copy())
+  bounds = {
+    name: ((name, "bnds"), np.stack([values - step / 2, values + step / 2], axis=-1))
+    for name, values, step in (("lat", coords["lat"], 45.0), ("lon", coords["lon"], 72.0))
+  }
+  depth_edges = np.array([0.0, 1.0, 20.0, 200.0])
+  bounds["depth"] = (("depth", "bnds"), np.stack([depth_edges[:-1], depth_edges[1:]], axis=-1))
+  dataset = xr.Dataset(
+    fields(len(time), 10.0, 5.0),
+    coords={"time": time, **coords, **{f"{name}_bnds": value for name, value in bounds.items()}},
+  )
+  seafrac = np.where(land, 0.0, 1.0).astype(np.float32)
+  seafrac[0, 1, 1] = 0.4
+  dataset["seafrac"] = (("depth", "lat", "lon"), seafrac)
+  dataset["deptho"] = (("lat", "lon"), np.where(land[0], 0.0, rng.uniform(100.0, 5000.0, (LAT, LON))))
+  dataset["lsm"] = (("lat", "lon"), rng.random((LAT, LON)))
+  areacello = np.broadcast_to(1e10 * np.cos(np.deg2rad(coords["lat"]))[:, None], (LAT, LON)).copy()
+  dataset["areacello"] = (("lat", "lon"), areacello)
+  dataset["volcello"] = (("depth", "lat", "lon"), seafrac * np.diff(depth_edges)[:, None, None] * areacello)
+  dataset["siconc"] = (("time", "lat", "lon"), rng.random((len(time), LAT, LON)))
   climatology = xr.Dataset(fields(365, 10.0, 5.0), coords={"time": np.arange(365), **coords})
   anomaly_std = xr.Dataset(fields(365, 0.5, 1.0), coords={"time": np.arange(365), **coords})
   # 2020-03-01 uses climatology day 59: a zero anomaly_std where the value equals the climatology, and where not.
@@ -161,8 +180,12 @@ def output_path(tmp_path) -> pathlib.Path:
 
 @pytest.fixture
 def download_settings() -> dict:
-  """Download settings matching the synthetic inputs (masks and static variables)."""
-  return {"masks": {k: list(v) for k, v in MASKS.items()}, "static_variables": list(STATIC_VARIABLES)}
+  """Download settings matching the synthetic inputs (variables, masks and unnormalized variables)."""
+  return {
+    "variables": list(VARIABLES),
+    "masks": {k: list(v) for k, v in MASKS.items()},
+    "unnormalized": list(UNNORMALIZED),
+  }
 
 
 @pytest.fixture
@@ -193,7 +216,7 @@ def _climatology_day(date: pd.Timestamp) -> int:
 def _inside(dataset: xr.Dataset, name: str) -> xr.DataArray | None:
   for mask_name, names in MASKS.items():
     if name in names:
-      mask = dataset[mask_name].astype(bool)
+      mask = dataset[mask_name] > 0
       return mask if "depth" in dataset[name].dims else mask.isel(depth=0, drop=True)
   return None
 
@@ -204,10 +227,12 @@ def reference(inputs) -> xr.Dataset:
   dataset, climatology, anomaly_std = inputs
   days = [_climatology_day(date) for date in dataset.indexes["time"]]
   result = {}
-  for name, values in dataset.data_vars.items():
+  for name in VARIABLES:
+    values = dataset[name]
     inside = _inside(dataset, name)
-    if name in STATIC_VARIABLES or "time" not in values.dims:
-      values = values.isel(time=0, drop=True) if "time" in values.dims else values
+    if name in UNNORMALIZED:
+      pass
+    elif "time" not in values.dims:
       if np.issubdtype(values.dtype, np.floating):
         valid = values if inside is None else values.where(inside)
         values = (values - valid.min()) / (valid.max() - valid.min())
@@ -225,12 +250,12 @@ def reference(inputs) -> xr.Dataset:
     if inside is not None:
       values = values.where(inside, 0.0)
     result[name] = values.astype(np.float32)
-  return xr.Dataset(result)
+  return xr.Dataset(result, coords=dataset.coords)
 
 
 @pytest.fixture(scope="session")
 def standardized_path(input_paths, tmp_path_factory) -> str:
-  """The inputs standardized by moby-dick download into a Zarr v2 store."""
+  """The inputs standardized by moby-dick download."""
   from click.testing import CliRunner
 
   from mobydick.data.commands import download
@@ -238,7 +263,7 @@ def standardized_path(input_paths, tmp_path_factory) -> str:
   root = tmp_path_factory.mktemp("standardized")
   config = root / "download.toml"
   config.write_text(to_toml(DOWNLOAD_SETTINGS))
-  path = root / "zarr_v2"
+  path = root / "standardized.zarr"
   result = CliRunner().invoke(download, [*input_paths, str(path), "--config", str(config), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   return str(path)
@@ -267,7 +292,7 @@ def training_configs(standardized_path) -> "TrainingConfig":
   configs["dataset"] = {"path": standardized_path, "io_threads": 2}
   configs["task"].update(
     # Static fields are inputs, as in the shipped configs.
-    input_variables=["thetao", "zos", "deptho", "glorys_mask", "lsm", "year_progress_sin", "year_progress_cos"],
+    input_variables=["thetao", "zos", "deptho", "seafrac", "lsm", "year_progress_sin", "year_progress_cos"],
     target_variables=["thetao", "zos"],
     forcing_variables=["year_progress_sin", "year_progress_cos"],
     # Zero-based depth positions in a non-sorted order, to check that the order is kept.

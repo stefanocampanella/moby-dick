@@ -1,7 +1,7 @@
 # Moby-Dick training benchmark (JUBE)
 
 Benchmarks Moby-Dick training on JUPITER at all 50 depth levels (`configs/training/production_run.toml`) while varying how the
-data is stored and read: layout of the standardized anomaly store (zarr v2, sharded zarr v3, SquashFS images of each),
+data is stored and read: the standardized anomaly store (sharded zarr v3) as a directory or a SquashFS image,
 Grain workers and threads, TensorStore I/O threads, CPUs per task and node count, and the model size that fits in GPU
 memory. It follows the structure of the
 [AI4HPC JUBE benchmark](https://gitlab.jsc.fz-juelich.de/SLFSE/codes/ai4hpc/-/tree/master/Bench):
@@ -28,17 +28,18 @@ uv run jube --version         # JUBE, version 2.7.1
 
 ## Running
 
-Every run needs at least one sweep tag. The baseline is zarr_v2 with 4 Grain workers x 2 threads, 16 TensorStore I/O
-threads, 1 node and 72 CPUs per task (the loader defaults of `.env` and `production_run.toml`; the benchmark uses the coarse mesh with 8 message
-passing steps unless a tag says otherwise):
+Every run needs at least one sweep tag. The baseline is zarr_v3_lexi with 4 Grain workers x 2 threads, 16 TensorStore
+I/O threads, 1 node and 72 CPUs per task (the benchmark uses the coarse mesh with 8 message passing steps unless a tag
+says otherwise). Until Dec 2026 the downloader also wrote zarr v2 and colexicographic zarr v3 stores, and the baseline
+was zarr_v2 (the loader results of 29 Oct 2026 compare all six formats: within 3–8 % of each other):
 
 | Tag          | Cases (format:workers:threads:io_threads:nodes:cpus)                                     | Jobs |
 |--------------|------------------------------------------------------------------------------------------|------|
-| `loader`     | zarr_v2, zarr_v3_lexi, zarr_v3_colexi, squashfs_v2, squashfs_v3_lexi, squashfs_v3_colexi at 0x4 (threads only), 1x2, 2x2, 4x2 and 8x2 | 60 |
+| `loader`     | zarr_v3_lexi and squashfs_v3_lexi at 0x4 (threads only), 1x2, 2x2, 4x2 and 8x2            | 20   |
 | `io_threads` | baseline with 8, 16 and 32 I/O threads (`dataset.io_threads`)                            | 6    |
 | `cpus`       | baseline with 8 and 72 CPUs per task                                                     | 4    |
 | `scaling`    | baseline on 1, 2 and 4 nodes                                                             | 6    |
-| `memfit`     | zarr_v2 2x2, 10 uniform meshes (120 km to the fine mesh) x 8 to 16 message passing steps | 100  |
+| `memfit`     | zarr_v3_lexi 2x2, 10 uniform meshes (120 km to the fine mesh) x 8 to 16 message passing steps | 100  |
 
 Each case runs twice (`rep=1,2`, different seeds) for 60 training steps. Modifiers: `quick` (one repetition of 30
 steps), `long` (1024 steps, 3 hour time limit), `devel` (develbooster reservation), `dryrun` (check the generated job
@@ -137,10 +138,9 @@ These follow from the dataloader investigations (login-node `test_dataloader.py`
   (`save_interval_steps = 1000000`; `production_run.toml` saves every 500 steps). The checkpoint time is still reported
   separately.
 - **Caching**: each workpackage uses a different seed, so that runs do not read samples cached by earlier
-  runs. The jobs read the standardized anomaly stores written by `moby-dick download`, all in
-  `$FSCRATCH/graphcast/data/anomalies` so that only the layout differs: `zarr_v2`, the sharded zarr v3 stores
-  (8 time x 50 depth) with the chunks of each shard in lexicographic (`zarr_v3_lexi`) or colexicographic
-  (`zarr_v3_colexi`) order, and SquashFS images of each (`squashfs_v2`, `squashfs_v3_lexi`, `squashfs_v3_colexi`). The
+  runs. The jobs read the standardized anomaly store written by `moby-dick download` (`zarr_v3_lexi`: zarr v3
+  sharded 8 time x all depths, the chunks of each shard in lexicographic order) or its SquashFS image
+  (`squashfs_v3_lexi`), both in `$FSCRATCH/graphcast/data/anomalies` so that only the format differs. The
   mask (`moby-dick download-mask`) and `tendency_std` are small and loaded once, the same for all formats.
 - **Concurrent jobs share the file system**: jobs that run while many others read from `/e/scratch` see data
   stalls of seconds on single ranks (in `results/2026-10-22-final-v2`, jobs started after the I/O experiments

@@ -14,14 +14,16 @@ levels instead of pressure levels, land masks, sea ice, and atmospheric and rive
 
 ## Data
 
-Training uses ARCO-OCEAN, daily data at 0.25° and up to 50 depth levels that combine the GLORYS12 ocean reanalysis
-with ERA5 atmospheric fields and GloFAS river discharge:
+Training uses ARCO-OCEAN version 2, daily data at 0.25° (also 0.5° and 1°) and 49 depth levels that combine the
+GLORYS12 ocean reanalysis with ERA5 atmospheric fields:
 
 | Group | Variables |
 |---|---|
-| Targets, also inputs | sea surface height `zos`; temperature `thetao`, salinity `so` and currents `uo`, `vo` at depth; sea ice `siconc`, `sithick`, `usi`, `vsi` |
-| Static inputs | bathymetry `glorys_deptho`; masks `glorys_mask`, `glofas_mask`; river upstream area `uparea`; `z`, `lsm` |
-| Forcings | eight ERA5 atmospheric variables; river discharge `dis24` |
+| Targets, also inputs | sea surface height `zos`; temperature `thetao`, salinity `so` and currents `uo`, `vo` at depth |
+| Static inputs | bathymetry `deptho`; sea fraction of each cell `seafrac`; ERA5's geopotential `z` and land-sea mask `lsm` |
+| Forcings | seven ERA5 atmospheric variables (wind, dew point and temperature at the surface, sea-level pressure, downward radiation) |
+
+Sea ice is in the dataset but not used.
 
 The raw dataset is standardized once into a local store of z-scores (`moby-dick download`): anomalies with respect to
 a daily climatology divided by their standard deviation, with explicit conventions for leap days, constant series,

@@ -54,45 +54,6 @@ from mobydick.xarray_utils import xarray_jax
 
 logger = logging.getLogger(__name__)
 
-# The list of all variables, see: https://github.com/inogs/arco-ocean/blob/main/README.md
-ALL_VOLUME_VARS = (
-  "thetao",
-  "so",
-  "uo",
-  "vo",
-  "glorys_mask",
-)
-ALL_SURFACE_VARS = (
-  "10u",
-  "10v",
-  "2d",
-  "2t",
-  "deptho",
-  "dis24",
-  "z",
-  "glofas_mask",
-  "i10fg",
-  "lsm",
-  "mlotst",
-  "siconc",
-  "sithick",
-  "sp",
-  "ssrd",
-  "strd",
-  "tp",
-  "uparea",
-  "usi",
-  "swh",
-  "mwd",
-  "usd",
-  "vsd",
-  "vsi",
-  "swp",
-  "waverys_deptho",
-  "waverys_mask",
-  "zos",
-)
-
 
 # # TODO: add parameters documentation
 @dataclasses.dataclass(repr=True)
@@ -208,19 +169,11 @@ class Leviathan(hk.Module, base.Predictor):
       "name": "mesh_gnn",
     }
 
-    num_surface_vars = len(set(self._task.target_variables) & set(ALL_SURFACE_VARS))
-    assert num_surface_vars == len(set(self._task.target_variables) - set(ALL_VOLUME_VARS))
-    num_volume_vars = len(set(self._task.target_variables) & set(ALL_VOLUME_VARS))
-    assert num_volume_vars == len(set(self._task.target_variables) - set(ALL_SURFACE_VARS))
-    num_outputs = num_surface_vars + len(self._task.resolved_levels) * num_volume_vars
-
     # Decoder, which moves data from the mesh back into the grid with a single
     # message passing step.
     # Grid node latent representations have been computed by previous layers (encoder).
     # mesh2grid edges are embedded using the same network as for the grid2mesh.
     self._mesh2grid_gnn_kwargs = {
-      # Require a specific node dimensionaly for the grid node outputs.
-      "node_output_size": {"grid_nodes": num_outputs},
       "embed_nodes": False,
       "embed_edges": False,
       "edge_latent_size": {"mesh2grid": self._settings.latent_size},
@@ -349,7 +302,9 @@ class Leviathan(hk.Module, base.Predictor):
 
     # Transfer data from the mesh to the grid.
     # [num_grid_nodes, batch, output_size]
-    output_grid_nodes = self._run_mesh2grid_gnn(updated_latent_mesh_nodes, latent_grid_nodes)
+    # One output per channel of the targets: a variable has one per depth level, or one without depth.
+    num_outputs = sum(model_utils.stacked_channels(targets_template).values())
+    output_grid_nodes = self._run_mesh2grid_gnn(updated_latent_mesh_nodes, latent_grid_nodes, num_outputs)
 
     # Convert output flat vectors for the grid nodes to the format of the output.
     # [num_grid_nodes, batch, output_size] ->
@@ -487,8 +442,9 @@ class Leviathan(hk.Module, base.Predictor):
     self,
     updated_latent_mesh_nodes: chex.Array,
     latent_grid_nodes: chex.Array,
+    num_outputs: int,
   ) -> chex.Array:
-    """Runs the mesh2grid_gnn, extracting the output grid nodes."""
+    """Runs the mesh2grid_gnn, extracting num_outputs features at each output grid node."""
 
     # Add the structural edge features of this graph. Note we don't need
     # to add the structural node features, because these are already part of
@@ -517,7 +473,9 @@ class Leviathan(hk.Module, base.Predictor):
       nodes={"mesh_nodes": new_mesh_nodes, "grid_nodes": new_grid_nodes},
     )
     # Create and run the GNN.
-    mesh2grid_gnn = deep_typed_graph_net.DeepTypedGraphNet(**self._mesh2grid_gnn_kwargs)
+    mesh2grid_gnn = deep_typed_graph_net.DeepTypedGraphNet(
+      **self._mesh2grid_gnn_kwargs, node_output_size={"grid_nodes": num_outputs}
+    )
     mesh2grid_out = mesh2grid_gnn(input_graph)
     output_grid_nodes = mesh2grid_out.nodes["grid_nodes"].features
     assert output_grid_nodes.shape[0] == self._num_grid_nodes

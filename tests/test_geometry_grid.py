@@ -24,4 +24,4 @@ def test_grid(mask_path, inputs):
   grid = get_grid(mask_path)
   np.testing.assert_array_equal(grid.lat, inputs[0]["lat"].values)
   np.testing.assert_array_equal(grid.lon, inputs[0]["lon"].values)
-  np.testing.assert_array_equal(grid.mask, inputs[0]["glorys_mask"].isel(depth=0).values.astype(bool))
+  np.testing.assert_array_equal(grid.mask, inputs[0]["seafrac"].isel(depth=0).values > 0)

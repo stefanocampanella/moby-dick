@@ -93,3 +93,20 @@ def test_edge_length_is_divided_by_the_normalization_scale(features, normalizati
   lengths = np.array([111_319.49, 110_574.39, 111_319.49, 110_574.39])
   expected = lengths / (lengths.max() if normalization is None else normalization)
   np.testing.assert_allclose(edge_features[:, 0], expected, rtol=1e-6)
+
+
+def test_stacked_channels_are_one_per_level_and_time():
+  """Each variable takes the product of the sizes of its dimensions other than batch, lat and lon (levels, times) as
+  channels in the stacked layout; a variable with neither has one."""
+  import xarray as xr
+
+  dataset = xr.Dataset(
+    {
+      "surface": (("batch", "time", "lat", "lon"), np.zeros((2, 1, 3, 4))),
+      "volume": (("batch", "time", "level", "lat", "lon"), np.zeros((2, 1, 5, 3, 4))),
+      "static": (("lat", "lon"), np.zeros((3, 4))),
+    }
+  )
+  assert model_utils.stacked_channels(dataset) == {"surface": 1, "volume": 5, "static": 1}
+  stacked = model_utils.dataset_to_stacked(dataset.drop_vars("static"))
+  assert stacked.sizes["channels"] == 6
