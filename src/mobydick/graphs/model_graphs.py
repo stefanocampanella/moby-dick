@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The graphs of a model on a grid and one mesh or a hierarchy of meshes (finest first), built once and written to a
-graph file (`mobydick.graphs.graph_file`) by the mesh commands.
+graph store (`mobydick.graphs.graph_store`) by the mesh commands.
 
 The node sets are the grid nodes (the unmasked grid points, row-major over the flattened grid) and the vertices of each
 mesh. Between each level and the next (the grid and mesh 0, mesh l-1 and mesh l):

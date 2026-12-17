@@ -25,7 +25,7 @@ from mobydick.config import read_configs
 from mobydick.graph_statistics.compute import compute
 from mobydick.graph_statistics.config import GraphStatisticsConfig, RegionsConfig, undefined_regions
 from mobydick.graph_statistics.report import print_summary, write_json
-from mobydick.graphs.graph_file import read_graph_file
+from mobydick.graphs.graph_store import read_graph_store
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ def graph_statistics_command(
   overwrite: bool = False,
   log_level: str = "info",
 ):
-  """Statistics of the graphs of the model described by CONFIG_PATH: its graph file (written by moby-dick
+  """Statistics of the graphs of the model described by CONFIG_PATH: its graph store (written by moby-dick
   make-ocean-mesh or make-icosahedral-mesh: grid, meshes and graphs) with the message passing steps of each mesh, and
   the settings of the statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name.
   Prints summary tables, and with --json writes their values, with descriptions, to a JSON file."""
@@ -68,7 +68,7 @@ def graph_statistics_command(
   if json_path is not None and json_path.exists() and not overwrite:
     raise click.ClickException(f"{json_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {config!r}")
-  model_graphs = read_graph_file(config.graph)
+  model_graphs = read_graph_store(config.graph)
   results = compute(model_graphs, config, regions_config)
   if json_path is not None:
     # The JSON first: the results are kept even if printing fails.

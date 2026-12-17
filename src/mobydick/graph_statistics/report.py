@@ -260,7 +260,7 @@ def write_json(
   regions_path: pathlib.Path,
   model_graphs: ModelGraphs,
 ) -> None:
-  """Write the results, with the settings, the regions file and the graph settings of the graph file, to `path`."""
+  """Write the results, with the settings, the regions file and the graph settings of the graph store, to `path`."""
   path.parent.mkdir(parents=True, exist_ok=True)
   output = {
     "settings": config.model_dump(mode="json"),

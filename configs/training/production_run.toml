@@ -99,11 +99,11 @@ so = 1.0
 uo = 1.0
 vo = 1.0
 
-# Graph file written by moby-dick make-ocean-mesh: the grid and its mask, the mesh and the graphs of the model.
+# Graph store written by moby-dick make-ocean-mesh: the grid and its mask, the mesh and the graphs of the model.
 [graph]
-path = "geometry/uniform_50km.nc"
+path = "geometry/uniform_50km.zarr"
 
-# Value of the points outside the loss masks (the mask of the graph file and tendency_std > 0).
+# Value of the points outside the loss masks (the mask of the graph store and tendency_std > 0).
 [mask]
 fill_value = 0.0
 

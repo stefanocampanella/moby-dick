@@ -29,13 +29,13 @@ from pydantic import (
 )
 
 from mobydick.data.config import GrainDatasetConfig, SourceConfig, StoreConfig
-from mobydick.graphs.config import GraphFileConfig
+from mobydick.graphs.config import GraphStoreConfig
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.task import Task
 
 
 class MaskConfig(BaseModel):
-  """The value of the points outside the loss masks (the grid mask of the graph file and tendency_std > 0)."""
+  """The value of the points outside the loss masks (the grid mask of the graph store and tendency_std > 0)."""
 
   model_config = ConfigDict(extra="forbid")
 
@@ -133,7 +133,7 @@ class TrainingConfig(BaseModel):
   license: str = ""
   training_steps: PositiveInt
   seed: NonNegativeInt
-  graph: GraphFileConfig
+  graph: GraphStoreConfig
   mask: MaskConfig
   # One model today; with more, a union discriminated by `architecture` (pydantic rejects a one-member one).
   model: LeviathanConfig

@@ -67,8 +67,8 @@ def test_only_a_saved_model_is_replaced(tmp_path):
     check_writable_paths(other, train_dir, tensorboard_dir, overwrite=True)
   assert (other / "notes").is_dir()
   model = tmp_path / "model"
-  (model / "settings").mkdir(parents=True)
-  (model / "settings" / "metadata").write_text("{}")
+  (model / "params").mkdir(parents=True)
+  (model / "zarr.json").write_text('{"zarr_format": 3, "node_type": "group", "attributes": {"settings": {}}}')
   check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
   with pytest.raises(FileExistsError, match="already exists"):
     check_writable_paths(model, train_dir, tensorboard_dir)
@@ -82,9 +82,9 @@ def test_a_saved_model_is_replaced_only_if_it_can_be_deleted(tmp_path):
   train_dir, tensorboard_dir = tmp_path / "train", tmp_path / "tb"
   models = tmp_path / "models"
   model = models / "model"
-  (model / "settings").mkdir(parents=True)
-  (model / "settings" / "metadata").write_text("{}")
-  for locked in (models, model / "settings"):
+  (model / "params").mkdir(parents=True)
+  (model / "zarr.json").write_text('{"zarr_format": 3, "node_type": "group", "attributes": {"settings": {}}}')
+  for locked in (models, model / "params"):
     locked.chmod(0o555)
     try:
       with pytest.raises(PermissionError, match="not writable"):

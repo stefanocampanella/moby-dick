@@ -35,7 +35,7 @@ license = """
 smoothness = 0.3
 
 # The grid of the model (the mask written by moby-dick download-mask), the encoder radius and the decoder cutoff of its
-# graphs: the graph file holds them with the mesh.
+# graphs: the graph store holds them with the mesh.
 [graph]
 mask = "mask"
 radius_query_fraction_edge_length = 0.6

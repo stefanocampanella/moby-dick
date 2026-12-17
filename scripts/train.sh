@@ -26,7 +26,7 @@ Options override environment defaults; relative host paths use PROJECT_DIR.
 DATA_ROOT defaults to PROJECT_DIR/data.
 Required readable SquashFS files or directories: DATASET (standardized anomalies, moby-dick download),
 TENDENCY_STD.
-Required paths: GEOMETRY_DIR (graph files; the grid mask is in them).
+Required paths: GEOMETRY_DIR (graph stores; the grid mask is in them).
 Bind paths cannot contain ':' or ',' (Apptainer separators).
 Site setup, --env-file and --log-dir belong to the cluster launcher.
 EOF

@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of `moby-dick make-icosahedral-mesh`: the multi-mesh written to a graph file and read back."""
+"""Tests of `moby-dick make-icosahedral-mesh`: the multi-mesh written to a graph store and read back."""
 
 import pathlib
 
@@ -25,7 +25,7 @@ from mobydick.cli import cli
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral
 from mobydick.graphs.commands import make_icosahedral_mesh
-from mobydick.graphs.graph_file import read_graph_file
+from mobydick.graphs.graph_store import read_graph_store
 
 SPLITS = 2
 
@@ -48,13 +48,13 @@ def test_make_icosahedral_mesh(tmp_path, mask_path):
   """The CLI writes the multi-mesh of the config so that reading it gives it back: vertices, finest faces, the edges
   of all levels in order (also those that are not edges of the finest faces), GraphCast's mesh size, the spatial
   reference system, description and license; with the grid of the mask and the graphs between them."""
-  output = tmp_path / "out" / "icosahedral.nc"
+  output = tmp_path / "out" / "icosahedral.zarr"
   result = CliRunner().invoke(
     make_icosahedral_mesh, [str(_write_config(tmp_path, mask_path)), str(output), "--log-level", "warning"]
   )
   assert result.exit_code == 0, result.output
 
-  graphs = read_graph_file(output)
+  graphs = read_graph_store(output)
   mesh_data = graphs.meshes[0]
 
   expected = icosahedral.get_multi_mesh_data(SPLITS)
@@ -78,22 +78,28 @@ def test_settings_paths_are_relative_to_the_data_directory(tmp_path, mask_path, 
   settings name their inputs relative to one data directory, wherever the data are."""
   mask = pathlib.Path(mask_path)
   monkeypatch.setenv("MOBYDICK_DATA_DIR", str(tmp_path / "elsewhere"))
-  output = tmp_path / "icosahedral.nc"
+  output = tmp_path / "icosahedral.zarr"
   arguments = ["--data-dir", str(mask.parent), "make-icosahedral-mesh", str(_write_config(tmp_path, mask.name))]
   result = CliRunner(env={"MOBYDICK_NO_BANNER": "1"}).invoke(cli, [*arguments, str(output), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  np.testing.assert_array_equal(read_graph_file(output).grid.mask, get_grid(mask_path).mask)
+  np.testing.assert_array_equal(read_graph_store(output).grid.mask, get_grid(mask_path).mask)
 
 
-def test_make_icosahedral_mesh_refuses_existing_output(tmp_path, mask_path):
-  """An existing output is replaced only with --overwrite."""
-  output = tmp_path / "icosahedral.nc"
-  output.write_text("existing")
-  arguments = [str(_write_config(tmp_path, mask_path)), str(output), "--log-level", "warning"]
-  result = CliRunner().invoke(make_icosahedral_mesh, arguments)
+def test_make_icosahedral_mesh_replaces_only_a_graph_store(tmp_path, mask_path):
+  """An existing graph store is replaced only with --overwrite, and any other existing directory not even then:
+  writing deletes the output directory, so a mistyped OUTPUT_PATH (e.g. the geometry directory) must not lose it."""
+  output = tmp_path / "icosahedral.zarr"
+  config = str(_write_config(tmp_path, mask_path))
+  assert CliRunner().invoke(make_icosahedral_mesh, [config, str(output)]).exit_code == 0
+  result = CliRunner().invoke(make_icosahedral_mesh, [config, str(output)])
   assert result.exit_code != 0 and "--overwrite" in result.output
-  assert output.read_text() == "existing"
-  assert CliRunner().invoke(make_icosahedral_mesh, [*arguments, "--overwrite"]).exit_code == 0
+  assert CliRunner().invoke(make_icosahedral_mesh, [config, str(output), "--overwrite"]).exit_code == 0
+  assert read_graph_store(output).num_levels == 1
+  other = tmp_path / "geometry"
+  (other / "uniform_50km.zarr").mkdir(parents=True)
+  result = CliRunner().invoke(make_icosahedral_mesh, [config, str(other), "--overwrite"])
+  assert result.exit_code != 0 and "not a graph store" in result.output
+  assert (other / "uniform_50km.zarr").is_dir()
 
 
 @pytest.mark.parametrize(
@@ -103,7 +109,7 @@ def test_invalid_icosahedral_config_is_a_click_error(tmp_path, settings):
   """Unknown keys and a negative number of refinements are reported as a CLI error before anything is written."""
   config = tmp_path / "icosahedral.toml"
   config.write_text(settings)
-  output = tmp_path / "icosahedral.nc"
+  output = tmp_path / "icosahedral.zarr"
   result = CliRunner().invoke(make_icosahedral_mesh, [str(config), str(output)])
   assert result.exit_code != 0 and "Invalid configuration" in result.output
   assert not output.exists()

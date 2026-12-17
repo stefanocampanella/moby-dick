@@ -4,8 +4,8 @@
 # Settings of moby-dick graph-statistics (mobydick.graph_statistics.GraphStatisticsConfig): the graphs of the model of
 # configs/training/production_run.toml (50 km mesh, 16 message passing steps). Paths are relative
 # to the data directory (moby-dick --data-dir), as in the training and mesh configs.
-# The graph file of the model (moby-dick make-ocean-mesh): grid, meshes and graphs.
-graph = "geometry/uniform_50km.nc"
+# The graph store of the model (moby-dick make-ocean-mesh): grid, meshes and graphs.
+graph = "geometry/uniform_50km.zarr"
 # Message passing steps on each mesh, finest first: one mesh, or a hierarchy (a V-cycle with these steps on each mesh
 # on the way down; each decoder adds the coarser mesh's result to the finer mesh's state on the way up).
 message_passing_steps = [16]

@@ -27,7 +27,7 @@ import seamsh
 
 from mobydick.geometry.gis import CRSRegistry
 from mobydick.geometry.grid import Grid
-from mobydick.graphs.graph_file import write_graphs
+from mobydick.graphs.graph_store import write_graphs
 from mobydick.graphs.mesh import (
   MeshData,
   MeshGraph,
@@ -145,7 +145,7 @@ def mesh_level(
 
 
 def write_msh(configs: MeshGenerationConfig, mesh: MeshData, path: pathlib.Path) -> None:
-  """Write the triangles of `mesh` and their nodes, as in the graph file (node tags are vertex indices + 1), to `path`
+  """Write the triangles of `mesh` and their nodes, as in the graph store (node tags are vertex indices + 1), to `path`
   in gmsh's format, with the license and description: one discrete surface per piece of the mesh, largest first (gmsh
   colours each surface on its own), without the geometry seamsh meshed (the coastline's curves and points, among them
   B-spline control points off the mesh, which gmsh would draw)."""
@@ -176,11 +176,16 @@ def write_msh(configs: MeshGenerationConfig, mesh: MeshData, path: pathlib.Path)
 
 
 def write_ocean_mesh(
-  configs: MeshGenerationConfig, grid: Grid, output_path: pathlib.Path, msh_path: pathlib.Path | None = None
+  configs: MeshGenerationConfig,
+  grid: Grid,
+  output_path: pathlib.Path,
+  msh_path: pathlib.Path | None = None,
+  *,
+  overwrite: bool = False,
 ) -> None:
   """Mesh the domain with seamsh and gmsh, one mesh or each level of a hierarchy (finest first), and write the meshes
   with their size fields (and their minimum, the mesh size) at the nodes, the grid and the graphs of the model on them
-  to a graph file (`mobydick.graphs.graph_file`); with `msh_path`, also each mesh alone in gmsh's format (`msh_paths`)."""
+  to a graph store (`mobydick.graphs.graph_store`, replaced with overwrite); with `msh_path`, also each mesh alone in gmsh's format (`msh_paths`)."""
   # Progress bars only on a terminal, not in batch logs.
   seamsh.show_progress(sys.stderr.isatty())
   # gmsh needs to be initialized before most seamsh functions can be used.
@@ -211,7 +216,7 @@ def write_ocean_mesh(
   if any(coarser >= finer for finer, coarser in itertools.pairwise(counts)):
     listed = ", ".join(f"{count:,}" for count in counts)
     raise LevelOrderError(f"The levels must be given finest first; they have {listed} vertices")
-  write_graphs(output_path, meshes, grid, configs.graph, size_fields)
+  write_graphs(output_path, meshes, grid, configs.graph, size_fields, overwrite=overwrite)
   for mesh, path in zip(meshes, paths, strict=True):
     if path is not None:
       write_msh(configs, mesh, path)

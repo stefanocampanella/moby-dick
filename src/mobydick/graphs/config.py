@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Validated settings of the graphs of a model: how the mesh commands build them (the `[graph]` table of the mesh
-configs), the settings of moby-dick make-icosahedral-mesh, and the graph file a training config reads."""
+configs), the settings of moby-dick make-icosahedral-mesh, and the graph store a training config reads."""
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat
 
@@ -21,7 +21,7 @@ from mobydick.config import DataPath
 
 
 class GraphConfig(BaseModel):
-  """The grid of the model and its graphs to and from the meshes, written to the graph file with them
+  """The grid of the model and its graphs to and from the meshes, written to the graph store with them
   (`mobydick.graphs.model_graphs`)."""
 
   model_config = ConfigDict(extra="forbid")
@@ -47,7 +47,7 @@ class GraphConfig(BaseModel):
 
 class IcosahedralMeshConfig(BaseModel):
   """Settings of moby-dick make-icosahedral-mesh: the icosahedral multi-mesh refined `splits` times, written with the
-  grid and the graphs of `graph` to a graph file."""
+  grid and the graphs of `graph` to a graph store."""
 
   model_config = ConfigDict(extra="forbid")
 
@@ -57,10 +57,10 @@ class IcosahedralMeshConfig(BaseModel):
   graph: GraphConfig
 
 
-class GraphFileConfig(BaseModel):
+class GraphStoreConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   path: DataPath = Field(
-    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs. Relative to the data "
+    description="Graph store of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs. Relative to the data "
     "directory (moby-dick --data-dir) unless absolute"
   )

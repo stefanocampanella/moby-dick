@@ -2177,3 +2177,25 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   directory of the old model writable; the check before training looked only at the model directory (writing an
   `.npz` in place needed no more), so a run could train for hours and fail to save. `check_writable_paths` now checks
   them all.
+
+## 2026-12-17 10:10: graph stores and saved models in Zarr v3
+
+- Maintainer's request: one cloud-optimized format for every piece of information; decided: the graph file becomes a
+  "graph store", saved models are written with plain zarr-python (no Orbax), Blosc-zstd with shuffle, directories
+  only (no ZipStore). Training checkpoints stay Orbax (internal: async saves, preemption, multi-host).
+- `mobydick.graphs.graph_store` (was `graph_file`): the same groups, variables and attributes in a Zarr v3 directory
+  with consolidated metadata, every array one chunk; `--overwrite` of the mesh commands replaces only a graph store
+  (`check_output`), as writing deletes the output directory; `GraphStoreConfig`; h5netcdf leaves the dependencies.
+  `make-ocean-mesh uniform_200km` (laptop, 26 s, 2.5 GB): store identical to the NetCDF graph file of 16 Dec, 14 MB in
+  33 files; the 50 km graph file converted: 28.3 MB against 28.6 MB, read in 0.08 s against 0.28 s.
+- Saved model: root attribute `settings` (`SavedModelSettings`), parameters as `params/<Haiku module path>/<name>`
+  (parameter names have no `/`, so the module path is the rest); process 0 writes host copies (one replica of the
+  replicated arrays) into a temporary sibling directory, renamed when complete, after deleting the old model (a link is
+  unlinked, its target kept); every process checks the output first, so none waits at the barrier for a failed one.
+- Shipped configs, `mesh_study.sh` (stores are directories: `-d`), JUBE, bats and tests use `.zarr`. Existing graph
+  files are not read: regenerate them (needed anyway for the 16 Dec configs) or convert with
+  `xr.open_datatree(nc).to_zarr(...)`.
+- `/code-review high` of the branch: (1) without `--overwrite`, a slow process could find the model process 0 had
+  just written and raise "exists" while process 0 waited at the barrier: a barrier now follows the check; (2) the old
+  model was deleted before the new one took its place, so a failure or a kill in between left part of it: the old
+  model is now renamed aside, put back if the rename of the new one fails, and deleted last (`_move_into_place`).

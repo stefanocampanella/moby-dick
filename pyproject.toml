@@ -23,8 +23,6 @@ dependencies = [
     "gdal[numpy] == 3.13.3 ; sys_platform == 'darwin'",
     "grain >= 0.2.16",
     "graphviz >= 0.21",
-    # Graph files: NetCDF-4 groups (mobydick.graphs.graph_file), read and written with xarray.
-    "h5netcdf",
     "humanize",
     "ipywidgets",
     # Should be kept it in sync with the version used in NVIDIA container

@@ -59,7 +59,7 @@
 * Long-range edges on the ocean mesh: merge a hierarchy of coarser ocean meshes into the 50 km processor, as the
   icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over 50 km × 16 (8 Nov 2026) while losing
   10-31 % on the other targets for lack of ocean resolution. **HIGH PRIORITY**
-* Since 16 Dec 2026 the uniform mesh configs use a 20 km coastline (CLAUDE.md, Meshes): regenerate the graph files on
+* Since 16 Dec 2026 the uniform mesh configs use a 20 km coastline (CLAUDE.md, Meshes): regenerate the graph stores on
   JUPITER, check the GPU memory of `production_run.toml` on the new `uniform_50km` (234,287 vertices, +29 %; memfit)
   and rerun the JUBE baseline before comparing step times or losses with earlier runs. **HIGH PRIORITY**
 * Parked (16 Dec 2026): drop encoder edges that cross land, so that a node does not see across an isthmus, peninsula

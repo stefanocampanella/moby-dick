@@ -27,14 +27,14 @@ PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" /
 
 def test_shipped_training_configs_are_valid(data_dir):
   """The training configs validate and read, in the data directory, the store and tendency_std bound by
-  scripts/train.sh and a graph file of the geometry directory (which holds the grid mask: scripts/train.sh binds no
+  scripts/train.sh and a graph store of the geometry directory (which holds the grid mask: scripts/train.sh binds no
   mask)."""
   for path in PRODUCTION_CONFIG.parent.glob("*.toml"):
     configs = read_configs(path, schema=TrainingConfig)
     assert configs.dataset.path == str(data_dir / "dataset") and configs.tendency_std.path == str(
       data_dir / "tendency_std"
     )
-    assert configs.graph.path.startswith(str(data_dir / "geometry")) and configs.graph.path.endswith(".nc")
+    assert configs.graph.path.startswith(str(data_dir / "geometry")) and configs.graph.path.endswith(".zarr")
 
 
 @pytest.mark.parametrize("section", ["climatology", "anomaly_std"])

@@ -14,7 +14,7 @@
 # limitations under the License.
 """Statistics of the graphs of a model on a grid and a hierarchy of meshes (`moby-dick graph-statistics`).
 
-A model on N meshes (mesh 0 the finest; today's models have N = 1) has 3N graphs, read from its graph file
+A model on N meshes (mesh 0 the finest; today's models have N = 1) has 3N graphs, read from its graph store
 (`mobydick.graphs.model_graphs`, written by the mesh commands):
 - encoders: grid -> mesh 0 and mesh i-1 -> mesh i;
 - processors: the edges of each mesh;

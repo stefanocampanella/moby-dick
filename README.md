@@ -39,7 +39,7 @@ A training config selects one with `[model] architecture` (`mobydick.models.MODE
 - the **processor** passes messages between mesh vertices for `gnn_msg_steps` steps;
 - the **decoder** interpolates back to the ocean grid points from the vertices of their closest triangles.
 
-The model reads these graphs from a graph file written with the mesh: the grid and its ocean mask, the mesh, and the
+The model reads these graphs from a graph store written with the mesh: the grid and its ocean mask, the mesh, and the
 encoder, processor and decoder edges, so training and analysis run on the same graphs and build none of their own.
 
 It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
@@ -98,20 +98,21 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick download DATASET CLIMATOLOGY ANOMALY_STD OUTPUT --config configs/download/zarr_v3_lexi.toml` | standardize the raw dataset into a local Zarr store (local or S3 inputs) |
 | `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the ocean mask of the grid, for the mesh commands |
 | `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
-| `moby-dick make-ocean-mesh CONFIG OUTPUT.nc [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a NetCDF-4 graph file |
-| `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | the same for the icosahedral multi-mesh (experimental) |
-| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one graph file, with the graphs between levels |
-| `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph file (`configs/analysis/`) |
+| `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
+| `moby-dick make-icosahedral-mesh CONFIG OUTPUT.zarr` | the same for the icosahedral multi-mesh (experimental) |
+| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
+| `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph store (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to the directory `OUTPUT` |
 
-Paths of inputs in the TOML files (the dataset, tendency_std, graph files, the mask, the coastline, the bathymetry)
+Paths of inputs in the TOML files (the dataset, tendency_std, graph stores, the mask, the coastline, the bathymetry)
 are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
-`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.nc`; absolute paths and URLs are used
+`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.zarr`; absolute paths and URLs are used
 as they are. Paths given as arguments (settings files, outputs) are relative to the current directory.
 
-A saved model is an Orbax directory: the parameters (item `params`) and, as JSON (item `settings`), the settings of
-the model, the task at the depth levels it was trained on, its description and license
-(`mobydick.training.saved_model.load_model`). Running it also needs its graph file and tendency_std.
+A saved model is a Zarr directory, like the data and the graph stores: the parameters (group `params`, one array per
+parameter of each Haiku module) and, as JSON attributes of the root group (`settings`), the settings of the model, the
+task at the depth levels it was trained on, its description and license
+(`mobydick.training.saved_model.load_model`). Running it also needs its graph store and tendency_std.
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
 reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
@@ -146,7 +147,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | `mobydick.cli` | the `moby-dick` command group; each command is imported only when it runs |
 | `mobydick.config`, `mobydick.task` | reading TOML settings; the variables and levels of a task |
 | `mobydick.geometry` | coordinate systems, barycentric coordinates, the grid and its mask |
-| `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph files |
+| `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph stores |
 | `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
 | `mobydick.graph_statistics` | statistics of the graphs of a model |
 | `mobydick.data` | the standardized anomaly stores (download) and the training samples (Grain pipeline) |

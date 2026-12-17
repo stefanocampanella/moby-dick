@@ -162,10 +162,10 @@ def test_settings_reject_unknown_keys(path):
     assert cls.model_config.get("extra") == expected, f"{cls.__qualname__}: extra={cls.model_config.get('extra')!r}"
 
 
-@pytest.mark.parametrize("module", ["mobydick.cli", "mobydick.meshing.config", "mobydick.graphs.graph_file"])
+@pytest.mark.parametrize("module", ["mobydick.cli", "mobydick.meshing.config", "mobydick.graphs.graph_store"])
 def test_light_modules_load_no_jax(module):
-  """The command line (before a command runs), the mesh settings and the graph files load no JAX, Grain or Orbax:
-  `moby-dick --help` and the mesh commands start fast, and the graph files can be read without the training stack.
+  """The command line (before a command runs), the mesh settings and the graph stores load no JAX, Grain or Orbax:
+  `moby-dick --help` and the mesh commands start fast, and the graph stores can be read without the training stack.
   Checked in a fresh interpreter, as this one has loaded everything."""
   code = (
     f"import sys, {module}; "

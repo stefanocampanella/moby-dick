@@ -54,7 +54,7 @@ def test_loss_masks(training_configs, tendency_std_path, mask_path):
 
 
 def test_varying_targets_outside_the_grid_mask_are_counted(training_configs, tendency_std_path, mask_path):
-  """Training warns about grid points with varying targets outside the graph file's mask (a file made with another
+  """Training warns about grid points with varying targets outside the graph store's mask (a file made with another
   mask): with the mask of the data there are none; marking an ocean point as land counts it, once for all targets and
   levels."""
   source = SourceConfig(path=tendency_std_path)

@@ -26,7 +26,7 @@ import xarray as xr
 from jax import checkpoint_policies as cp
 
 from mobydick.data.source import InputsTargetsForcings
-from mobydick.graphs.graph_file import read_graph_file
+from mobydick.graphs.graph_store import read_graph_store
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.models import MODELS
 from mobydick.predictors.base import Predictor
@@ -48,9 +48,9 @@ JAXLossAndDiagnostics = tuple[jax.Array, Mapping[str, jax.Array]]
 
 
 def get_graphs(configs: TrainingConfig) -> ModelGraphs:
-  """The grid, meshes and graphs of the model, from the graph file of `[graph] path`."""
+  """The grid, meshes and graphs of the model, from the graph store of `[graph] path`."""
   logger.info(f"Reading the graphs from {configs.graph.path}")
-  return read_graph_file(configs.graph.path)
+  return read_graph_store(configs.graph.path)
 
 
 def get_policy(configs: TrainingConfig) -> Callable:

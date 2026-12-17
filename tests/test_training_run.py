@@ -33,7 +33,7 @@ from click.testing import CliRunner
 from mobydick.data.commands import compute_tendency_std
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral, model_graphs
-from mobydick.graphs.graph_file import write_graph_file
+from mobydick.graphs.graph_store import write_graph_store
 from mobydick.training.saved_model import load_model
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
@@ -70,7 +70,7 @@ def _set(text: str, pattern: str, replacement: str) -> str:
 @pytest.fixture(scope="module")
 def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   """The tiny training config, its inputs in a data directory at the paths of the shipped configs (synthetic store,
-  tendency_std, a graph file of the icosahedral mesh on the grid of the synthetic mask), and the output paths."""
+  tendency_std, a graph store of the icosahedral mesh on the grid of the synthetic mask), and the output paths."""
   root = tmp_path_factory.mktemp("training")
   data = root / "data"
   (data / "geometry").mkdir(parents=True)
@@ -78,8 +78,8 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   tendency_std = data / "tendency_std"
   result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(tendency_std), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  graph = data / "geometry" / "uniform_50km.nc"
-  write_graph_file(graph, model_graphs.build([icosahedral.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))
+  graph = data / "geometry" / "uniform_50km.zarr"
+  write_graph_store(graph, model_graphs.build([icosahedral.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))
 
   text = PRODUCTION_CONFIG.read_text()
   for pattern, replacement in (
@@ -90,7 +90,7 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
     (r"^latent_size = \d+", "latent_size = 8"),
     (r"^gnn_msg_steps = \d+", "gnn_msg_steps = 2"),
     (
-      r"^\[model.per_variable_weights\].*?(?=^# Graph file)",
+      r"^\[model.per_variable_weights\].*?(?=^# Graph store)",
       "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n",
     ),
     (r"^io_threads = \d+", "io_threads = 2"),
@@ -150,7 +150,7 @@ def test_train_and_continue(setup):
   assert first.returncode == 0, first.stderr[-5000:]
   log = first.stderr
   assert "Using a JAX mesh with 4 devices" in log
-  assert "outside the mask" not in log  # The graph file has the mask of the data.
+  assert "outside the mask" not in log  # The graph store has the mask of the data.
   assert len(re.findall(r"Step \d+ timings", log)) == TRAINING_STEPS // 2
   losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", log)]
   assert len(losses) == 1 and np.isfinite(losses).all()

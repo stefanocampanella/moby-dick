@@ -25,7 +25,7 @@ from mobydick.config import read_configs
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral
 from mobydick.graphs.config import IcosahedralMeshConfig
-from mobydick.graphs.graph_file import write_graphs
+from mobydick.graphs.graph_store import check_output, write_graphs
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +39,11 @@ logger = logging.getLogger(__name__)
 @click.argument(
   "output_path",
   required=True,
-  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True),
+  type=click.Path(path_type=pathlib.Path, file_okay=False, writable=True),
 )
 @click.option(
   "--overwrite/--no-overwrite",
-  help="Whether to overwrite existing outputs",
+  help="Whether to replace an existing graph store",
   default=False,
   is_flag=True,
 )
@@ -55,15 +55,17 @@ def make_icosahedral_mesh(
   log_level: str = "info",
 ):
   """Write the icosahedral multi-mesh of CONFIG_PATH (experimental), on the WGS84 ellipsoid, with the grid of its mask
-  and the graphs between them, to OUTPUT_PATH, a graph file (NetCDF-4, e.g. .nc).
+  and the graphs between them, to OUTPUT_PATH, a graph store (a Zarr directory, e.g. .zarr).
 
   The mesh has the finest triangles, the edges of all levels as the processor's edges and the mesh size (the longest
-  edge of the finest mesh); the file can be used as the graphs of a training configuration.
+  edge of the finest mesh); the store can be used as the graphs of a training configuration.
   """
   options.configure_logging(log_level)
   configs = read_configs(config_path, schema=IcosahedralMeshConfig)
-  if output_path.exists() and not overwrite:
-    raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
+  try:
+    check_output(output_path, overwrite)
+  except FileExistsError as error:
+    raise click.ClickException(str(error)) from error
   logger.info(f"Using settings: {configs!r}")
   logger.info(f"Reading the mask {configs.graph.mask}")
   grid = get_grid(configs.graph.mask)
@@ -72,4 +74,4 @@ def make_icosahedral_mesh(
     description=[configs.description] if configs.description else None,
     license=[configs.license] if configs.license else None,
   )
-  write_graphs(output_path, [mesh_data], grid, configs.graph)
+  write_graphs(output_path, [mesh_data], grid, configs.graph, overwrite=overwrite)

@@ -99,7 +99,7 @@ ALL_SURFACE_VARS = (
 class Leviathan(hk.Module, base.Predictor):
   """Leviathan predictor: an encoder-processor-decoder graph neural network derived from GraphCast.
 
-  The model works on the graphs of a graph file (`mobydick.graphs.graph_file`, one mesh), with:
+  The model works on the graphs of a graph store (`mobydick.graphs.graph_store`, one mesh), with:
   * Mesh nodes: nodes for the vertices of the mesh.
   * Grid nodes: nodes for the unmasked points of the grid (masked points predict zero).
   * Nodes: When referring to just "nodes", this means the joint set of
@@ -242,7 +242,7 @@ class Leviathan(hk.Module, base.Predictor):
     }
 
     # Grid nodes are the unmasked grid points, row-major (indices into the flattened grid); mesh nodes the vertices of
-    # the mesh. The graphs are those of the graph file, with the structural features of their nodes and edges.
+    # the mesh. The graphs are those of the graph store, with the structural features of their nodes and edges.
     grid = self._graphs.grid
     self._grid_shape = (len(grid.lat), len(grid.lon))
     self._grid_node_indices = self._graphs.grid_points

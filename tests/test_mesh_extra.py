@@ -33,7 +33,7 @@ CORE_MODULES = (
   "mobydick.graph_statistics.commands",
   "mobydick.graphs.commands",
   "mobydick.graphs.model_graphs",
-  "mobydick.graphs.graph_file",
+  "mobydick.graphs.graph_store",
   "mobydick.data.download",
   "mobydick.leviathan.model",
 )
@@ -60,7 +60,7 @@ from mobydick.cli import cli
 runner = CliRunner()
 listed = runner.invoke(cli, ["--help"])
 assert listed.exit_code == 0 and "needs the mesh extra" in listed.output, listed.output
-failed = runner.invoke(cli, ["make-ocean-mesh", "config.toml", "mesh.nc"])
+failed = runner.invoke(cli, ["make-ocean-mesh", "config.toml", "mesh.zarr"])
 assert failed.exit_code == 1 and 'pip install "moby-dick[mesh]"' in failed.output, failed.output
 assert runner.invoke(cli, ["make-icosahedral-mesh", "--help"]).exit_code == 0
 """
@@ -78,7 +78,7 @@ from mobydick.cli import cli
 runner = CliRunner()
 listed = runner.invoke(cli, ["--help"])
 assert listed.exit_code == 0 and "make-ocean-mesh" in listed.output, listed.output
-failed = runner.invoke(cli, ["make-ocean-mesh", "config.toml", "mesh.nc"])
+failed = runner.invoke(cli, ["make-ocean-mesh", "config.toml", "mesh.zarr"])
 assert failed.exit_code == 1 and "libGLU" in failed.output, failed.output
 """
   environment = {**ENVIRONMENT, "PYTHONPATH": os.pathsep.join([str(tmp_path), *sys.path])}

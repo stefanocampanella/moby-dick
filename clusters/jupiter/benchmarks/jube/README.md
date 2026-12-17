@@ -154,4 +154,4 @@ The training configuration is `configs/training/production_run.toml` with the me
 `checkpoints.save_interval_steps` overridden, so the benchmark follows changes to the model configuration.
 Jobs run `scripts/train.sh` with `--config-dir`, `--output-dir`, `--train-dir` and `--tb-dir` in the
 workpackage directory. It binds SquashFS images and zarr directories
-alike: both launchers accept either source type through `DATASET` and `TENDENCY_STD` (the mask is in the graph file).
+alike: both launchers accept either source type through `DATASET` and `TENDENCY_STD` (the mask is in the graph store).

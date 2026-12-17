@@ -50,7 +50,7 @@ from mobydick.graph_statistics import (
   structure,
 )
 from mobydick.graphs import icosahedral, model_graphs
-from mobydick.graphs.graph_file import write_graph_file
+from mobydick.graphs.graph_store import write_graph_store
 from mobydick.graphs.mesh import (
   MeshGraph,
   boundary_vertices,
@@ -118,18 +118,20 @@ def _reach_matrix(built: list[graphs.Graph], steps: list[int]) -> np.ndarray:
 
 
 def _config(steps: list[int], **settings) -> config.GraphStatisticsConfig:
-  """Settings for `commands.compute` on graphs already built (the graph file is not opened)."""
-  return config.GraphStatisticsConfig.model_validate({"graph": "/graph.nc", "message_passing_steps": steps, **settings})
+  """Settings for `commands.compute` on graphs already built (the graph store is not opened)."""
+  return config.GraphStatisticsConfig.model_validate(
+    {"graph": "/graph.zarr", "message_passing_steps": steps, **settings}
+  )
 
 
 def _built(meshes, grid: Grid, radius_query_fraction: float = 0.6) -> list[graphs.Graph]:
-  """The graphs of a model on `grid` and `meshes`, as graph-statistics reads them from a graph file."""
+  """The graphs of a model on `grid` and `meshes`, as graph-statistics reads them from a graph store."""
   return graphs.graph_list(model_graphs.build(meshes, grid, radius_query_fraction, 1.5))
 
 
 @pytest.mark.parametrize("offset", [0.0, 1.0 / 12.0], ids=["dyadic", "twelfth"])
 def test_graphs_equal_the_models(tiny_model, offset):
-  """The statistics describe the graphs the model trains on: from the same graphs (of a graph file), the encoder,
+  """The statistics describe the graphs the model trains on: from the same graphs (of a graph store), the encoder,
   processor and decoder of the statistics are the edge sets of Leviathan's typed graphs, with the unmasked points as
   grid nodes; also on a grid shifted by 1/12°, whose coordinates are not exact in float32."""
   grid = _grid()
@@ -465,13 +467,13 @@ def test_positions_name_their_hemispheres():
 
 
 def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, write_config):
-  """moby-dick graph-statistics reads a graph file, prints the summary tables to stdout and, with --json, writes every
+  """moby-dick graph-statistics reads a graph store, prints the summary tables to stdout and, with --json, writes every
   quantity with a description; the icosahedral mesh covers every unmasked point of the synthetic grid in the encoder and
   the decoder. Without --json no file is written; an existing JSON file is kept, and settings with steps for another
   number of meshes are refused."""
-  graph_path = tmp_path / "graphs.nc"
+  graph_path = tmp_path / "graphs.zarr"
   grid = get_grid(mask_path)
-  write_graph_file(graph_path, model_graphs.build([icosahedral.get_multi_mesh_data(2)], grid, 0.6, 1.5))
+  write_graph_store(graph_path, model_graphs.build([icosahedral.get_multi_mesh_data(2)], grid, 0.6, 1.5))
   config_path = write_config(
     {
       "graph": str(graph_path),
@@ -778,7 +780,7 @@ def test_regions_file_is_validated(tmp_path, write_config):
   computation."""
   square = [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]]
   settings = write_config(
-    {"graph": "/g.nc", "message_passing_steps": [1], "basin_connections": [{"basin": "a", "ocean": "b"}]}
+    {"graph": "/g.zarr", "message_passing_steps": [1], "basin_connections": [{"basin": "a", "ocean": "b"}]}
   )
   both = write_config({"regions": [{"name": "a", "polygons": square}, {"name": "b", "polygons": square}]}, "r.toml")
   config_read, regions_read = commands.read_settings(settings, both)
@@ -862,5 +864,5 @@ def test_shipped_settings_are_valid(data_dir):
   file is in the data directory."""
   directory = pathlib.Path(__file__).parents[1] / "configs" / "analysis"
   settings, regions_read = commands.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
-  assert settings.message_passing_steps == [16] and settings.graph == str(data_dir / "geometry/uniform_50km.nc")
+  assert settings.message_passing_steps == [16] and settings.graph == str(data_dir / "geometry/uniform_50km.zarr")
   assert len(settings.basin_connections) == 11 and len(regions_read.regions) == 18
