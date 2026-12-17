@@ -6,8 +6,9 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/download.sh DATASET CLIMATOLOGY ANOMALY_STD OUTPUT [--config FILE] [--overwrite] [--log-level LEVEL]
-       scripts/download.sh --mask DATASET OUTPUT [--config FILE] [--overwrite] [--log-level LEVEL]
+Usage: scripts/download.sh DATASET STATISTICS OUTPUT [--config FILE] [--dataset-ref REF] [--statistics-ref REF]
+                           [--overwrite] [--log-level LEVEL]
+       scripts/download.sh --mask DATASET OUTPUT [--config FILE] [--dataset-ref REF] [--overwrite] [--log-level LEVEL]
        scripts/download.sh --tendency-std STANDARDIZED OUTPUT [--config FILE] [--overwrite] [--log-level LEVEL]
 
 Write the standardized anomalies of DATASET to the local Zarr store OUTPUT with `moby-dick download` in Apptainer,
@@ -15,8 +16,8 @@ or, with --mask, its mask at one depth level with `moby-dick download-mask`, or,
 standard deviation of the one-step differences of a standardized store (STANDARDIZED, written by `moby-dick
 download`) with `moby-dick compute-tendency-std`, using the inherited environment (APPTAINER_IMAGE, default
 PROJECT_DIR/moby-dick.sif; APPTAINERENV_*).
-DATASET, CLIMATOLOGY, ANOMALY_STD and STANDARDIZED are local paths or URLs (e.g. s3://bucket/path). S3 credentials come from the
-environment, e.g. AWS_PROFILE, or FSSPEC_S3_ANON=true for anonymous access.
+DATASET and STATISTICS are Icechunk repositories, local paths or s3://bucket/prefix (read anonymously), at the
+branch, tag or snapshot of --dataset-ref and --statistics-ref (default main); STANDARDIZED is a local path.
 Settings are read from --config, see configs/download: Zarr format, shards, compression and threads of the
 anomalies (zarr_*.toml); mask variable and level (mask.toml); variables, chunks and attributes of the tendency
 statistics (tendency_std.toml).
@@ -34,7 +35,7 @@ if [[ ${1:-} == --help ]]; then
     exit 0
 fi
 COMMAND=download
-MIN_ARGS=4
+MIN_ARGS=3
 case "${1:-}" in
     --mask)
         COMMAND=download-mask
@@ -52,9 +53,6 @@ esac
 PROJECT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 APPTAINER_IMAGE=${APPTAINER_IMAGE:-$PROJECT_DIR/moby-dick.sif}
 [[ -f $APPTAINER_IMAGE && -r $APPTAINER_IMAGE ]] || fail "image is not readable: $APPTAINER_IMAGE"
-# AWS profiles may run a credential_process helper installed in ~/.local/bin.
-export APPTAINERENV_PREPEND_PATH=${APPTAINERENV_PREPEND_PATH:-$HOME/.local/bin}
-
 # python -m runs the package found first on the path (the sources of PYTHONPATH, if set), not the moby-dick command
 # installed in the image, which an image built from older sources would break.
 exec apptainer exec "$APPTAINER_IMAGE" python -m mobydick "$COMMAND" "$@"

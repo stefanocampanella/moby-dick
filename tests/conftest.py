@@ -110,16 +110,40 @@ def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset]:
   return dataset, climatology, anomaly_std
 
 
+def _write_repository(path: pathlib.Path, groups: dict[str | None, xr.Dataset], message: str = "inputs") -> str:
+  """Write datasets into the groups of a new local Icechunk repository (None: the root) in one commit; return its
+  snapshot id."""
+  import icechunk
+
+  repository = icechunk.Repository.create(icechunk.local_filesystem_storage(str(path)))
+  session = repository.writable_session("main")
+  for group, data in groups.items():
+    data.to_zarr(session.store, group=group, zarr_format=3, consolidated=False, mode="a" if group else "w")
+  return session.commit(message)
+
+
 @pytest.fixture(scope="session")
-def input_paths(inputs, tmp_path_factory) -> tuple[str, ...]:
-  """The inputs as local Zarr v2 stores with consolidated metadata."""
+def write_repository():
+  """Write datasets into the groups of a new local Icechunk repository; return the snapshot id."""
+  return _write_repository
+
+
+@pytest.fixture(scope="session")
+def input_paths(inputs, tmp_path_factory) -> tuple[str, str]:
+  """The inputs as local Icechunk repositories, as published: the dataset at the root of one, the climatology and
+  anomaly_std as groups of the statistics repository, one Zarr chunk per day and level."""
+
+  def per_day_and_level(data: xr.Dataset) -> xr.Dataset:
+    data = data.copy()
+    for values in data.data_vars.values():
+      values.encoding["chunks"] = tuple(1 if dim in ("time", "depth") else size for dim, size in values.sizes.items())
+    return data
+
+  dataset, climatology, anomaly_std = (per_day_and_level(data) for data in inputs)
   root = tmp_path_factory.mktemp("inputs")
-  paths = []
-  for name, data in zip(("dataset", "climatology", "anomaly_std"), inputs, strict=True):
-    path = root / name
-    data.to_zarr(path, zarr_format=2, consolidated=True)
-    paths.append(str(path))
-  return tuple(paths)
+  _write_repository(root / "dataset", {None: dataset})
+  _write_repository(root / "statistics", {"climatology": climatology, "anomaly_std": anomaly_std})
+  return str(root / "dataset"), str(root / "statistics")
 
 
 @pytest.fixture

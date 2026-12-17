@@ -95,7 +95,7 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 
 | Command | What it does |
 |---|---|
-| `moby-dick download DATASET CLIMATOLOGY ANOMALY_STD OUTPUT --config configs/download/zarr_v3_lexi.toml` | standardize the raw dataset into a local Zarr store (local or S3 inputs) |
+| `moby-dick download DATASET STATISTICS OUTPUT --config configs/download/zarr_v3_lexi.toml` | standardize the raw dataset into a local Zarr store (inputs: ARCO-OCEAN's Icechunk repositories, local or on S3, at a branch, tag or snapshot) |
 | `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the ocean mask of the grid, for the mesh commands |
 | `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |

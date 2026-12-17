@@ -131,8 +131,9 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
   submit from the worktree.
 - Standardized anomaly stores (preprocessing done once): `bash clusters/jupiter/slurm/download.slurm DATASET
-  CLIMATOLOGY ANOMALY_STD OUTPUT --config configs/download/{zarr_v2,zarr_v3_lexi,zarr_v3_colexi}.toml` on a login
-  node (S3 or local inputs), or the same with `sbatch` on a booster node (no internet: local inputs only); the mask
+  STATISTICS OUTPUT --config configs/download/{zarr_v2,zarr_v3_lexi,zarr_v3_colexi}.toml [--dataset-ref REF]
+  [--statistics-ref REF]` on a login node (S3 or local inputs), or the same with `sbatch` on a booster node (no
+  internet: local inputs only; since 17 Dec 2026 the inputs are Icechunk repositories, see "Inputs" below); the mask
   with `bash clusters/jupiter/slurm/download.slurm --mask DATASET OUTPUT --config configs/download/mask.toml`, the
   tendency statistics with `--tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml`. See
   "Standardized anomaly stores" below.
@@ -165,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (772 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (779 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -378,11 +379,28 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     - `graphcast_backup`;
     - `graphcast/data/dataset` (except `glorys12_static_res-0p0625_levels-10`, the bathymetry of the `bathymetry_*`
       and `lambrechts` mesh configs) and `graphcast/data/stats` (2025, 10 levels).
-- Inputs: local copies in `/e/fscratch/e-dev-2026d09-119/ogs-arco-ocean-50{,_climatology,_anomaly_std}`, or
-  `s3://ogs-arco-ocean/{datasets,climatology,anomaly_std}/res=0p25`.
-- Reading: all arrays with xarray-tensorstore (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`):
-  masks stay int8 (cast, not normalized); xarray still decodes `time` to datetime64 (no cftime). Metadata goes through
-  xarray/zarr-python/fsspec (s3fs, botocore), data through TensorStore kvstores.
+- Inputs (since 17 Dec 2026, ARCO-OCEAN v2): Icechunk repositories, `s3://ogs-arco-ocean/historical/res=<res>`
+  (the dataset, at the root) and `s3://ogs-arco-ocean/statistics/res=<res>` (groups `climatology`, `anomaly_std`,
+  `probability`; `DownloadConfig.climatology_group`, `anomaly_std_group`), `res` = `0p25`, `0p5` or `1p0`, read
+  anonymously in `s3_region` (a setting of `DownloadConfig` and `MaskDownloadConfig`, default
+  `eu-south-1`: the S3 client needs a region, and fails without one where the environment sets none), or local copies (an S3 prefix copied object by object is a local repository). Each
+  has one branch, `main`, and no tags on 17 Dec 2026; the repositories keep 2 versions. `--dataset-ref` and
+  `--statistics-ref` (default `main`) take a branch, a tag or a snapshot id; the outputs record `input_dataset`,
+  `input_statistics` and their `_snapshot` ids in their attributes (the mask too; tendency_std keeps those of its
+  store). `DownloadConfig.period` (inclusive dates) standardizes part of the record. Before then the inputs were the
+  v1 consolidated Zarr stores (`s3://ogs-arco-ocean/{datasets,climatology,anomaly_std}/res=0p25`, local copies in
+  `/e/fscratch/e-dev-2026d09-119/ogs-arco-ocean-50{,_climatology,_anomaly_std}` and `$PROJECT/data/arco-ocean`),
+  which the downloader no longer reads.
+- Reading: the inputs with zarr-python and Icechunk (`xr.open_zarr(session.store, group=..., consolidated=False,
+  mask_and_scale=False, chunks=None)`, lazily indexed, without Dask: `standardize` chunks them as written; with
+  `chunks={}` a Dask chunk is a Zarr chunk, one day and level in v2, and the v3 shards, which follow the Dask chunks,
+  would hold one level): masks stay integers (cast, not normalized), float masks (`seafrac`) are True where non-zero
+  and not NaN; `_FillValue` is dropped from the attributes of the undecoded variables (a NaN fill became the fill
+  value of the boolean mask store, so that every sea point read as missing); xarray decodes `time` to datetime64 (no
+  cftime). The standardized store (compute-tendency-std, a local path, training) with xarray-tensorstore
+  (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`). Until 17 Dec 2026 the inputs were read with
+  xarray-tensorstore too, metadata through fsspec. `period` and `reference_period` cannot both be set (the cap would
+  be taken over the period's days only; the cap goes in a later PR of the v2 stack).
 - Writing: `to_zarr(compute=False)` writes metadata and coordinates, then `dask.array.store` into TensorStore arrays
   (`zarr`/`zarr3` drivers, `lock=False`). Dask chunks are shards (8 timesteps with depth, 256 without); chunks are one
   timestep and level.
@@ -392,19 +410,20 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   disables partial reads"). Morton order (zarr-python writer only) was dropped: 2 h to write, no faster to read.
 - Leap years: `data.download.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
   `_handle_leap_years` gave Feb 26 and 27 the same day).
-- S3 credentials come from the environment, never from configs (profiles are user-specific): on JUPITER
-  `AWS_PROFILE=xarray-s3-writer` (a `credential_process` with `aws_signing_helper` in `~/.local/bin`, hence
-  `APPTAINERENV_PREPEND_PATH`), or `FSSPEC_S3_ANON=true`. The default profile is an expired `aws login` session
-  (`LoginRefreshRequired`). TensorStore cannot run a `credential_process` (it logs "Failed to open file ...
-  .aws/credentials" per request and reads anonymously), so `data.download.get_aws_credentials` resolves the keys with
-  botocore, exports them to `os.environ` and sets `aws_credentials: {type: environment}` (or `anonymous`), for S3
-  inputs only. Keys are not refreshed (12 h for this role).
+- S3 credentials: none for the inputs since 17 Dec 2026 (public, read anonymously). Until then they came from the
+  environment, never from configs (profiles are user-specific): on JUPITER `AWS_PROFILE=xarray-s3-writer` (a
+  `credential_process` with `aws_signing_helper` in `~/.local/bin`, which `scripts/download.sh` put on the
+  container's path), or `FSSPEC_S3_ANON=true`. The default profile is an expired `aws login` session
+  (`LoginRefreshRequired`). TensorStore cannot run a `credential_process`, so `get_aws_credentials` (removed with the
+  v1 inputs) resolved the keys with botocore and exported them. URLs in the training settings are still read through
+  fsspec (s3fs, with `botocore[crt]` for `aws login` sessions) or TensorStore's default credential chain.
 - TensorStore auth: `aws_credentials` is a context resource (`ts.Context({"aws_credentials": {"type": ...}})`, passed
   to `xarray_tensorstore.open_zarr(..., context=...)`); types `default` (environment → `~/.aws/credentials` profile →
   web identity → IMDS, then anonymous), `anonymous`, `environment`, `profile`, `imds`, `ecs`; no key fields in specs.
   Concurrency is set by the `data_copy_concurrency`, `file_io_concurrency` and `s3_request_concurrency` resources.
 - Dependencies added: `xarray-tensorstore`, `fsspec`, `s3fs >= 2026.9.0` (without the bound, pip falls back to s3fs
-  0.4), `botocore[crt]` (for `aws login` sessions).
+  0.4), `botocore[crt]` (for `aws login` sessions); `icechunk` (17 Dec 2026, 2.4.2 on the laptop: the inputs; the
+  image must be rebuilt).
 - Verification: `tests/` compares the downloader and the dataloader with a direct reference computation on synthetic
   data (`tests/conftest.py`); throwaway scripts compared real subsets (20 days around 29 Feb 2020, local and S3 inputs) and windows of the full stores (agreement
   within 1e-6).

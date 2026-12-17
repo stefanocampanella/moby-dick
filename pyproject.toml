@@ -24,6 +24,8 @@ dependencies = [
     "grain >= 0.2.16",
     "graphviz >= 0.21",
     "humanize",
+    # Inputs of moby-dick download: ARCO-OCEAN Icechunk repositories
+    "icechunk",
     "ipywidgets",
     # Should be kept it in sync with the version used in NVIDIA container
     "jax>=0.11",

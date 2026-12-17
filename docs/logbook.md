@@ -2236,3 +2236,37 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   the hierarchical processor, an interpolating (projection) decoder (replacing the long-term ICLR25 item: the graph
   stores hold the decoders' barycentric weights) and memory optimizations are high-priority Core items; the
   compilation time with more processes is low priority; the accumulated variables are consistent in ARCO-OCEAN v2.
+
+## 2026-12-17 16:51: ARCO-OCEAN v2 stack, PR A: Icechunk inputs
+
+- Maintainer's plan (17 Dec): move to ARCO-OCEAN v2 in a stack of PRs from `develop` (A Icechunk inputs, B v2
+  variables and `seafrac`, C forcing encodings, D periods and splits, E cell-geometry weights, F docs and notebooks),
+  each with its tests and docs; inputs from Icechunk only; laptop checks on small public subsets at 1°; a 1° smoke test
+  at the end. Decided for A: `--dataset-ref`/`--statistics-ref` default `main`, snapshot ids recorded; the statistics
+  groups are settings. Decided in passing: the equal-tolerance rule stays (the anomaly_std floor, not this rule,
+  prevents 0/0; the rule makes series constant within float32 rounding exactly 0, so that their tendency_std is 0).
+- `moby-dick download DATASET STATISTICS OUTPUT` and `download-mask` read Icechunk repositories (local, or
+  `s3://bucket/prefix` anonymously) with zarr-python through Dask, at a branch, tag or snapshot id;
+  the outputs record `input_dataset`, `input_statistics` and their `_snapshot` ids (tendency_std keeps those of its
+  store); `DownloadConfig.period` standardizes part of the record. `get_aws_credentials` and the credential-helper
+  path of `download.sh` are gone; the standardized store is still written and read with TensorStore.
+- The public repositories (17 Dec): `historical/res={0p25,0p5,1p0}` (dataset at the root) and
+  `statistics/res=...` (groups `climatology`, `anomaly_std`, `probability`), one branch `main`, no tags; at 1°
+  snapshots `V9FEYYEZJ3RTAQNDHXRG` and `V8B485SSDXG4DAH81WWG`.
+- Bug found on real data: read undecoded, v2's float arrays keep `_FillValue` (NaN) in their attributes, which became
+  `fill_value: true` of the boolean mask store, so every sea point read as missing (object dtype, 0 points).
+  `open_input` drops it; regression test with a float mask.
+- Check on the laptop (`data/arco_ocean_v2/`): five days at 1° (2020-02-27 to 03-02; `thetao` on 3 levels, `zos`,
+  `2t`, static fields) standardized and written in 48 s, equal to a direct NumPy computation (max difference 0); with
+  all 49 levels the floors (365 days of anomaly_std per level) did not finish in 15 min over the home connection.
+  `download-mask` at 1° with `seafrac` level 0: 45,328 sea points, as measured in the v2 review.
+- `/code-review high` of PR A (17:01), all fixed with a test that fails without the fix:
+  (1) the inputs were opened with Dask chunks of one day and level (v2's Zarr chunks), so the v3 shards, which follow
+  the Dask chunks, would have held one level, and the graph had ~50× more tasks: inputs are opened lazily without Dask
+  (`chunks=None`), as with xarray-tensorstore before; the test inputs now have one chunk per day and level;
+  (2) `period` with `reference_period` took the cap over the period's days only (NaN outside the reference period):
+  refused together; (3) compute-tendency-std lost the S3 credentials of a private standardized store with
+  `get_aws_credentials`: STANDARDIZED is now a local path (an existing directory); (4) anonymous S3 needs a region
+  (the laptop's check passed only through the environment: without an AWS config "A region must be set"):
+  `s3_region` setting, default `eu-south-1`; (5) float masks cast NaN to True: `fillna(0)` before the cast.
+  The 1° check and mask rerun with no AWS config or region in the environment: equal again, 45,328 sea points.

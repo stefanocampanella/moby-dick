@@ -83,11 +83,14 @@ def test_shipped_configs_are_valid(path):
     ({"masks": {"a_mask": ["x"], "b_mask": ["x"]}}, "more than one mask"),
     ({"masks": {"a_mask": ["b_mask"], "b_mask": ["x"]}}, "cannot mask each other"),
     ({"reference_period": ["2023-12-31", "1993-01-01"]}, "start before it ends"),
+    ({"period": ["2023-12-31", "1993-01-01"]}, "start before it ends"),
+    ({"period": ["2024-01-01", "2024-12-31"], "reference_period": ["1993-01-01", "2023-12-31"]}, "both be set"),
     ({"equal_tolerance": 0}, "greater than 0"),
   ],
 )
 def test_invalid_mask_and_tolerance_settings(settings, message):
-  """Overlapping masks, an inverted period and a zero tolerance are rejected."""
+  """Overlapping masks, inverted periods, a period with a reference period (whose cap would be taken over the
+  period's days only) and a zero tolerance are rejected."""
   with pytest.raises(pydantic.ValidationError, match=message):
     DownloadConfig.model_validate(settings)
 

@@ -12,16 +12,16 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the preprocessing commands (download.py): the climatology index, S3 credentials, the standardization
-rules, the store layouts written in Zarr v2 and v3, the CLIs, the mask, and tendency_std.
+"""Tests of the preprocessing commands (download.py): the climatology index, Icechunk inputs and their snapshots, the
+standardization rules, the store layouts written in Zarr v2 and v3, the CLIs, the mask, and tendency_std.
 
-Inputs are the synthetic dataset, climatology and anomaly_std of conftest.py; `reference` holds their standardized
-anomalies computed directly by the rules.
+Inputs are the synthetic dataset, climatology and anomaly_std of conftest.py, in local Icechunk repositories;
+`reference` holds their standardized anomalies computed directly by the rules.
 """
 
 import json
+import types
 
-import botocore.credentials
 import dask
 import numpy as np
 import pandas as pd
@@ -43,8 +43,13 @@ FORMATS = pytest.mark.parametrize("settings", [V2, V3_LEXI, V3_COLEXI], ids=["v2
 
 @pytest.fixture
 def opened_inputs(input_paths) -> tuple[xr.Dataset, ...]:
-  context = get_tensorstore_context(DownloadConfig().io_threads)
-  return tuple(download.open_input(path, context) for path in input_paths)
+  dataset_path, statistics_path = input_paths
+  statistics = download.read_session(statistics_path)
+  return (
+    download.open_input(download.read_session(dataset_path)),
+    download.open_input(statistics, "climatology"),
+    download.open_input(statistics, "anomaly_std"),
+  )
 
 
 def _write(opened_inputs, output_path, configs: DownloadConfig) -> xr.Dataset:
@@ -96,50 +101,52 @@ def _assert_equal_to_reference(written: xr.Dataset, reference: xr.Dataset):
   np.testing.assert_array_equal(written["time"].values, reference["time"].values)
 
 
-class TestAwsCredentials:
-  @pytest.fixture(autouse=True)
-  def environment(self, monkeypatch):
-    for name in ("FSSPEC_S3_ANON", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
-      monkeypatch.delenv(name, raising=False)
+class TestInputs:
+  @pytest.fixture(scope="class")
+  def versions(self, inputs, tmp_path_factory, write_repository) -> tuple[str, list[str]]:
+    """A dataset repository with two snapshots on main (zos + 1 in the second), a tag on the first and a branch."""
+    import icechunk
 
-  @staticmethod
-  def _botocore_returns(monkeypatch, credentials):
-    class Session:
-      def get_credentials(self):
-        return credentials
+    path = tmp_path_factory.mktemp("versions") / "dataset"
+    first = write_repository(path, {None: inputs[0]}, "first")
+    repository = icechunk.Repository.open(icechunk.local_filesystem_storage(str(path)))
+    session = repository.writable_session("main")
+    (inputs[0][["zos"]] + 1).to_zarr(session.store, zarr_format=3, consolidated=False, mode="a")
+    second = session.commit("second")
+    repository.create_tag("v1", first)
+    repository.create_branch("old", first)
+    return str(path), [first, second]
 
-    monkeypatch.setattr(download.botocore.session, "Session", Session)
+  @pytest.mark.parametrize(("ref", "version"), [("main", 1), ("v1", 0), ("old", 0), (None, 0)])
+  def test_read_session_resolves_branches_tags_and_snapshots(self, versions, inputs, ref, version):
+    """A ref is a branch, a tag or a snapshot id (None here: the first snapshot's id); the session is at it."""
+    path, snapshots = versions
+    session = download.read_session(path, snapshots[0] if ref is None else ref)
+    assert session.snapshot_id == snapshots[version]
+    zos = download.open_input(session)["zos"].values
+    np.testing.assert_array_equal(zos, inputs[0]["zos"].values + version)
 
-  @pytest.mark.parametrize("value", ["true", "True", "1"])
-  def test_anonymous_when_requested(self, monkeypatch, value):
-    """FSSPEC_S3_ANON selects anonymous access, without exporting keys."""
-    monkeypatch.setenv("FSSPEC_S3_ANON", value)
-    self._botocore_returns(monkeypatch, botocore.credentials.Credentials("key", "secret"))
-    assert download.get_aws_credentials() == {"type": "anonymous"}
-    assert "AWS_ACCESS_KEY_ID" not in download.os.environ
+  def test_unknown_ref_fails(self, versions):
+    """A ref that is no branch, tag or snapshot id fails."""
+    with pytest.raises(Exception, match="(?i)snapshot|ref|invalid|not found"):
+      download.read_session(versions[0], "nonexistent")
 
-  def test_anonymous_without_credentials(self, monkeypatch):
-    """Without credentials, S3 is read anonymously."""
-    self._botocore_returns(monkeypatch, None)
-    assert download.get_aws_credentials() == {"type": "anonymous"}
+  def test_s3_region(self, monkeypatch):
+    """S3 repositories are opened anonymously in the given region: the S3 client fails without one where the
+    environment sets none."""
+    import icechunk
 
-  def test_credentials_exported_to_the_environment(self, monkeypatch):
-    """Keys resolved by botocore are exported for TensorStore."""
-    self._botocore_returns(monkeypatch, botocore.credentials.Credentials("key", "secret", "token"))
-    assert download.get_aws_credentials() == {"type": "environment"}
-    environ = download.os.environ
-    assert (environ["AWS_ACCESS_KEY_ID"], environ["AWS_SECRET_ACCESS_KEY"], environ["AWS_SESSION_TOKEN"]) == (
-      "key",
-      "secret",
-      "token",
-    )
+    calls = []
+    repository = types.SimpleNamespace(list_branches=lambda: ["main"], readonly_session=lambda branch: branch)
+    monkeypatch.setattr(icechunk, "s3_storage", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(icechunk.Repository, "open", lambda storage: repository)
+    assert download.read_session("s3://bucket/some/prefix/", region="eu-south-1") == "main"
+    assert calls == [{"bucket": "bucket", "prefix": "some/prefix", "region": "eu-south-1", "anonymous": True}]
 
-  def test_stale_session_token_removed(self, monkeypatch):
-    """A session token of earlier credentials is removed when the new ones have none."""
-    monkeypatch.setenv("AWS_SESSION_TOKEN", "stale")
-    self._botocore_returns(monkeypatch, botocore.credentials.Credentials("key", "secret"))
-    assert download.get_aws_credentials() == {"type": "environment"}
-    assert "AWS_SESSION_TOKEN" not in download.os.environ
+  def test_only_local_paths_and_s3(self):
+    """Locations other than a local path or s3://bucket/prefix are rejected."""
+    with pytest.raises(ValueError, match="s3://bucket/prefix"):
+      download.read_session("gs://bucket/prefix")
 
 
 def test_open_input_keeps_masks_undecoded(opened_inputs, inputs):
@@ -147,7 +154,7 @@ def test_open_input_keeps_masks_undecoded(opened_inputs, inputs):
   dataset, _, _ = opened_inputs
   assert dataset["glorys_mask"].dtype == np.int8
   assert np.issubdtype(dataset["time"].dtype, np.datetime64)
-  np.testing.assert_array_equal(xarray_tensorstore.read(dataset["thetao"]).values, inputs[0]["thetao"].values)
+  np.testing.assert_array_equal(dataset["thetao"].values, inputs[0]["thetao"].values)
 
 
 class TestStandardize:
@@ -295,7 +302,10 @@ def test_write_v2_layout(opened_inputs, output_path, download_settings):
 
 @pytest.mark.parametrize(("settings", "filters"), [(V3_LEXI, []), (V3_COLEXI, ["transpose"])], ids=["lexi", "colexi"])
 def test_write_v3_layout(opened_inputs, output_path, download_settings, settings, filters):
-  """Zarr v3: shards of timesteps holding one chunk per timestep and level; transpose codec if colexicographic."""
+  """Zarr v3: shards of timesteps holding one chunk per timestep and level; transpose codec if colexicographic.
+
+  Shards hold every level although the inputs have one chunk per day and level (shards follow the Dask chunks, which
+  followed the input chunks when the inputs were opened with Dask)."""
   _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **settings}))
   metadata = json.loads((output_path / "zarr.json").read_text())["consolidated_metadata"]["metadata"]
   thetao, zos = metadata["thetao"], metadata["zos"]
@@ -332,13 +342,6 @@ def test_write_refuses_existing_output(opened_inputs, output_path, download_sett
 
 
 class TestCli:
-  @pytest.fixture(autouse=True)
-  def local_inputs_only(self, monkeypatch):
-    def fail():
-      raise AssertionError("S3 credentials resolved for local inputs")
-
-    monkeypatch.setattr(download, "get_aws_credentials", fail)
-
   @staticmethod
   def _run(input_paths, output_path, *options):
     return CliRunner().invoke(commands.download, [*input_paths, str(output_path), "--log-level", "warning", *options])
@@ -351,6 +354,43 @@ class TestCli:
     assert result.exit_code == 0, result.output
     written = xarray_tensorstore.open_zarr(str(output_path), consolidated=True)
     _assert_equal_to_reference(xarray_tensorstore.read(written).compute(), reference)
+
+  def test_snapshots_in_the_attributes(self, input_paths, output_path, download_settings, write_config):
+    """The store records the repositories and snapshots it was read from; tendency_std keeps them."""
+    dataset_path, statistics_path = input_paths
+    assert self._run(input_paths, output_path, "--config", str(write_config(download_settings))).exit_code == 0
+    attrs = xr.open_zarr(output_path).attrs
+    assert attrs["input_dataset"] == dataset_path
+    assert attrs["input_statistics"] == statistics_path
+    assert attrs["input_dataset_snapshot"] == download.read_session(dataset_path).snapshot_id
+    assert attrs["input_statistics_snapshot"] == download.read_session(statistics_path).snapshot_id
+    tendency_std = download.tendency_std(download.open_standardized(str(output_path), 2), TendencyStdConfig())
+    assert tendency_std.attrs["input_dataset_snapshot"] == attrs["input_dataset_snapshot"]
+
+  def test_refs(self, input_paths, output_path, download_settings, write_config):
+    """--dataset-ref and --statistics-ref select the versions read (a snapshot id here)."""
+    snapshots = [download.read_session(path).snapshot_id for path in input_paths]
+    config = ["--config", str(write_config(download_settings))]
+    result = self._run(
+      input_paths, output_path, *config, "--dataset-ref", snapshots[0], "--statistics-ref", snapshots[1]
+    )
+    assert result.exit_code == 0, result.output
+    assert xr.open_zarr(output_path).attrs["input_statistics_snapshot"] == snapshots[1]
+    result = self._run(input_paths, output_path, *config, "--overwrite", "--dataset-ref", "missing")
+    assert result.exit_code != 0
+
+  def test_period(self, input_paths, output_path, reference, download_settings, write_config):
+    """`period` selects the days written (inclusive); the values are those of the whole record."""
+    config_path = write_config({**download_settings, "period": ["2020-02-28", "2020-03-01"]})
+    assert self._run(input_paths, output_path, "--config", str(config_path)).exit_code == 0
+    written = xarray_tensorstore.read(xarray_tensorstore.open_zarr(str(output_path), consolidated=True)).compute()
+    expected = reference.sel(time=slice("2020-02-28", "2020-03-01"))
+    assert written.sizes["time"] == 3
+    _assert_equal_to_reference(written, expected)
+    config_path = write_config({**download_settings, "period": ["2030-01-01", "2030-01-02"]}, "empty.toml")
+    result = self._run(input_paths, output_path, "--config", str(config_path), "--overwrite")
+    assert result.exit_code != 0
+    assert "No timesteps" in str(result.exception)
 
   def test_download_without_masks_fails_on_missing_values(self, input_paths, output_path, write_config):
     """Without masks, the missing land values fail the download."""
@@ -411,7 +451,28 @@ class TestMask:
     np.testing.assert_array_equal(grid.mask, expected.transpose("lat", "lon").values)
     np.testing.assert_array_equal(grid.lat, expected["lat"].values)
     np.testing.assert_array_equal(grid.lon, expected["lon"].values)
-    assert "moby-dick download-mask" in xr.open_dataarray(mask_path, engine="zarr").attrs["history"]
+    attrs = xr.open_dataarray(mask_path, engine="zarr").attrs
+    assert "moby-dick download-mask" in attrs["history"]
+    assert attrs["input_dataset_snapshot"] == download.read_session(attrs["input_dataset"]).snapshot_id
+
+  def test_cli_float_mask_with_a_nan_fill(self, inputs, tmp_path, write_repository):
+    """A float sea fraction with a NaN fill (as ARCO-OCEAN v2's seafrac) gives a boolean mask of its positive points:
+    the fill of the source must not become the fill of the boolean store, which would read every True as missing, and
+    NaN (here on land) is not sea, although NaN casts to True."""
+    sea = inputs[0]["glorys_mask"].astype(bool)
+    seafrac = xr.where(sea, np.float32(0.5), np.float32(np.nan)).astype(np.float32)
+    dataset = xr.Dataset({"seafrac": seafrac})
+    dataset["seafrac"].encoding["_FillValue"] = np.float32(np.nan)
+    write_repository(tmp_path / "dataset", {None: dataset})
+    config_path = tmp_path / "mask.toml"
+    config_path.write_text('name = "seafrac"\n')
+    output = tmp_path / "mask"
+    arguments = [str(tmp_path / "dataset"), str(output), "--config", str(config_path), "--log-level", "warning"]
+    result = CliRunner().invoke(commands.download_mask, arguments)
+    assert result.exit_code == 0, result.output
+    mask = xr.open_dataarray(output, engine="zarr").load()
+    assert mask.dtype == bool
+    np.testing.assert_array_equal(mask.values, inputs[0]["glorys_mask"].isel(depth=0).values.astype(bool))
 
   def test_cli_requires_overwrite(self, input_paths, tmp_path):
     """The mask CLI refuses to replace an existing store without --overwrite."""
@@ -446,7 +507,7 @@ class TestTendencyStd:
 
   @pytest.fixture
   def standardized(self, standardized_path) -> xr.Dataset:
-    return download.open_input(standardized_path, get_tensorstore_context(2))
+    return download.open_standardized(standardized_path, 2)
 
   def test_matches_the_reference(self, standardized):
     """The standardization (or tendency_std) equals the direct computation of the rules."""
