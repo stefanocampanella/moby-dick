@@ -28,7 +28,7 @@ with the boolean product (OR of ANDs). One message passing step on a mesh is x <
 OR. The identity matters: P^L alone holds the walks of exactly L edges, but information also arrives over shorter
 paths and stays. By induction, (I + P)^L = I + P + P^2 + ... + P^L, i.e. (I + P)^L x marks the nodes within at most
 L hops: true for L = 1, and (I + P)^(L+1) x = (I + P)^L x OR P (I + P)^L x adds the neighbours of the nodes within L
-hops, which are the nodes within L + 1 hops. This is the OR of the powers of P that the comment of `graph_pruning.py`
+hops, which are the nodes within L + 1 hops. This is the OR of the powers of P that the comment of `mobydick.graphs.pruning`
 sums, computed one step at a time.
 
 The schedule (`schedule`) is a V-cycle, as in the planned hierarchical processor (mesh 0 the finest, L_i steps on
@@ -64,7 +64,7 @@ Forward or backward
 The two differ per node: encoders (radius query) and decoders (containing triangle) are not transposes of each
 other, and a grid node without encoder edges reaches no other node but is reached through the decoder. The mean
 out-degree and in-degree are equal (both are edges / nodes), so their sampled means estimate the same number. A node
-is on a path from the grid to the grid (the mask of `graph_pruning.py`) only if it is reached forward from some grid
+is on a path from the grid to the grid (the mask of `mobydick.graphs.pruning`) only if it is reached forward from some grid
 node and backward from some grid node: pruning needs both directions, statistics of one end need one.
 
 The horizon is the geodesic length of the squashed graph's edges, estimated from the sampled senders, each with at
@@ -76,8 +76,8 @@ Basins
 ------
 `basin_connectivity` measures how a semi-enclosed basin or inner sea (the Black Sea, the Gulf of California) is
 connected to the nearby ocean, two regions of grid nodes (`regions`). A column marking every node of a region
-propagates the union of their reaches, so the values are exact with one column per region and direction: the shares
-of basin nodes whose input reaches the ocean, of ocean nodes depending on the basin, and the reverse. The fewest steps
+propagates the union of their reaches, so the values are exact with one column per region: the shares of basin nodes
+whose input reaches the ocean, and of ocean nodes whose input reaches the basin. The fewest steps
 that connect them (`steps_to_connect`, the same steps on every mesh) come from a bisection over the steps: reach only
 grows with them.
 """
@@ -252,9 +252,6 @@ def squashed_statistics(
     "receivers_without_edges": described(
       "Sampled receivers reached by no other grid node", fraction(in_degree_array == 0)
     ),
-    "measured_edges": described(
-      "Edges whose geodesic length was computed (at most max_targets per sampled sender)", len(pairs)
-    ),
     "horizon_km": described(
       "Geodesic lengths of the edges (km) on the WGS84 ellipsoid, each sender's measured edges weighted by its "
       "out-degree / their number: the mean is the mean distance between two grid nodes linked by the squashed graph",
@@ -310,19 +307,17 @@ def basin_connectivity(
   operations: dict[str, Operation] | None = None,
 ) -> dict[str, Any]:
   """Connectivity of a basin and its nearby ocean (boolean masks over the grid nodes) in the squashed graph with
-  `steps[i]` message passing steps on mesh i: exact values, from the union of each region (one column each, forward
-  and backward), and the fewest steps that connect them in each direction. Nodes in both regions (polygons meeting
-  at a strait) count for the basin only: shared nodes would link the regions with no step at all."""
+  `steps[i]` message passing steps on mesh i: the shares of each region's nodes whose input reaches the other region
+  (exact, from the union of each region: one column each, backward), and the fewest steps that connect them in each
+  direction. Nodes in both regions (polygons meeting at a strait) count for the basin only: shared nodes would link
+  the regions with no step at all."""
   operations = operations or graph_operations(graphs)
-  shared = basin & ocean
-  ocean = ocean & ~shared
+  ocean = ocean & ~basin
   grid = next(g.sender_nodes for g in graphs if g.kind == "encoder")
   sizes = node_sizes(graphs)
   forward = schedule(graphs, steps, operations)
-  regions = np.column_stack([basin, ocean])
-  # Columns: from the basin, from the ocean; forward: the nodes they reach, backward: the nodes reaching them.
-  reached = propagate(forward, sizes, grid.name, regions)
-  reaching = propagate(forward, sizes, grid.name, regions, backward=True)
+  # Columns: the nodes whose input reaches the basin, the ocean.
+  reaching = propagate(forward, sizes, grid.name, np.column_stack([basin, ocean]), backward=True)
 
   def share(selected: np.ndarray, region: np.ndarray) -> dict[str, float]:
     return fraction(selected[region]) if region.any() else {"count": 0, "percent": float("nan")}
@@ -332,18 +327,11 @@ def basin_connectivity(
     "ocean": ocean_name,
     "basin_nodes": described("Grid nodes in the basin region", int(basin.sum())),
     "ocean_nodes": described("Grid nodes in the ocean region, without those of the basin", int(ocean.sum())),
-    "shared_nodes": described("Grid nodes in both regions, counted for the basin", int(shared.sum())),
     "basin_nodes_reaching_ocean": described(
       "Basin nodes whose input reaches the output at some ocean node", share(reaching[:, 1], basin)
     ),
-    "ocean_nodes_reached_from_basin": described(
-      "Ocean nodes whose output depends on the input at some basin node", share(reached[:, 0], ocean)
-    ),
     "ocean_nodes_reaching_basin": described(
       "Ocean nodes whose input reaches the output at some basin node", share(reaching[:, 0], ocean)
-    ),
-    "basin_nodes_reached_from_ocean": described(
-      "Basin nodes whose output depends on the input at some ocean node", share(reached[:, 1], basin)
     ),
     "steps_basin_to_ocean": described(
       f"Fewest message passing steps on every mesh for an input in the basin to reach an output in the ocean (null: "

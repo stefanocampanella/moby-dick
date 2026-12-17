@@ -15,25 +15,11 @@
 """The models of the package, by the name a training config gives in `[model] architecture`.
 
 Each model lives in its own subpackage (e.g. `mobydick.leviathan`) and provides its predictor (a Haiku module named
-after the model, so that parameter paths name the model that wrote them), the frozen model settings it is built with
-and saved with, and the type of its saved model. Data, meshes, losses, normalization and the training loop are shared.
+after the model, so that parameter paths name the model that wrote them), built from its frozen pydantic settings (the
+`[model]` table, saved with the model) and the task. Data, meshes, losses, normalization and the training loop are
+shared.
 """
 
-import dataclasses
-from typing import Any
+from mobydick.leviathan.model import Leviathan
 
-from mobydick.leviathan import model as leviathan
-
-
-@dataclasses.dataclass(frozen=True)
-class ModelSpec:
-  predictor: type
-  model_config: type
-  checkpoint: type[Any]
-
-
-MODELS: dict[str, ModelSpec] = {
-  "leviathan": ModelSpec(
-    predictor=leviathan.Leviathan, model_config=leviathan.ModelConfig, checkpoint=leviathan.CheckPoint
-  ),
-}
+MODELS: dict[str, type] = {"leviathan": Leviathan}

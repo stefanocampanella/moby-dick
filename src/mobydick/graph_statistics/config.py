@@ -12,11 +12,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Settings of moby-dick graph-statistics: the input (a graph file, an absolute path as in the training configs) and
+"""Settings of moby-dick graph-statistics: the input (a graph store, relative to the data directory unless absolute) and
 the settings of the statistics (`GraphStatisticsConfig`), and the ocean regions of the basin connectivity
 (`RegionsConfig`, a file of its own: regions may be derived from data under other licenses)."""
 
-import pathlib
 from typing import Annotated, Self
 
 from pydantic import (
@@ -24,17 +23,12 @@ from pydantic import (
   ConfigDict,
   Field,
   NonNegativeInt,
-  PositiveFloat,
   PositiveInt,
   field_validator,
   model_validator,
 )
 
-
-def _absolute(path: pathlib.Path) -> pathlib.Path:
-  if not path.is_absolute():
-    raise ValueError(f"{path} is not an absolute path")
-  return path
+from mobydick.config import DataPath
 
 
 class SquashedGraphConfig(BaseModel):
@@ -136,8 +130,8 @@ class GraphStatisticsConfig(BaseModel):
 
   model_config = ConfigDict(extra="forbid")
 
-  graph: pathlib.Path = Field(
-    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, meshes and graphs"
+  graph: DataPath = Field(
+    description="Graph store of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, meshes and graphs"
   )
   message_passing_steps: list[NonNegativeInt] = Field(
     min_length=1,
@@ -146,16 +140,10 @@ class GraphStatisticsConfig(BaseModel):
   )
   num_sources: NonNegativeInt = Field(
     default=32,
-    description="Nodes per connected component from which the shortest paths are computed (0: all nodes, exact, "
-    "one breadth-first search per node)",
+    description="Nodes of each processor's largest connected component from which the shortest paths are computed "
+    "(0: all nodes, exact, one breadth-first search per node)",
   )
   seed: int = Field(default=0, description="Seed of the sampled nodes")
-  length_bin_width_km: PositiveFloat = Field(default=5.0, description="Width of the edge length histogram bins")
-  quality_bins: PositiveInt = Field(
-    default=20,
-    description="Bins of the triangle quality histograms per unit (gamma over [0, 1], volume-length over [-1, 1] "
-    "with twice as many, angles over [0°, 180°])",
-  )
   quality_targets: QualityTargetsConfig = Field(
     default_factory=QualityTargetsConfig, description="Quality targets of the processor meshes' triangles"
   )
@@ -172,5 +160,3 @@ class GraphStatisticsConfig(BaseModel):
     description="Pairs of a basin and its nearby ocean whose connectivity in the squashed graph is measured, by the "
     "names of regions of the regions file",
   )
-
-  _graph_is_absolute = field_validator("graph")(_absolute)

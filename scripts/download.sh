@@ -55,4 +55,6 @@ APPTAINER_IMAGE=${APPTAINER_IMAGE:-$PROJECT_DIR/moby-dick.sif}
 # AWS profiles may run a credential_process helper installed in ~/.local/bin.
 export APPTAINERENV_PREPEND_PATH=${APPTAINERENV_PREPEND_PATH:-$HOME/.local/bin}
 
-exec apptainer exec "$APPTAINER_IMAGE" moby-dick "$COMMAND" "$@"
+# python -m runs the package found first on the path (the sources of PYTHONPATH, if set), not the moby-dick command
+# installed in the image, which an image built from older sources would break.
+exec apptainer exec "$APPTAINER_IMAGE" python -m mobydick "$COMMAND" "$@"

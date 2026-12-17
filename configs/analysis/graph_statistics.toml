@@ -2,19 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Settings of moby-dick graph-statistics (mobydick.graph_statistics.GraphStatisticsConfig): the graphs of the model of
-# configs/training/production_run.toml (50 km mesh, 16 message passing steps). Paths are container paths, as in the
-# training configs.
-# The graph file of the model (moby-dick make-ocean-mesh): grid, meshes and graphs.
-graph = "/data/geometry/uniform_50km.nc"
+# configs/training/production_run.toml (50 km mesh, 16 message passing steps). Paths are relative
+# to the data directory (moby-dick --data-dir), as in the training and mesh configs.
+# The graph store of the model (moby-dick make-ocean-mesh): grid, meshes and graphs.
+graph = "geometry/uniform_50km.zarr"
 # Message passing steps on each mesh, finest first: one mesh, or a hierarchy (a V-cycle with these steps on each mesh
 # on the way down; each decoder adds the coarser mesh's result to the finer mesh's state on the way up).
 message_passing_steps = [16]
-# Shortest paths of the processors from this many sampled nodes per connected component (0: all nodes, exact but only
-# feasible for small graphs: one breadth-first search per node).
+# Shortest paths in each processor's largest connected component from this many sampled nodes (0: all nodes, exact
+# but only feasible for small graphs: one breadth-first search per node).
 num_sources = 32
 seed = 0
-length_bin_width_km = 5.0
-quality_bins = 20
 # Processor components of at most this many faces are listed and logged as warnings (an enclosed sea meshed as one
 # triangle at a coarse resolution).
 small_component_max_faces = 3
@@ -48,10 +46,6 @@ basin = "Black Sea"
 ocean = "Aegean Sea"
 
 [[basin_connections]]
-basin = "Sea of Azov"
-ocean = "Black Sea"
-
-[[basin_connections]]
 basin = "Red Sea"
 ocean = "Gulf of Aden"
 
@@ -64,71 +58,12 @@ basin = "Baltic Sea"
 ocean = "North Sea"
 
 [[basin_connections]]
-basin = "Gulf of California"
-ocean = "Eastern tropical Pacific off the Gulf of California"
-
-[[basin_connections]]
 basin = "Hudson Bay"
 ocean = "Labrador Sea"
 
-# Archipelagic basins and seas with several openings have one connection per opening: the Indonesian seas to the
-# Indian Ocean (outflow), the South China Sea and the Pacific (inflow); the Sea of Japan through the Korea, Tsugaru and
-# La Pérouse Straits; the Sea of Marmara to the Aegean and the Black Sea.
-[[basin_connections]]
-basin = "Sea of Marmara"
-ocean = "Aegean Sea"
-
-[[basin_connections]]
-basin = "Sea of Marmara"
-ocean = "Black Sea"
-
-[[basin_connections]]
-basin = "Seto Inland Sea"
-ocean = "Philippine Sea south of Shikoku"
-
-[[basin_connections]]
-basin = "Seto Inland Sea"
-ocean = "Sea of Japan"
-
-[[basin_connections]]
-basin = "Lake Maracaibo"
-ocean = "Gulf of Venezuela"
-
-[[basin_connections]]
-basin = "Sea of Japan"
-ocean = "East China Sea off the Korea Strait"
-
-[[basin_connections]]
-basin = "Sea of Japan"
-ocean = "North Pacific east of the Tsugaru Strait"
-
-[[basin_connections]]
-basin = "Sea of Japan"
-ocean = "Sea of Okhotsk off the La Perouse Strait"
-
 [[basin_connections]]
 basin = "Baffin Bay"
 ocean = "Labrador Sea"
-
-[[basin_connections]]
-basin = "Baffin Bay"
-ocean = "Lincoln Sea"
-
-[[basin_connections]]
-basin = "White Sea"
-ocean = "Barents Sea off the White Sea"
-
-[[basin_connections]]
-basin = "Gulf of Corinth"
-ocean = "Ionian Sea off the Gulf of Patras"
-
-[[basin_connections]]
-basin = "Indonesian seas (Java, Bali, Flores, Banda)"
-ocean = "Indian Ocean south of the Lesser Sunda Islands"
-
-[[basin_connections]]
-basin = "Indonesian seas (Java, Bali, Flores, Banda)"
-ocean = "South China Sea off the Karimata Strait"
 
 [[basin_connections]]
 basin = "Indonesian seas (Java, Bali, Flores, Banda)"
@@ -145,19 +80,3 @@ ocean = "Foxe Basin"
 [[basin_connections]]
 basin = "Foxe Basin"
 ocean = "Hudson Strait"
-
-[[basin_connections]]
-basin = "Sulu Sea"
-ocean = "South China Sea west of Palawan and Mindoro"
-
-[[basin_connections]]
-basin = "Sulu Sea"
-ocean = "Celebes Sea"
-
-[[basin_connections]]
-basin = "Bohol Sea"
-ocean = "Sulu Sea"
-
-[[basin_connections]]
-basin = "Bohol Sea"
-ocean = "Philippine Sea east of the Surigao Strait"

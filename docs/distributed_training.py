@@ -21,8 +21,9 @@ import jax.numpy as jnp
 import xarray as xr
 from jax.sharding import AxisType, NamedSharding, PartitionSpec
 
-from mobydick import losses, xarray_jax, xarray_tree
-from mobydick.leviathan import model_utils
+from mobydick.leviathan import features
+from mobydick.predictors import losses
+from mobydick.xarray_utils import xarray_jax, xarray_tree
 
 jax.distributed.initialize()
 
@@ -51,7 +52,7 @@ def predict(inputs: xr.Dataset, targets_template: xr.Dataset) -> xr.Dataset:
     return ans
 
   # Now input is a DataArray with dimensions ['batch', 'lat', 'channels'].
-  inputs_stacked = model_utils.dataset_to_stacked(inputs, preserved_dims=("batch", "lat"))
+  inputs_stacked = features.dataset_to_stacked(inputs, preserved_dims=("batch", "lat"))
 
   # Convert inputs_stacked to an unwrapped jax array.
   inputs_stacked_data = xarray_jax.unwrap(inputs_stacked.data, require_jax=True)
@@ -70,7 +71,7 @@ def predict(inputs: xr.Dataset, targets_template: xr.Dataset) -> xr.Dataset:
   outputs_stacked = xarray_jax.DataArray(data=outputs_stacked_data, dims=("batch", "lat", "channels"))
 
   # Unstack predictions
-  outputs = model_utils.stacked_to_dataset(outputs_stacked.variable, targets_template, preserved_dims=("batch", "lat"))
+  outputs = features.stacked_to_dataset(outputs_stacked.variable, targets_template, preserved_dims=("batch", "lat"))
 
   return outputs
 

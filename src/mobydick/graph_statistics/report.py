@@ -14,17 +14,25 @@
 # limitations under the License.
 """Summary tables of the statistics, printed to stdout (rich).
 
-Each function reads the results of `cli.compute` (the JSON content) and builds one table; the JSON holds every value.
+Each function reads the results of `cli.compute` (the JSON content) and builds one table; the JSON holds the same
+values, with their descriptions.
 """
 
+import json
+import logging
 import math
+import pathlib
 from typing import Any
 
 from rich.console import Console
 from rich.table import Table
 
+from mobydick.graph_statistics.config import GraphStatisticsConfig
 from mobydick.graph_statistics.geometry import TRIANGLE_QUALITY
 from mobydick.graph_statistics.quantities import SUMMARY_KEYS
+from mobydick.graphs.model_graphs import ModelGraphs
+
+logger = logging.getLogger(__name__)
 
 
 def _format(value: Any) -> str:
@@ -57,7 +65,8 @@ def summary_table(title: str, rows: list[tuple[str, dict[str, Any]]]) -> Table:
 
 
 def graphs_table(graphs: dict[str, Any]) -> Table:
-  """Node and edge counts of every graph; edges per receiver is 3 for decoders and the mean in-degree otherwise."""
+  """Node and edge counts of every graph; edges per receiver is the mean in-degree (below 3 for a decoder that leaves
+  nodes too far from the mesh out)."""
   table = _table("Graphs", ["graph", "kind", "senders", "receivers", "edges", "edges per receiver"], left=2)
   for name, stats in graphs.items():
     if stats["kind"] == "processor":
@@ -91,10 +100,10 @@ def processors_table(graphs: dict[str, Any]) -> Table:
       _format(stats[key]["value"])
       for key in ("density", "edges_without_reverse", "connected_components", "isolated_nodes")
     ]
-    if not stats["components"]["value"]:  # No component of more than one node: no paths.
+    largest = stats["largest_component"]
+    if "diameter" not in largest:  # No component of more than one node: no paths.
       table.add_row(name, *structure, *("-",) * 6)
       continue
-    largest = stats["components"]["value"][0]
     path = largest["shortest_path_length"]
     bound = "" if largest["diameter_exact"]["value"] else " (≥)"
     table.add_row(
@@ -105,21 +114,6 @@ def processors_table(graphs: dict[str, Any]) -> Table:
       _format(largest["sources"]["value"]),
       *(_format(path[key]) for key in ("mean", "p50", "max")),
     )
-  return table
-
-
-def distances_table(graphs: dict[str, Any]) -> Table:
-  """Hops and distances in each processor's largest component, from its sampled sources: the mean hops × the median
-  edge length against the mean path length along the mesh and the mean geodesic distance."""
-  columns = ["graph", "hops", "median edge km", "hops × edge km", "along mesh km", "geodesic km", "detour mean"]
-  table = _table("Distances in the largest component (means over the sampled pairs)", columns)
-  for name, stats in graphs.items():
-    if stats["kind"] != "processor" or not stats["components"]["value"]:
-      continue
-    largest, edge = stats["components"]["value"][0], stats["edge_length_km"]["p50"]
-    hops = largest["shortest_path_length"]["mean"]
-    cells = [hops, edge, hops * edge, largest["path_length_km"]["mean"], largest["geodesic_distance_km"]["mean"]]
-    table.add_row(name, *(_format(value) for value in cells), _format(largest["detour"]["mean"]))
   return table
 
 
@@ -150,22 +144,17 @@ def squashed_table(entry: dict[str, Any]) -> Table:
 
 
 def basins_table(entries: list[dict[str, Any]], steps: list[int]) -> Table:
-  """Connectivity of each basin and its nearby ocean in the squashed graph: shares of the nodes of each region linked
-  to the other, and the fewest steps that link them."""
-  columns = ["basin", "ocean", "basin nodes", "ocean nodes", "basin → ocean: basin nodes", "ocean nodes reached"]
-  columns += ["ocean → basin: ocean nodes", "basin nodes reached", "steps basin → ocean", "steps ocean → basin"]
-  title = f"Basin connectivity, squashed graph with {', '.join(map(str, steps))} steps (fewest steps: on every mesh)"
+  """Connectivity of each basin and its nearby ocean in the squashed graph: the shares of the nodes of each region
+  whose input reaches the other, and the fewest steps that link them."""
+  columns = ["basin", "ocean", "basin nodes", "ocean nodes", "basin → ocean", "ocean → basin"]
+  columns += ["steps basin → ocean", "steps ocean → basin"]
+  title = (
+    f"Basin connectivity, squashed graph with {', '.join(map(str, steps))} steps (shares of the nodes whose input "
+    "reaches the other region; fewest steps: on every mesh)"
+  )
   table = _table(title, columns, left=2)
   for entry in entries:
-    shares = [
-      entry[key]["percent"]
-      for key in (
-        "basin_nodes_reaching_ocean",
-        "ocean_nodes_reached_from_basin",
-        "ocean_nodes_reaching_basin",
-        "basin_nodes_reached_from_ocean",
-      )
-    ]
+    shares = [entry[key]["percent"] for key in ("basin_nodes_reaching_ocean", "ocean_nodes_reaching_basin")]
     table.add_row(
       entry["basin"],
       entry["ocean"],
@@ -230,14 +219,13 @@ def quality_targets_table(graphs: dict[str, Any]) -> Table:
 
 
 def print_summary(results: dict[str, Any], console: Console) -> None:
-  """All tables: graphs, edge lengths, degrees, processors, distances, coverage, squashed graph, basin connectivity,
-  then the triangle quality and the poor triangles of each processor, and the quality targets."""
+  """All tables: graphs, edge lengths, degrees, processors, coverage, squashed graph, basin connectivity, then the
+  triangle quality and the poor triangles of each processor, and the quality targets."""
   graphs = results["graphs"]
   console.print(graphs_table(graphs))
   console.print(summary_table("Edge lengths (km)", [(name, stats["edge_length_km"]) for name, stats in graphs.items()]))
   console.print(degrees_table(graphs))
   console.print(processors_table(graphs))
-  console.print(distances_table(graphs))
   console.print(coverage_table(results["coverage"], graphs))
   console.print(squashed_table(results["squashed"]))
   if results["basin_connections"]:
@@ -251,3 +239,34 @@ def print_summary(results: dict[str, Any], console: Console) -> None:
       console.print(quality_shares_table(name, triangles))
       console.print(poor_locations_table(name, triangles))
   console.print(quality_targets_table(graphs))
+
+
+def finite_or_null(value: Any) -> Any:
+  """`value` with NaN and infinite floats replaced by None (null in JSON, which has no NaN or Infinity): e.g. the
+  summary of no values, or the aspect ratio of a degenerate triangle."""
+  if isinstance(value, dict):
+    return {key: finite_or_null(item) for key, item in value.items()}
+  if isinstance(value, list | tuple):
+    return [finite_or_null(item) for item in value]
+  if isinstance(value, float) and not math.isfinite(value):
+    return None
+  return value
+
+
+def write_json(
+  path: pathlib.Path,
+  results: dict[str, Any],
+  config: GraphStatisticsConfig,
+  regions_path: pathlib.Path,
+  model_graphs: ModelGraphs,
+) -> None:
+  """Write the results, with the settings, the regions file and the graph settings of the graph store, to `path`."""
+  path.parent.mkdir(parents=True, exist_ok=True)
+  output = {
+    "settings": config.model_dump(mode="json"),
+    "regions_file": str(regions_path),
+    "radius_query_fraction_edge_length": model_graphs.radius_query_fraction_edge_length,
+    "decoder_circumradius_factor": model_graphs.decoder_circumradius_factor,
+  }
+  path.write_text(json.dumps(finite_or_null({**output, **results}), indent=1, allow_nan=False))
+  logger.info(f"Wrote {path}")

@@ -33,7 +33,6 @@ source "#ENV_FILE#"
 # The code of the checkout the benchmark runs from (e.g. a worktree), not the one of the site defaults.
 APPTAINERENV_PYTHONPATH="#PROJECT_DIR#/src"
 DATASET="#DATASET#"
-MASK="#MASK#"
 TENDENCY_STD="#TENDENCY_STD#"
 MOBYDICK_GRAIN_NUM_WORKERS=#NUM_WORKERS#
 MOBYDICK_GRAIN_NUM_THREADS=#NUM_THREADS#

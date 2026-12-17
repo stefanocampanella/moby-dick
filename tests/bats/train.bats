@@ -10,11 +10,11 @@ setup() {
     load common
     common_setup
     stub apptainer
-    # A project with an image, a training config and the four data inputs (the mask as a SquashFS image).
-    mkdir -p "${PROJECT}/configs/training" "${PROJECT}/data/dataset" "${PROJECT}/data/tendency_std" \
-        "${PROJECT}/data/geometry"
-    touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/mask.sqsh"
-    export DATASET=data/dataset MASK=data/mask.sqsh TENDENCY_STD="${PROJECT}/data/tendency_std" \
+    # A project with an image, a training config and the three data inputs (tendency_std as a SquashFS image). MASK
+    # is set, as in the site settings, for the mesh commands: training takes the mask from the graph store.
+    mkdir -p "${PROJECT}/configs/training" "${PROJECT}/data/dataset" "${PROJECT}/data/mask" "${PROJECT}/data/geometry"
+    touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/tendency_std.sqsh"
+    export DATASET=data/dataset MASK=data/mask TENDENCY_STD="${PROJECT}/data/tendency_std.sqsh" \
         GEOMETRY_DIR=data/geometry
 }
 
@@ -34,23 +34,23 @@ train() {
     assert_output --partial 'Usage: scripts/train.sh [options] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME'
 }
 
-@test "directories are bound read-only under /data, SquashFS images with image-src" {
+@test "directories are bound read-only under /data, SquashFS images with image-src, the mask not at all" {
     require_gnu_getopt
     train demo model ckpt
     assert_success
     run calls
     assert_output --partial "--bind ${PROJECT}/data/dataset:/data/dataset:ro"
-    assert_output --partial "--bind ${PROJECT}/data/mask.sqsh:/data/mask:image-src=/,ro"
-    assert_output --partial "--bind ${PROJECT}/data/tendency_std:/data/tendency_std:ro"
+    assert_output --partial "--bind ${PROJECT}/data/tendency_std.sqsh:/data/tendency_std:image-src=/,ro"
     assert_output --partial "--bind ${PROJECT}/data/geometry:/data/geometry:ro"
+    refute_output --partial "/data/mask"
 }
 
-@test "moby-dick train gets the config, output and checkpoint paths and --no-overwrite by default" {
+@test "moby-dick train gets the config, output and checkpoint paths, --no-overwrite and the data directory /data by default" {
     require_gnu_getopt
     train demo model ckpt
     assert_success
     run calls
-    assert_output --regexp "^apptainer run --nv --pwd ${PROJECT} .* ${PROJECT}/moby-dick.sif moby-dick train \
+    assert_output --regexp "^apptainer run --nv --pwd ${PROJECT} .* ${PROJECT}/moby-dick.sif python -m mobydick --data-dir /data train \
 --log-level=info --tensorboard-logdir=${PROJECT}/data/tensorboard --no-overwrite -- \
 ${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/data/training/ckpt$"
 }
@@ -60,8 +60,18 @@ ${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/da
     train --continue demo --overwrite model ckpt --log-level=debug
     assert_success
     run calls
-    assert_output --partial 'moby-dick train --log-level=debug'
+    assert_output --partial 'python -m mobydick --data-dir /data train --log-level=debug'
     assert_output --partial ' --overwrite --continue -- '
+}
+
+@test "--bind-data-dir moves the data binds and the data directory of the settings' paths together" {
+    require_gnu_getopt
+    train --bind-data-dir /mnt/inputs/ demo model ckpt
+    assert_success
+    run calls
+    assert_output --partial "--bind ${PROJECT}/data/dataset:/mnt/inputs/dataset"
+    assert_output --partial "--bind ${PROJECT}/data/geometry:/mnt/inputs/geometry"
+    assert_output --partial 'python -m mobydick --data-dir /mnt/inputs train '
 }
 
 @test "the output, checkpoint and TensorBoard directories are created and bound" {

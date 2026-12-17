@@ -25,8 +25,8 @@ Options override environment defaults; relative host paths use PROJECT_DIR.
 
 DATA_ROOT defaults to PROJECT_DIR/data.
 Required readable SquashFS files or directories: DATASET (standardized anomalies, moby-dick download),
-MASK (moby-dick download-mask), TENDENCY_STD.
-Required paths: GEOMETRY_DIR.
+TENDENCY_STD.
+Required paths: GEOMETRY_DIR (graph stores; the grid mask is in them).
 Bind paths cannot contain ':' or ',' (Apptainer separators).
 Site setup, --env-file and --log-dir belong to the cluster launcher.
 EOF
@@ -205,7 +205,6 @@ check_bind_path "$DATA_DIR"
 # Data destinations used by the training configs; extra inputs use --bind.
 APPTAINER_ARGS=(run --nv --pwd "$PROJECT_DIR")
 add_data_bind DATASET "${DATASET:-}" dataset
-add_data_bind MASK "${MASK:-}" mask
 add_data_bind TENDENCY_STD "${TENDENCY_STD:-}" tendency_std
 add_directory_bind GEOMETRY_DIR "${GEOMETRY_DIR:-}" geometry
 
@@ -252,5 +251,8 @@ fi
 if $CONTINUE; then
     TRAIN_ARGS+=(--continue)
 fi
-exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" moby-dick train \
+# python -m runs the package found first on the path (the sources of PYTHONPATH, if set), not the moby-dick command
+# installed in the image, which an image built from older sources would break.
+# The paths in the training config are relative to the container data destination.
+exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" python -m mobydick --data-dir "$DATA_DIR" train \
     "${TRAIN_ARGS[@]}" -- "$CONFIG_PATH" "$OUTPUT_PATH" "$TRAIN_PATH"

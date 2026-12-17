@@ -12,11 +12,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The node sets and graphs of a model on a grid and a hierarchy of meshes, from its graph file
-(`mobydick.model_graphs.ModelGraphs`, the graphs the model trains on):
+"""The node sets and graphs of a model on a grid and a hierarchy of meshes, from its graph store
+(`mobydick.graphs.model_graphs.ModelGraphs`, the graphs the model trains on):
 - grid -> mesh 0 and mesh i-1 -> mesh i: the encoders (radius query);
 - processors: the mesh's edges (`MeshGraph.edges`: every face edge in both directions, or the multi-mesh's edges);
-- mesh i -> mesh i-1 and mesh 0 -> grid: the decoders (the 3 vertices of the closest face of each receiver).
+- mesh i -> mesh i-1 and mesh 0 -> grid: the decoders (the 3 vertices of the closest face of each receiver, none for
+  a receiver too far from the mesh).
 """
 
 import dataclasses
@@ -24,9 +25,9 @@ from typing import Literal
 
 import numpy as np
 
-from mobydick.gis_utils import cartesian_to_lat_lon
-from mobydick.mesh_graph import MeshGraph
-from mobydick.model_graphs import ModelGraphs
+from mobydick.geometry.gis import cartesian_to_lat_lon
+from mobydick.graphs.mesh import MeshGraph
+from mobydick.graphs.model_graphs import ModelGraphs
 
 GraphKind = Literal["encoder", "processor", "decoder"]
 

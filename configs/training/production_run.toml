@@ -85,9 +85,6 @@ latent_size = 512
 # validation loss for its cost; 40 km x 16 is 1.4 % lower at 2.2x the step time and needs edge_chunk_size = 262144.
 gnn_msg_steps = 16
 hidden_layers = 1
-radius_query_fraction_edge_length = 0.6
-# Grid nodes only for grid points connected by an edge (encoder senders, decoder receivers): the others only cost memory.
-connected_grid_nodes = true
 
 # Level weights sum to 1, so a volume variable's loss is about 1/50 of a surface variable's at 50 levels: weights of
 # 1/50 = 0.02 make each surface variable count as one volume variable. Change them with the number of levels.
@@ -102,19 +99,18 @@ so = 1.0
 uo = 1.0
 vo = 1.0
 
-[mesh]
-path = "/data/geometry/uniform_50km.nc"
-level = 0
+# Graph store written by moby-dick make-ocean-mesh: the grid and its mask, the mesh and the graphs of the model.
+[graph]
+path = "geometry/uniform_50km.zarr"
 
-# Boolean (lat, lon) mask written by moby-dick download-mask (configs/download/mask.toml selects variable and level).
+# Value of the points outside the loss masks (the mask of the graph store and tendency_std > 0).
 [mask]
-path = "/data/mask"
 fill_value = 0.0
 
 # Standardized anomaly store written by moby-dick download, read with TensorStore; task.levels are selected here and
 # in tendency_std.
 [dataset]
-path = "/data/dataset"
+path = "dataset"
 # TensorStore concurrency of file I/O and decoding, per process (each Grain worker has its own).
 io_threads = 16
 
@@ -124,7 +120,7 @@ split_date = "2019-06-30T00:00:00"
 local_batch_size = 1
 
 # Grain reader and multiprocessing options are read from MOBYDICK_GRAIN_* environment variables, see
-# mobydick.grain_utils.GrainRuntimeConfig and clusters/jupiter/.env.
+# mobydick.data.grain_runtime.GrainRuntimeConfig and clusters/jupiter/.env.
 
 [normalization]
 skip_names = ["year_progress_cos", "year_progress_sin"]
@@ -145,7 +141,7 @@ edge_chunk_size = 0
 # Standard deviation of the one-step tendencies (residual normalization), read with xarray.open_dataset (read table:
 # its options; training requires chunks=None, the default when chunks is omitted).
 [tendency_std]
-path = '/data/tendency_std'
+path = 'tendency_std'
 
 [tendency_std.read]
 engine = "zarr"

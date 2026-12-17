@@ -30,11 +30,11 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from mobydick import checkpoint, icosahedral_mesh, model_graphs
-from mobydick.dataloader_utils import get_grid
-from mobydick.downloader import compute_tendency_std
-from mobydick.graph_file import write_graph_file
-from mobydick.leviathan.model import CheckPoint
+from mobydick.data.commands import compute_tendency_std
+from mobydick.geometry.grid import get_grid
+from mobydick.graphs import icosahedral, model_graphs
+from mobydick.graphs.graph_store import write_graph_store
+from mobydick.training.saved_model import load_model
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
 PRODUCTION_CONFIG = REPOSITORY / "configs" / "training" / "production_run.toml"
@@ -42,7 +42,7 @@ TRAINING_STEPS = 4
 INPUT_VARIABLES = '["thetao", "zos", "deptho", "glorys_mask", "lsm", "year_progress_sin", "year_progress_cos"]'
 
 # Runs moby-dick train in a fresh process: jax.distributed with one process on localhost, then the CLI (its own call
-# to jax.distributed.initialize, which needs a cluster to detect, is skipped).
+# to jax.distributed.initialize, which needs a cluster to detect, is skipped), through the moby-dick group.
 RUNNER = """
 import socket
 import sys
@@ -55,9 +55,9 @@ with socket.socket() as s:
 jax.distributed.initialize(f"127.0.0.1:{port}", num_processes=1, process_id=0)
 jax.distributed.initialize = lambda *args, **kwargs: None
 
-from mobydick.training import train
+from mobydick.cli import cli
 
-train.main(sys.argv[1:], prog_name="moby-dick train")
+cli.main(sys.argv[1:], prog_name="moby-dick")
 """
 
 
@@ -69,13 +69,17 @@ def _set(text: str, pattern: str, replacement: str) -> str:
 
 @pytest.fixture(scope="module")
 def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
-  """The tiny training config (synthetic store, mask, tendency_std, icosahedral mesh) and the output paths."""
+  """The tiny training config, its inputs in a data directory at the paths of the shipped configs (synthetic store,
+  tendency_std, a graph store of the icosahedral mesh on the grid of the synthetic mask), and the output paths."""
   root = tmp_path_factory.mktemp("training")
-  tendency_std = root / "tendency_std"
+  data = root / "data"
+  (data / "geometry").mkdir(parents=True)
+  (data / "dataset").symlink_to(standardized_path)
+  tendency_std = data / "tendency_std"
   result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(tendency_std), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  mesh = root / "mesh.nc"
-  write_graph_file(mesh, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], get_grid(mask_path), 0.6))
+  graph = data / "geometry" / "uniform_50km.zarr"
+  write_graph_store(graph, model_graphs.build([icosahedral.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))
 
   text = PRODUCTION_CONFIG.read_text()
   for pattern, replacement in (
@@ -85,14 +89,13 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
     (r"^forcing_variables = \[.*?\]", 'forcing_variables = ["year_progress_sin", "year_progress_cos"]'),
     (r"^latent_size = \d+", "latent_size = 8"),
     (r"^gnn_msg_steps = \d+", "gnn_msg_steps = 2"),
-    (r"^\[model.per_variable_weights\].*?(?=^\[mesh\])", "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n"),
-    (r'^path = "/data/geometry/[^"]*"', f'path = "{mesh}"'),
-    (r'^path = "/data/mask"', f'path = "{mask_path}"'),
-    (r'^path = "/data/dataset"', f'path = "{standardized_path}"'),
+    (
+      r"^\[model.per_variable_weights\].*?(?=^# Graph store)",
+      "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n",
+    ),
     (r"^io_threads = \d+", "io_threads = 2"),
     (r"^split_date = .*?$", 'split_date = "2020-02-28"'),
     (r"^local_batch_size = \d+", "local_batch_size = 4"),
-    (r"^path = '/data/tendency_std'", f"path = '{tendency_std}'"),
     (r"^warmup_steps = [\d_]+", "warmup_steps = 1"),
     (r"^decay_steps = [\d_]+", "decay_steps = 10"),
     (r"^save_interval_steps = [\d_]+", "save_interval_steps = 2"),
@@ -104,18 +107,28 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   for steps in (TRAINING_STEPS // 2, TRAINING_STEPS):
     configs[steps] = root / f"tiny_{steps}.toml"
     configs[steps].write_text(text.replace("training_steps = STEPS", f"training_steps = {steps}"))
-  return {"configs": configs, "model": root / "model.ckpt", "train": root / "train", "tensorboard": root / "tb"}
+  return {
+    "configs": configs,
+    "data": data,
+    "model": root / "model",
+    "train": root / "train",
+    "tensorboard": root / "tb",
+  }
 
 
 def _train(config: pathlib.Path, setup: dict, *options: str) -> subprocess.CompletedProcess:
   env = {
     **os.environ,
     "PYTHONPATH": str(REPOSITORY / "src"),
+    "MOBYDICK_NO_BANNER": "1",
     "JAX_PLATFORMS": "cpu",
     # No Grain worker processes: windows are read in the training process.
     "MOBYDICK_GRAIN_NUM_WORKERS": "0",
   }
   arguments = [
+    "--data-dir",
+    str(setup["data"]),
+    "train",
     str(config),
     str(setup["model"]),
     str(setup["train"]),
@@ -137,6 +150,7 @@ def test_train_and_continue(setup):
   assert first.returncode == 0, first.stderr[-5000:]
   log = first.stderr
   assert "Using a JAX mesh with 4 devices" in log
+  assert "outside the mask" not in log  # The graph store has the mask of the data.
   assert len(re.findall(r"Step \d+ timings", log)) == TRAINING_STEPS // 2
   losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", log)]
   assert len(losses) == 1 and np.isfinite(losses).all()
@@ -150,9 +164,9 @@ def test_train_and_continue(setup):
   steps = [int(step) for step in re.findall(r"Step (\d+) timings", log)]
   assert steps == list(range(TRAINING_STEPS // 2, TRAINING_STEPS))
 
-  with setup["model"].open("rb") as file:
-    model = checkpoint.load(file, CheckPoint)
-  assert model.task_config.target_variables == ("thetao", "zos")
-  assert model.model_config.latent_size == 8
-  assert len(model.mesh_data.mesh_graph.vertices) == 42
+  model = load_model(setup["model"])
+  assert model.settings.task.target_variables == ("thetao", "zos")
+  levels = model.settings.task.resolved_levels
+  assert levels == tuple(range(len(levels))) != ()  # The store's, resolved.
+  assert model.settings.model.latent_size == 8
   assert model.params

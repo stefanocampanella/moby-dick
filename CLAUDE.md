@@ -12,7 +12,8 @@ umbrella import package `mobydick` (shared code), one subpackage per model (firs
 `MOBYDICK_<MODEL>_*`), image `moby-dick.sif`. GraphCast stays named where the text describes the origin (headers,
 NOTICE, comparisons with upstream); data paths and the checkout directory still say `graphcast`.
 Leviathan runs on unstructured triangular ocean meshes (made with seamsh and gmsh, stored with the model's grid and
-graphs in NetCDF-4 graph files since 14 Dec 2026; UGRID mesh files from 27 Nov, `.msh` before), not the icosahedral
+graphs in Zarr v3 graph stores since 17 Dec 2026, NetCDF-4 graph files from 14 Dec, UGRID mesh files from 27 Nov,
+`.msh` before), not the icosahedral
 multi-mesh. The main target system is JUPITER (JSC, GH200 GPUs, Slurm partition `booster`).
 The README describes the project (rewritten on 8 Nov 2026); `TODO.md` lists open work.
 
@@ -22,45 +23,50 @@ Code runs inside an Apptainer image (`moby-dick.sif`, built from `spack/template
 NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). `clusters/jupiter/.env` sets
 `APPTAINERENV_PYTHONPATH` to `src/`, so source edits take effect without rebuilding the image. Python is 3.12.
 
-- CLI (`src/mobydick/__init__.py`, click; every command first prints the banner `src/mobydick/assets/banner.txt` to
-  stderr, on rank 0 only, `MOBYDICK_NO_BANNER=1` to silence it; `python -m mobydick` works too): `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
-  `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.nc [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
-  grid of the training mask and the model's graphs as a graph file, see "Graph files" below; `--msh` also writes the
-  mesh alone in gmsh's format, for viewing; paths are container paths, as in the training configs: run it in the mesh
-  image (`containers/mesh.def`; the training image has no gmsh since 27 Nov 2026) with the data mounted, e.g.
-  `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick
-  make-ocean-mesh configs/mesh/uniform_120km.toml /data/geometry/uniform_120km.nc`; the `lambrechts*` configs also need
-  the bathymetry at `/data/bathymetry`; the coastline coarsening is the minimum of `[[coarsen_boundaries.fields]]`,
-  like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026; `combine-meshes` and
-  `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder weights are in the
-  graph file),
-  `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.nc` (experimental: the icosahedral multi-mesh on the WGS84
+- CLI (`src/mobydick/cli/__init__.py`, click, every command imported only when it runs; every command first prints the
+  banner `src/mobydick/cli/assets/banner.txt` to
+  stderr, on rank 0 only, `MOBYDICK_NO_BANNER=1` to silence it; `python -m mobydick` works too; paths of inputs in the
+  settings files are relative to the data directory, `moby-dick --data-dir DIR` or `MOBYDICK_DATA_DIR`, default the
+  current directory, unless absolute (since 16 Dec 2026; before, absolute container paths `/data/...`), and the
+  shipped configs name them `geometry/…`, `dataset`, `tendency_std`, `mask`, `bathymetry/…`):
+  `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
+  `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.zarr [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
+  grid of the training mask and the model's graphs as a graph store, see "Graph stores" below; `--msh` also writes the
+  mesh alone in gmsh's format, for viewing; run it in the mesh image (`containers/mesh.def`; the training image has
+  no gmsh since 27 Nov 2026) with the data directory holding `geometry/ne_10m_coastline` and `mask`, e.g.
+  `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick --data-dir
+  /data make-ocean-mesh configs/mesh/uniform_120km.toml data/geometry/uniform_120km.zarr`; the `bathymetry_*` and
+  `lambrechts` configs also need `bathymetry` in it; the coastline coarsening is the minimum of
+  `[[coarsen_boundaries.fields]]`, like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026;
+  `combine-meshes` and `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder
+  weights are in the graph store),
+  `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.zarr` (experimental: the icosahedral multi-mesh on the WGS84
   ellipsoid, for comparison with the ocean meshes; settings `splits`, `description`, `license` and `[graph]` in
-  `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `mesh.path` of a training config can point to the
+  `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `graph.path` of a training config can point to the
   output; `icosahedral_6.toml`, GraphCast's 6 refinements, gives 40,962 vertices, 327,660 directed edges, finest
-  edges 110–132 km, 11.6 MB as `.msh`). Its graph file holds the finest triangles, the edges of all levels as the
+  edges 110–132 km, 11.6 MB as `.msh`). Its graph store holds the finest triangles, the edges of all levels as the
   processor's edges, and GraphCast's mesh size (longest finest edge) at every node. Trained on 8
   Nov 2026 against the ocean meshes (see "Icosahedral multi-mesh vs ocean mesh" below), from
-  `data/geometry/icosahedral_6.msh` (to be regenerated as `.nc`).
-- Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml OUTPUT.json` (package
-  `mobydick.graph_statistics`: `config`, `graphs`, `structure`, `geometry`, `squashed`, `quantities`, `report`, `cli`;
-  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph file (an absolute container
-  path as in the training configs, so run it in the image with `--bind data/geometry:/data/geometry`), and
+  `data/geometry/icosahedral_6.msh` (to be regenerated as `.zarr`).
+- Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml [--json OUTPUT.json]` (package
+  `mobydick.graph_statistics`: `config`, `graphs`, `structure`, `geometry`, `squashed`, `quantities`, `compute`,
+  `report`, `commands`;
+  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph store (`geometry/uniform_50km.zarr`
+  in the data directory, as in the training configs), and
   `message_passing_steps`, one per mesh, finest first; until 13 Nov 2026 the mask and meshes were CLI arguments, until
-  14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph file, the graphs it trains
+  14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph store, the graphs it trains
   on: encoders grid → mesh 0
   and mesh i−1 → mesh i, processors, decoders mesh i → mesh i−1 and mesh 0 → grid (mesh-to-mesh graphs follow the
   grid's rules until hierarchical models define theirs). Every graph: nodes, edges, geodesic edge lengths; encoders:
-  degrees; decoders: the 3-edges-per-receiver check; processors: degrees, density, one-way edges, connected
-  components with, per component, the diameter (2-sweep lower bound) and shortest path lengths from `num_sources`
-  sampled nodes (0 = exact), from the same sources the geodesic distances and the path lengths along the mesh in km
-  (scipy Dijkstra) and their ratio (detour), and triangle quality (aspect ratio, `gamma` = 2 × inradius /
-  circumradius as in gmsh and seamsh's tests, `radius_ratio` until 27 Nov 2026, volume-length, angles, edge ratio),
-  with the shares of faces beyond thresholds (gamma < 0.5 and < 0.8, smallest angle < 15° and < 30°, largest > 90°),
-  where the faces with gamma < 0.8 are (touching the boundary, one row in, deeper), pass/fail against
-  `[quality_targets]` (agreed 12 Nov 2026 for 25–400 km: worst gamma ≥ 0.4, under 1 % of faces below 0.8, smallest
-  angle ≥ 15°; the degree-6 target was dropped as too strict), and the components of at most
-  `small_component_max_faces` faces, each logged as a warning (an enclosed sea meshed as one triangle);
+  degrees; processors: degrees, density, one-way edges, connected components and isolated nodes (scipy `csgraph`),
+  and in the largest component the diameter (2-sweep lower bound) and shortest path lengths in hops from
+  `num_sources` sampled nodes (0 = exact; breadth-first searches in chunks of 64 sources), and triangle quality (area,
+  `gamma` = 2 × inradius / circumradius as in gmsh and seamsh's tests, angles, edge ratio, inverted faces), with the
+  shares of faces beyond thresholds (gamma < 0.5 and < 0.8, smallest angle < 15° and < 30°, largest > 90°), where the
+  faces with gamma < 0.8 are (touching the boundary, one row in, deeper), pass/fail against `[quality_targets]`
+  (agreed 12 Nov 2026 for 25–400 km: worst gamma ≥ 0.4, under 1 % of faces below 0.8, smallest angle ≥ 15°; the
+  degree-6 target was dropped as too strict), and a warning in the log for each component of at most
+  `small_component_max_faces` faces (an enclosed sea meshed as one triangle);
   coverage of each pair of levels; the squashed grid-to-grid graph (`[squashed]`; i → j when the input at i reaches
   the output at j through encoders, steps and decoders; a hierarchy is a V-cycle, as the planned hierarchical
   processor: steps on each mesh on the way down, then each decoder ORs the coarser result into the finer mesh's state
@@ -73,19 +79,22 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   connectivity (`[[basin_connections]]` of the settings, basin and nearby ocean by name, nodes in both counting for
   the basin; the regions are in REGIONS.toml, `configs/analysis/ocean_regions.toml`, `RegionsConfig`: `[[regions]]`
   with a name and a list of polygons of (longitude, latitude) vertices each, longitudes in [-180, 360] so that a region
-  may cross the antimeridian, CC BY-NC-SA 4.0 as partly based on IHO
-  data; the command checks that every connection names regions of it): exact shares of each region's nodes linked to the other, from one column per region marking all its
-  nodes, and the fewest steps on every mesh linking them, by bisection up to `max_steps_to_connect`). Prints rich tables to stdout and writes every quantity with a description to the
-  JSON; the log has only sizes and timings. networkx runs only the processors' path metrics: 28 s (120 km) to 147 s
-  (25 km) per mesh on a login node; all statistics of a mesh, squashed graphs (1,024 grid nodes, 8 and 16 steps)
-  included: 53 s (200 km) to 6.7 min (25 km) on a booster node. networkx's `NETWORKX_BACKEND_PRIORITY=cugraph` would run them on the GPU with
-  nx-cugraph (`pip install .[graph-gpu]`, 3.2 GB with its dependencies; not in the image, untested).
+  may cross the antimeridian, CC BY-NC-SA 4.0 as partly based on IHO data; the command checks that every connection
+  names regions of it): exact shares of each region's nodes whose input reaches the other, from one column per region
+  marking all its nodes, and the fewest steps on every mesh linking them, by bisection up to `max_steps_to_connect`.
+  Prints rich tables to stdout; with `--json` (optional since 15 Dec 2026) it also writes the same values, each with a
+  description, to a JSON file (with the settings).
+  Simplified on 15 Dec 2026: networkx (and the `graph-gpu` extra with nx-cugraph) removed from the project; dropped
+  the distances in km along the mesh, the geodesic distances and the detour, the path metrics of components other
+  than the largest, aspect ratio and volume-length, the histograms, the per-degree node counts, the decoder's
+  3-edges check, duplicate edges, the timings in the log, and 19 of the 30 basin connections (with their regions).
+  The 50/120/300 km hierarchy × [16, 16, 16] takes 31 s on the laptop (56 s before), 1.4 GB, a 44 KB JSON (160 KB).
   - **Path metrics scale with the mesh** (11 Nov 2026, all uniform meshes, 32 sources): the mean shortest path is
     L = 0.517 · N^0.504 hops (N nodes, within 2.3 % on every mesh), i.e. L × median edge length ≈ 11,400–11,900 km at
     every resolution (13 Nov 2026: that is the length of the paths along the mesh, 11,230–12,000 km, not the
     distance between the points: the mean geodesic distance between two ocean nodes is 9,880–10,030 km on every
     uniform mesh, πR/2 = 10,008 km as on a whole sphere; mean detour 1.14–1.22, median 1.06–1.09, from the zig-zag
-    along edges and paths around continents); diameter ≥ 1.37 · N^0.49 (233 hops at 120 km, 515 at 50 km, 1,034 at 25 km). Average
+    along edges and paths around continents; distances in km and the detour are no longer computed since 15 Dec 2026); diameter ≥ 1.37 · N^0.49 (233 hops at 120 km, 515 at 50 km, 1,034 at 25 km). Average
     betweenness is exactly (L − 1)/(N − 2) and closeness ≈ 1/L (checked with exact networkx values on small
     meshes), so both scale as N^−0.5 and were dropped. The icosahedral M6 multi-mesh: L = 7.8, diameter ≥ 14.
   - **Horizon of the squashed graph** (13 Nov 2026, job 2881277, `docs/jupiter-hackathon/results/graph_horizon-2026-11-13`):
@@ -107,11 +116,16 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
     https://claude.ai/artifact/CTpqbrKCmtQkMzpuiKjgnq. Lake Maracaibo (2 grid points) and the Gulf of Corinth (8) are
     outside the mesh domain (no encoder edges, decoded from the neighbouring gulf); Gulf of Boothia–Foxe Basin needs
     62 steps at 50 km (Fury and Hecla Strait closed, path round Baffin Island); Indonesian seas–Pacific 12, Baffin
-    Bay–Labrador Sea 20; most other new pairs meet at wide openings (0 steps).
+    Bay–Labrador Sea 20; most other new pairs meet at wide openings (0 steps). Since 15 Dec 2026, 11 connections
+    remain: Mediterranean, Black Sea–Aegean, Red Sea, Persian Gulf, Baltic, Hudson Bay–Labrador Sea, Baffin
+    Bay–Labrador Sea, Indonesian seas–Pacific, Gulf of Boothia–Baffin Bay and –Foxe Basin, Foxe Basin–Hudson Strait
+    (dropped: those outside the mesh domain, those meeting at wide openings in 0–1 steps on every mesh, and the
+    Marmara and Azov pairs, which Black Sea–Aegean covers).
 - Training run on JUPITER: `sbatch [--account=… --nodes=N] clusters/jupiter/slurm/train.slurm [--env-file F]
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
   (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
-  store), MASK, TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container.
+  store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
+  14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands).
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
@@ -124,7 +138,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   "Standardized anomaly stores" below.
 - Mesh study: `clusters/jupiter/slurm/mesh_study.sh [--account A] STUDY SEEDS MESH:MSG_STEPS[:EDGE_CHUNK_SIZE[:HH:MM:SS]]
   ...` (demo_5000 on 8 nodes per case and seed, validation loss on held-out windows; jobs use the checkout's `src`;
-  MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.nc`, or another graph file's name, `GEOMETRY_DIR/MESH.nc`).
+  MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.zarr`, or another graph store's name, `GEOMETRY_DIR/MESH.zarr`).
 - Benchmarks: JUBE in `clusters/jupiter/benchmarks/jube` (`uv sync`, then
   `uv run jube run training.xml --tag <sweep> [modifiers]`; add `dryrun` to check without submitting).
   Everything runs at all 50 levels (`production_run.toml`, coarse mesh × 8 steps unless a tag says otherwise); cases
@@ -146,11 +160,12 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
     with none. Same limits as on 25 Oct. 40,000 steps take 5.6 h (coarse × 8) to 14.3 h (50 km × 16).
   The README there documents tags and findings; reports live in `results/<date>-<name>/REPORT.md` (gitignored)
   and are copied to `docs/jupiter-hackathon/results/` for the reveal.js presentation (`docs/jupiter-hackathon/index.html`).
-- Tests: new code is tested with **pytest** in `tests/` (`test_<module>.py`, shared fixtures in `tests/conftest.py`;
+- Tests: new code is tested with **pytest** in `tests/` (`test_<package>_<module>.py`, flat, e.g. `test_graphs_mesh.py`;
+  shared fixtures in `tests/conftest.py`;
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (515 tests, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (772 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -185,7 +200,12 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   not pinned: conda-forge's GDAL 3.13.1 builds need PROJ >= 9.8.1, while the image has GDAL 3.13.1 with PROJ 9.7.0
   (and pyproj 3.8.0 with its own PROJ 9.8.1, from the wheel); the CI log prints the same four versions. Pushing
   workflow files needs a GitHub token with the Workflows permission (fine-grained) or `workflow` scope.
-- Image rebuild (needed after dependency changes; `src/` comes from `APPTAINERENV_PYTHONPATH`):
+- Image rebuild (needed after dependency changes; `src/` comes from `APPTAINERENV_PYTHONPATH`; and once after the
+  subpackages PR of 16 Dec 2026, whose console script is `mobydick.cli:cli`: the `moby-dick` command of an image built before runs
+  `from mobydick import cli` on the current sources, gets the `mobydick.cli` package and fails with `TypeError:
+  'module' object is not callable`. `scripts/train.sh` and `scripts/download.sh` run `python -m mobydick`, which
+  works with any image; run the other commands the same way in old images, e.g. `apptainer exec moby-dick.sif python
+  -m mobydick make-icosahedral-mesh ...`):
   `spack env create --dir spack-env spack.yaml`, `spack -e spack-env containerize > moby-dick.def`, then
   `env APPTAINER_CACHEDIR=$FSCRATCH/.apptainer apptainer build moby-dick.sif moby-dick.def`. Build to a separate file
   first and ask before replacing the shared `moby-dick.sif`: running jobs use it. Run `containerize` from the checkout
@@ -222,19 +242,21 @@ or container runtimes) the outcome differs and has to be checked again. The imag
 
 ## Standardized anomaly stores
 
-`moby-dick download` (`downloader.py`, settings in `download_config.py`) standardizes the raw dataset once
+`moby-dick download` (`data/download.py` and `data/commands.py`, settings in `data/config.py`) standardizes the raw
+dataset once
 (climatology alignment, filling, clipping, z-scores, min-max static fields, float32) and writes one local store;
-training reads it with `dataloader.StandardizedAnomalySource`, which adds the batch dimension, the `datetime`
+training reads it with `data.source.StandardizedAnomalySource`, which adds the batch dimension, the `datetime`
 coordinate and relative time (the previous `ARCOTimeseriesSource` did all of this per sample from the raw dataset,
 climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick download-mask` writes the training mask: the
 mask variable (`name`, default `glorys_mask`) at one depth position (`level`), as a single boolean `(lat, lon)`
-DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_utils.get_grid`: lat, lon, mask).
+DataArray (`configs/download/mask.toml`); the mesh commands read it (`geometry.grid.get_grid`: lat, lon, mask) and
+store it in the graph store, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
 
 - `tendency_std` (residual normalization in training) is the zero-mean standard deviation of the one-step differences
   of the standardized anomalies over the whole series, per variable and point (no time dimension). The copy in use,
   `/e/scratch/training2647/graphcast_data/zarr_v2/tendency_std` (also `s3://ogs-arco-ocean/tendency_std/res=0p25`,
   to be deleted there), was computed with arco-make's `diff_std` step, which is expensive: keep it. `moby-dick
-  compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` (`downloader.tendency_std`,
+  compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` (`data.download.tendency_std`,
   `TendencyStdConfig`; `download.sh`/`download.slurm --tendency-std`) recomputes it from a standardized store,
   in float64, with Dask chunks of 256 days of one depth level. A std of 0 is written as NaN (`zero_as_missing`);
   training fills NaN with 1 and clips at 1e-16. Full recomputation (28 Oct 2026, booster node, 32 threads): 34.6 min,
@@ -263,7 +285,7 @@ DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_u
   `thetao_bottom` only have cause 1 (and the few `so` points of causes 2–3).
 - Conventions for the standardized store and tendency_std (decided and implemented on 28 Oct 2026, commit 5b7026c:
   `DownloadConfig.masks`, `static_variables`, `equal_tolerance`, `reference_period`, `TendencyStdConfig.zero_inflated`,
-  `dataloader_utils.get_loss_masks`, per-variable `Mask` and losses). The stores, their SquashFS images and
+  `training.loss_masks.get_loss_masks`, per-variable `Mask` and losses). The stores, their SquashFS images and
   tendency_std in `$FSCRATCH/graphcast/data/anomalies` were recomputed with them on 28 Oct 2026 (see Outputs); the
   anomaly_std floors take ~2 min to compute:
   1. Feb 29 is kept, standardized with Feb 28's climatology and anomaly_std (they vary smoothly), and its differences
@@ -304,7 +326,8 @@ DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_u
   (since split into `InputNormalization` and `OutputNormalization`) took its residual branch only
   `if self._residual_locations is not None`, always `None`, so training predicted the standardized targets directly and `tendency_std` was loaded but unused; models trained in that period are direct
   predictors. Fixed on 28 Oct 2026: the branch tests `_residual_scales` (residuals when `tendency_std` is given, direct
-  prediction otherwise, as the docstring says; `tests/test_normalization.py`). Experiment (28 Oct 2026, `exp_src` in
+  prediction otherwise, as the docstring says; `tests/test_predictors_normalization.py`). Experiment (28 Oct 2026,
+  `exp_src` in
   claude-work, `GRAPHCAST_EXP_RESIDUALS`): direct vs residual without output normalization vs residual /
   tendency_std, 2000 steps each, with the state error (z-score units) of predictions, persistence and climatology
   logged per step. Results (state error / persistence, steps 1900–2000): direct 0.56, residual unscaled 0.51,
@@ -322,8 +345,9 @@ DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_u
   remapping; the inverse remapping for evaluation on z-levels. In the model: the depth of each level becomes a 2D
   (3D with `zos`) feature next to the bathymetry (`glorys_deptho`), and loss level weights come from layer
   thicknesses H·Δσ instead of the 1D `depth` coordinate.
-- Training data path: `dataloader_utils.get_dataset` opens the store lazily with xarray-tensorstore and selects
-  `task.levels` (`dataloader.select_levels`); `StandardizedAnomalySource` stores only the path, levels, `split_date` and
+- Training data path: `data.stores.get_dataset` opens the store lazily with xarray-tensorstore and selects
+  `task.levels` (`data.source.select_levels`); `StandardizedAnomalySource` stores only the path, levels, `split_date`
+  and
   `dataset.io_threads` and reopens the store in each process (`__getstate__` drops it), so Grain workers never pickle
   TensorStore objects. A window is read with `xarray_tensorstore.read(...).compute()`. `tendency_std` and the mask
   are small and stay on `xarray.open_dataset`. Grain workers return shared-memory arrays (`xarray_jax.unwrap` to get
@@ -352,8 +376,8 @@ DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_u
     - `zarr_v3/tendency_std`;
     - `squashfs` (images of the raw data);
     - `graphcast_backup`;
-    - `graphcast/data/dataset` (except `glorys12_static_res-0p0625_levels-10`, the bathymetry of the `lambrechts*`
-      mesh configs) and `graphcast/data/stats` (2025, 10 levels).
+    - `graphcast/data/dataset` (except `glorys12_static_res-0p0625_levels-10`, the bathymetry of the `bathymetry_*`
+      and `lambrechts` mesh configs) and `graphcast/data/stats` (2025, 10 levels).
 - Inputs: local copies in `/e/fscratch/e-dev-2026d09-119/ogs-arco-ocean-50{,_climatology,_anomaly_std}`, or
   `s3://ogs-arco-ocean/{datasets,climatology,anomaly_std}/res=0p25`.
 - Reading: all arrays with xarray-tensorstore (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`):
@@ -366,13 +390,13 @@ DataArray (`configs/download/mask.toml`); training loads it as is (`dataloader_u
   before an explicit `ShardingCodec`. TensorStore fills shards in lexicographic order of the transposed grid and still
   reads single chunks, while zarr-python reads whole shards of such arrays ("Combining a `sharding_indexed` codec
   disables partial reads"). Morton order (zarr-python writer only) was dropped: 2 h to write, no faster to read.
-- Leap years: `downloader.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
+- Leap years: `data.download.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
   `_handle_leap_years` gave Feb 26 and 27 the same day).
 - S3 credentials come from the environment, never from configs (profiles are user-specific): on JUPITER
   `AWS_PROFILE=xarray-s3-writer` (a `credential_process` with `aws_signing_helper` in `~/.local/bin`, hence
   `APPTAINERENV_PREPEND_PATH`), or `FSSPEC_S3_ANON=true`. The default profile is an expired `aws login` session
   (`LoginRefreshRequired`). TensorStore cannot run a `credential_process` (it logs "Failed to open file ...
-  .aws/credentials" per request and reads anonymously), so `downloader.get_aws_credentials` resolves the keys with
+  .aws/credentials" per request and reads anonymously), so `data.download.get_aws_credentials` resolves the keys with
   botocore, exports them to `os.environ` and sets `aws_credentials: {type: environment}` (or `anonymous`), for S3
   inputs only. Keys are not refreshed (12 h for this role).
 - TensorStore auth: `aws_credentials` is a context resource (`ts.Context({"aws_credentials": {"type": ...}})`, passed
@@ -480,12 +504,27 @@ Preliminary (27 Oct 2026, login node with a 20-core quota, short runs, throwaway
 
 ## Architecture
 
+**Code layout** (16 Dec 2026, PR "subpackages"; the README's "Code layout" lists the packages): `mobydick` is split
+into `cli` (the click group, commands imported lazily from the `COMMANDS` registry; `cli.options` the logging option),
+`config` (`read_configs`), `task`, `geometry` (`gis`, `basis`, `grid`), `graphs` (`mesh`, `icosahedral`,
+`connectivity`, `pruning`, `model_graphs`, `graph_store`), `meshing` (GPL extra), `graph_statistics`, `data`, `gnn`,
+`predictors`, `leviathan`, `models`, `training`, `xarray_utils` and `plotting`. Every package with settings has a
+`config.py` (pydantic models with `extra="forbid"`, no shared base class; `ReadConfig` and `NamedOptaxConfig` forward
+their extra keys) that imports only other `config.py`, every package with commands a `commands.py` (thin click
+commands). Rules, checked by `tests/test_dependencies.py`: `geometry`, `graphs`, `graph_statistics` and `meshing`
+load no JAX; `data` imports no model, graph or training code (its functions take their settings sections); `graphs`
+no `data`; only `meshing` (not its `config`) imports gmsh and seamsh; `mobydick.cli`, `mobydick.meshing.config` and
+`mobydick.graphs.graph_store` load no JAX, Grain or Orbax. The notebooks still import the old module paths
+(`mobydick.mesh_graph`, `dataloader_utils`, …) until their own refactoring.
+
 **Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the best configuration:
 50 km mesh × 16 message passing steps, 40,000 steps, validation; `demo_5000.toml` is a
-5000-step demo on 8 nodes) validated by pydantic models in `training_config.py` (`TrainingConfig` with sections
-task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), mesh, mask, dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
-TOML are container paths (`/data/...`). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
-variables (`grain_utils.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker count.
+5000-step demo on 8 nodes) validated by pydantic models in `training/config.py` (`TrainingConfig` with sections
+task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), graph
+(the graph store), mask (only `fill_value`), dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
+TOML are relative to the data directory (`scripts/train.sh` passes `--data-dir /data`, where it binds the inputs). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
+variables (`data.grain_runtime.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker
+count.
 Variables (29 Oct 2026): targets `zos`, `thetao`, `so`, `uo`, `vo` and sea ice (`siconc`, `sithick`, `usi`, `vsi`),
 which are also inputs; static inputs `glorys_deptho`, `glorys_mask`, `glofas_mask`, `uparea`, `z`, `lsm` (no time
 dimension, as `land_sea_mask` in GraphCast); forcings the 8 ERA5 variables and `dis24`; year progress in both. Waves
@@ -495,16 +534,18 @@ so a volume variable's loss is about 1/n_levels of a surface variable's: surface
 `model.level_weights_coord` (default `depth`) and `model.level_weights_decreasing` (default true) set the level
 weights: linear in that coordinate, summing to 1.
 
-**Training loop** (`training.py`, helpers in `training_utils.py`): builds the mesh (`get_mesh` →
-`graph_file.read_graph_file`, `[mesh] path` and `level`), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
-TensorBoard logging, and a data-parallel `fsdp_map` over the device mesh (`sharding.py`). The train step is
-lowered and compiled once; its XLA memory analysis (`cli_utils.run_analysis_and_report`, "Memory usage" in the
+**Training loop** (`training/loop.py`, `loop.run`; the command in `training/commands.py`; helpers in `training/`:
+`predictor`, `optimizer`, `checkpoints`, `saved_model`, `parallel`, `tensorboard`, `memory`, `loss_masks`): reads the
+graphs (`get_graphs` →
+`graph_store.read_graph_store`, `[graph] path`; the dataset and tendency_std must have the file's grid), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
+TensorBoard logging, and a data-parallel map over the device mesh (`training.parallel.data_parallel`). The train step is
+lowered and compiled once; its XLA memory analysis (`training.memory.run_analysis_and_report`, "Memory usage" in the
 log) predicts GPU OOM before training starts.
 - **Step order** (sequential on purpose; overlapping the next batch with the step gained only 2.5 %): batch to the
   GPUs, step, wait, validation if due, preemption check, checkpoint if due, TensorBoard, the step line `Step N
   timings: data D s, compute C s, checkpoint K s, total T s, elapsed E s` (parsed by JUBE). Metrics become host
   values only when saved or logged, and TensorBoard writes on process 0 only.
-- **Checkpoints** (`[checkpoints]`, `orbax_utils`): the loop decides the saves, after step n when `(n + 1) %
+- **Checkpoints** (`[checkpoints]`, `training/checkpoints.py`): the loop decides the saves, after step n when `(n + 1) %
   save_interval_steps == 0` (a multiple of `validation.interval_steps`, so every regular checkpoint has a
   `valid_loss`), after the last step, and at a preemption. A checkpoint holds the state after its step, so
   `--continue` resumes at latest + 1 (before Nov 2026 it resumed at latest, one step behind). Retention:
@@ -516,7 +557,7 @@ log) predicts GPU OOM before training starts.
 - **Preemption:** Slurm sends SIGTERM 120 s before the limit (`train.slurm`, `--signal=TERM@120`; KillWait is 30 s).
   JAX's preemption service catches it, all processes agree on a sync step (`reached_preemption`), the loop saves,
   waits for the commit and exits with status 75 without saving the model: resume with `--continue` (same
-  `MOBYDICK_GRAIN_NUM_WORKERS`). Grain workers ignore SIGTERM (`dataloader_utils.ignore_sigterm`), and the loop closes
+  `MOBYDICK_GRAIN_NUM_WORKERS`). Grain workers ignore SIGTERM (`data.pipeline.ignore_sigterm`), and the loop closes
   the iterator in a `finally` to stop them (Python's exit would send them SIGTERM and wait forever).
 - **Orbax:** the per-process mesh workaround for Orbax issue 2545 was removed (fixed in the image's Orbax 0.12.4).
   A save copies one replica of each replicated array to the host (split over the GPUs by replica-parallel saving),
@@ -540,22 +581,35 @@ log) predicts GPU OOM before training starts.
     step takes 8.2 s instead of 0.42 s at 120 km × 8, and 50 km × 16 needs 81.5 GiB (OOM). Use it only to debug or
     to check restores (`APPTAINERENV_XLA_FLAGS`).
 
-**Predictor stack** (`training_utils.get_predictor`), outermost first:
-`Mask` (`mask.py`, per-variable loss masks) → `OutputNormalization` (`normalization.py`, residuals / tendency_std) →
-[`InputNormalization`, only with input statistics; the standardized store needs none] → `Bfloat16Cast` (`casting.py`)
-→ the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). Training is one-step; `autoregressive.py` / `rollout.py` handle multi-step.
+**Predictor stack** (`training.predictor.get_predictor`), outermost first:
+`Mask` (`predictors/mask.py`, per-variable loss masks) → `OutputNormalization` (`predictors/normalization.py`, residuals
+/ tendency_std) →
+[`InputNormalization`, only with input statistics; the standardized store needs none] → `Bfloat16Cast`
+(`predictors/casting.py`)
+→ the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). Training is one-step;
+`predictors/autoregressive.py` / `predictors/rollout.py` handle multi-step.
 
-**Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): grid ↔ mesh connectivity comes from `mesh_connectivity.py` (encoder edges by
-radius query, decoder edges by containing triangle, both restricted by the ocean mask; the k-d tree query uses all
-cores since 11 Nov 2026, one thread before, with the same edges). The encoder radius at each mesh vertex is
-`radius_query_fraction_edge_length` × the longest triangle edge at the vertex (`mesh_graph.longest_incident_edges`,
-since 11 Nov 2026; before, × the mesh size field, i.e. the target size, which left ocean points inside coastal
-triangles without encoder edges; GraphCast uses the longest edge of the whole mesh). With
-`model.connected_grid_nodes` only grid points that are encoder senders or decoder receivers become grid nodes;
-the decoder writes back only ocean (unmasked) points. Three `DeepTypedGraphNet`s (`deep_typed_graph_net.py`,
-built from `typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
-(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). Feature construction is in `leviathan/model_utils.py`;
-geodesic edge features use `gis_utils.py`.
+**Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
+(`_graphs: model_graphs.ModelGraphs`, one mesh; a hierarchy is refused) and builds no connectivity (since 14 Dec 2026;
+before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
+`connected_grid_nodes`, settings now gone; see "Graph stores"). Grid nodes are the unmasked points (what
+`connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
+model ignores the decoder weights (for the planned interpolating decoder). Saved models
+(`training/saved_model.py`, since 17 Dec 2026; before, an `.npz` of GraphCast's serialized `CheckPoint` dataclass,
+which cannot be loaded any more; in PR #25, of the same day, Orbax directories) are Zarr v3 directories written with zarr-python (no Orbax): the parameters (group `params`, the parameter
+`name` of Haiku module `path` as the array `params/<path>/<name>`, one chunk, Blosc-zstd with shuffle) and
+`SavedModelSettings` as JSON in the root group's attributes (`settings`: the frozen `[model]` settings, the task with
+its levels resolved to depth positions, description, license); process 0 writes host copies into a temporary sibling
+directory renamed when complete, and `--overwrite` replaces only a saved model. No mesh, grid or tendency_std:
+running one needs its graph store and tendency_std (decided).
+`load_model` restores the parameters as host numpy arrays whatever devices trained them. The model's settings are the
+pydantic `LeviathanConfig` (frozen), the task one frozen pydantic `mobydick.task.Task` (the `[task]` table; `levels`
+may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the task at the dataset's levels, which
+models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
+`DeepTypedGraphNet`s (`gnn/deep_typed_graph_net.py`,
+built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
+(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). Feature construction is in `leviathan/features.py`;
+geodesic edge features use `geometry/gis.py`.
 
 **Memory controls** (`[policy]`):
 - Every block is `hk.remat`'d with `save_and_offload_only_these_names`; the names are `embedder`,
@@ -570,42 +624,101 @@ geodesic edge features use `gis_utils.py`.
 - `edge_chunk_size > 0` updates large edge sets in remat'd chunks (`typed_graph_net._edge_update`). It saves GPU
   memory but costs compute.
 
-**Data** (`dataloader.py`, `dataloader_utils.py`, `grain_utils.py`, `data_utils.py`, `xarray_jax.py`): windows of
+**Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
+`xarray_utils/xarray_jax.py`): windows of
 the standardized anomaly store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
-workers; residuals are normalized with `tendency_std`, and the boolean surface mask comes from `moby-dick
-download-mask`. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
+workers; residuals are normalized with `tendency_std`, and the boolean surface mask (from `moby-dick download-mask`) comes
+from the graph store. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
 GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 1 worker x 2 threads.
 
-**Meshes**: `meshing/geospatial_mesh.py` (seamsh, coastline shapefiles; the `mesh` extra) generates mesh files from
-`configs/mesh/*.toml`;
-generated meshes and geometry live in `data/geometry` (gitignored, bound as `/data/geometry`).
-- **Graph files** (14 Dec 2026, `mobydick/graph_file.py`, written by `make-ocean-mesh` and `make-icosahedral-mesh`;
-  decided: the simplest NetCDF-4, groups read and written with `xr.DataTree`, no UGRID conventions; the UGRID mesh files
+**Meshes**: `meshing/` (seamsh, coastline shapefiles; the `mesh` extra: `ocean_mesh.py`, `size_fields.py`,
+`coastline.py`, the command in `commands.py`) generates mesh files from `configs/mesh/*.toml`;
+generated meshes and geometry live in `data/geometry` (gitignored, bound as `/data/geometry`; `geometry/` in the data
+  directory of the configs).
+- **Graph stores** (17 Dec 2026, `mobydick/graphs/graph_store.py`, written by `make-ocean-mesh` and
+  `make-icosahedral-mesh`; the graph files of 14–17 Dec 2026 were NetCDF-4 with the same groups and variables, and
+  the text below still says "graph file" for them; decided on 17 Dec 2026: one cloud-optimized format for data,
+  graphs and models, Zarr v3 directories with consolidated metadata, every array one chunk compressed with Blosc
+  (zstd, shuffle), written and read with `xr.DataTree`; `uniform_200km` gives a store identical to the NetCDF file,
+  14 MB in 33 files, read 3–4× faster; `--overwrite` replaces only a graph store (`check_output`), as writing deletes
+  the directory; NetCDF graph files are not read: regenerate them, or convert one with
+  `xr.open_datatree(nc).to_zarr(...)`;
+  decided on 14 Dec 2026: the simplest structure, groups read and written with `xr.DataTree`, no UGRID conventions; the UGRID mesh files
   of 27 Nov–14 Dec opened in QGIS and ParaView only with workarounds, dropped as fruitless): everything a model's
-  graphs need, built once by `mobydick.model_graphs.build` (`ModelGraphs`: grid, meshes, `encoders[l]` level l−1 → mesh
+  graphs need, built once by `mobydick.graphs.model_graphs.build` (`ModelGraphs`: grid, meshes, `encoders[l]` level l−1
+  → mesh
   l, `decoders[l]` mesh l → level l−1, the grid being level −1):
-  - root attributes `levels` and `radius_query_fraction_edge_length`; `/grid`: `lat`, `lon`, boolean `mask` (the
+  - root attributes `levels`, `radius_query_fraction_edge_length` and `decoder_circumradius_factor`; `/grid`: `lat`, `lon`, boolean `mask` (the
     unmasked points, row-major, are the grid nodes);
   - `/mesh<l>`, finest first: `vertices` (Earth-centred metres), `faces`, `edges` (the processor's, directed, sender
     first), `mesh_size`, `size_<field>`, attributes `description` and `license`;
   - `/grid_to_mesh0`, `/mesh<l-1>_to_mesh<l>`: encoders (`senders`, `receivers`), radius query from the lower level's
     nodes, radius `radius_query_fraction_edge_length` × the longest triangle edge at each vertex;
   - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: decoders, the 3 vertices of each receiver's closest face, with the
-    barycentric `weights` of the closest point (float32; `basis_utils.barycentric_coordinates`, one trimesh query),
+    barycentric `weights` of the closest point (float32; `geometry.basis.barycentric_coordinates`, one trimesh query),
     the weights of the planned interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
-    `inside` flag (unused).
-  The mask and the radius are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the mesh commands
-  read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
+    `inside` flag (unused). **Decoder cutoff** (15 Dec 2026, same rule for every decoder): a receiver whose orthogonal
+    projection onto its closest face's plane is more than `decoder_circumradius_factor` circumradii (1.5 in every
+    shipped config, ≥ 1 so that a node inside a face is never dropped) from the face's circumcentre gets no edges
+    (`geometry.basis.circumcircle_distances`): a node in a basin or channel the mesh leaves out is no longer decoded
+    from a face hundreds of km away. Kept nodes keep the clamped weights of the closest point. Such a grid node gets
+    only Leviathan's update of its own latent (the mesh2grid GNN updates every grid node), so since 16 Dec 2026 it is
+    left out of the loss and predicted as its input (`ModelGraphs.decoded_grid_mask`, combined into
+    `training.loss_masks.get_loss_masks`; training logs how many); in the V-cycle the finer mesh keeps its own state
+    there. **Ties** (16 Dec 2026): when the closest point is a vertex or lies on an edge, every face containing it is
+    as close, and the closest-face query returns any of them; the node is kept if any of them passes the cutoff, and
+    decoded from the one with the shortest longest edge among those that do (`model_graphs.break_ties`, weights below
+    1e-6 taken as 0), with the weights of the same closest point: Leviathan's decoder edges come from all 3 vertices
+    whatever their weights, so the largest face (the easiest to pass) would add long edges. Against the query's face:
+    `uniform_50km` 15 more grid nodes kept (none lost) and another face for 82 kept nodes, `uniform_25km` 9 and 69,
+    `hierarchy_50km_coast_10km` 11 and 55 (its mesh-to-mesh decoder: the same nodes, another face for 504); the
+    longest decoder edge is unchanged (62.1 km at 50 km). At 50 km 13,872 grid nodes have such a closest point; the
+    step takes 0.2 s (the query 13 s).
+    Graph files made before then differ in these nodes.
+  The mask, the radius and the cutoff are the `[graph]` table of every mesh config (`graphs.config.GraphConfig`); the
+  mesh commands read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
   built themselves before (a test; and on 14 Dec 2026 on the laptop for `uniform_120km` and every level of
-  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, an older copy than the training
-  mask's 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB peak (0.9 GB without them),
-  11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
-- **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
+  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, which is ARCO-OCEAN version 2's
+  mask, see below; the training mask has 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB
+  peak (0.9 GB without them), 11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
+  - **Cutoff at 1.5 on `hierarchy_50_120_300km`** (its version of 27 Nov 2026, now `hierarchy_50km`; 15 Dec 2026,
+    laptop, local mask of 693,310 points): left out 1,213 grid nodes (0.17 %), 6,343 mesh0 nodes (3.5 %) and 1,790 mesh1
+    nodes (5.8 %); the longest decoder edge goes from 196 to 75 km (to the grid), 1,546 to 186 km (mesh1 → mesh0) and
+    2,007 to 480 km (mesh2 → mesh1). The test costs 0.1 s per decoder against 11 s for the closest-face query. The
+    long edges were shortcuts: with them the hierarchy × [16, 16, 16] linked the Black Sea to the Aegean and the Gulf
+    of Boothia to Foxe Basin in 0–4 steps;
+    without them 20–29 and 62 steps (the uniform meshes' values), and Baltic–North Sea ocean → basin falls from 99.8 %
+    to 49.5 %. Graph files written before then lack the attribute: regenerate them. With the default
+    `mesh2grid_edge_normalization_factor` (none) Leviathan divides decoder edge lengths by the longest decoder edge,
+    which the cutoff shortens: a model trained on a graph file from before the cutoff gets other edge features on a
+    file from after (do not mix them). `ModelGraphs` checks that each decoder gives every node 0 or 3 edges and
+    reaches some node.
+  - **Masks of the graph files** (16 Dec 2026): every graph file made on the laptop used `data/glorys_mask_surface`
+    (693,310 sea points), which equals cell by cell the surface sea mask of ARCO-OCEAN version 2, `seafrac > 0` at
+    the first level (`s3://ogs-arco-ocean/historical/res=0p25`, Icechunk, read anonymously; same grid; copy in
+    `data/arco_ocean_v2_mask_surface`, 43,889 of its cells partly sea). The training mask on JUPITER (`glorys_mask`
+    of version 1 at level 0, `moby-dick download-mask`) has 693,039 points: graph files made with it differ.
+  - **Grid points with no mesh input** (16 Dec 2026, the meshes of 16 Dec, the version 2 mask): points with neither
+    encoder nor decoder edges (their prediction comes only from their own input, through the decoder's update of their
+    own state; left out of the loss since 16 Dec 2026, with every other undecoded point): `uniform_50km` 4,829 (0.70 %;
+    5,210 without encoder edges, 5,845 without decoder edges), `uniform_25km` 5,241, `uniform_100km` 4,398,
+    `uniform_200km` 4,002, `bathymetry_50km` 4,895, `hierarchy_20km_coast_20km` 5,334, `hierarchy_50km_coast_10km` 5,602
+    (0.81 %), `lambrechts` 2,438 (with the Black Sea, Azov and Marmara, up to 1,180 km from the mesh); the 27 Nov
+    hierarchy had 673. Half of them lie north of 60° N (2,391 at 50 km) and 902 are single coastal points; at 50 km they
+    lie a median 23 km (90th percentile 78 km, at most 276 km) from the nearest vertex. Largest clusters at 50 km (≥ 50
+    points): Khatanga Gulf, Franz Josef Land, the north of the Gulf of California, the Alexander Archipelago, the fjords
+    of Ellesmere Island, Svalbard, northern and eastern Greenland (Uummannaq, Scoresby Sund) and Baffin Island, the
+    Strait of Magellan, the Strait of Georgia, the Seto Inland Sea and the Danish Belts. The count follows the mesh size
+    at the coast more than the coastline: both the encoder radius and the cutoff shrink with the coastal triangles
+    (`hierarchy_50km_coast_10km`, 10 km at the coast: points a median 12 km from the mesh; the 27 Nov hierarchy had 50
+    km triangles at its 10 km coastline). Script:
+    `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/mask_v2/orphans.py` (laptop).
+- **Settings:** validated by `meshing.config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the
   minimum of the fields. Invalid settings and an existing output fail before meshing.
-- **Tests:** `tests/test_mesh_config.py` validates the shipped configs (and that uniform ones name their size) and
+- **Tests:** `tests/test_meshing_config.py` validates the shipped configs (and that uniform ones name their size) and
   meshes a synthetic coastline (a ring at 70°S, 1000 km, 0.5 s).
 - **Reproducibility:** regenerating `uniform_120km` with the current code gives identical vertices and triangles.
 - **Fixed on 30 Oct 2026:**
@@ -635,14 +748,40 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   (default true) runs gmsh's Relocate2D after meshing. After meshing, `make-ocean-mesh` logs a warning for each
   component of at most `[mesh] small_component_max_faces` (3; 0: no check) triangles (a sea smaller than the mesh
   size is one triangle). seamsh's progress bars show only on a terminal. Tests on the synthetic channel coastline:
-  `tests/test_mesh_config.py`.
+  `tests/test_meshing_config.py`.
 - **Hierarchies in one config** (27 Nov 2026): `MeshGenerationConfig` takes one mesh (`coarsen_boundaries`, `fields`)
   or `[[levels]]`, finest first, each with its own `coarsen_boundaries` (seeds included) and `fields`;
   `make-ocean-mesh` loads the coastline once, meshes each level in a gmsh model of its own, refuses levels not finest
-  first (by median edge) and writes one graph file with the encoders and decoders between levels (`--msh F.msh` gives
-  `F_level<l>.msh`). With `--msh`, the gmsh files are written only
-  after the level-order check passes.
-  `configs/mesh/hierarchy_50_120_300km.toml` (decided: the finest keeps the strait refinement and one connected ocean;
+  first (by vertex count, since 15 Dec 2026; the median edge until then, which a 10 km shore-proximity field at every
+  level makes about equal) and writes one graph store with the encoders and decoders between levels (`--msh F.msh` gives
+  `F_<name>.msh` after each level's `name`, `F_level<l>.msh` for a level without one; names are unique). With
+  `--msh`, the gmsh files are written only after the level-order check passes. They hold the triangles and nodes of
+  the graph store, one discrete surface per piece, largest first, so that gmsh colours the pieces apart (since 15 Dec
+  2026; before, the whole gmsh model, whose geometry points, such as the coastline's B-spline control points, lie off
+  the mesh and showed in gmsh).
+  **15–16 Dec 2026** (maintainer's revision; replaced by the configs of 16 Dec 2026, below) four hierarchy configs,
+  named after the finest level, each level's
+  mesh size growing linearly from the coastline's coarsening size to the level's size (`shore_proximity`, `field_max`
+  the width of six geometrically growing rows, `n_max = 5`; with `n_max = 4` the 50 km hierarchy had 3.5–5 % fewer
+  vertices), seeds at each level for the seas lost without one that stay pieces of at least 15 triangles. Made locally:
+  - `hierarchy_50km.toml` (was `hierarchy_50_120_300km.toml`): levels 50 / 120 / 300 km, coastline at about half the
+    size (25 / 60 / 160 km; the Strait of Gibraltar closes at 25 km, the Strait of Sicily at 160 km), `field_max` 220 /
+    525 / 1,345 km, 7 / 13 / 13 seeds besides the North Pole; 235,505 / 52,441 / 11,014 vertices (27 Nov: 181,970 /
+    30,916 / 5,001), 8 / 13 / 14 pieces; 5,865 grid points undecoded (12,921 without seeds: Arctic fjords and
+    channels), 3,334 and 1,707 nodes left out by the mesh-to-mesh decoders (Aegean islands, Canadian Arctic,
+    Philippine and Molucca seas, Bahamas); 51 s, 3.7 GB, 39 MB.
+  - `hierarchy_20km.toml`: levels 20 / 80 / 320 km, coastline 10 / 40 / 160 km, `field_max` 85 / 350 / 1,395 km, 3 / 7
+    / 13 seeds; 1,249,314 / 103,791 / 10,641 vertices, 4 / 8 / 14 pieces; 7,029 grid points undecoded, 14,947 and 3,993
+    nodes left out (Canadian Arctic, gulfs of the Kara Sea, Philippine seas, Aegean islands, fjords of Antarctica,
+    Greenland and Chile); 3.4 min, 5.6 GB, 140 MB.
+  - `hierarchy_50km_coast10.toml` and `hierarchy_20km_coast10.toml`: the same levels, the coastline at 10 km at every
+    level, `field_max` 155 / 290 / 600 km and 85 / 215 / 630 km, seeds in the Black Sea, Azov and Marmara only (941 grid
+    points lost without them at 50 km); 374,815 / 230,389 / 205,822 and 1,249,314 / 265,183 / 204,745 vertices, 4
+    pieces per level; 6,718 and 7,029 grid points undecoded, 6–10 nodes left out by each mesh-to-mesh decoder; the
+    10 km coast dominates the coarser levels (median edge about 25 km at every level of the 50 km one, hence the
+    vertex-count order check); 2.4 and 4.4 min, 4.1 and 4.9 GB, 85 and 172 MB.
+  The description below is of the version of 27 Nov 2026 (then `hierarchy_50_120_300km.toml`).
+  (decided: the finest keeps the strait refinement and one connected ocean;
   the coarser levels coarsen the coastline at their size, with seeds, and may be in pieces), made locally on 27 Nov
   2026 (seamsh 0.6.0+fork, gmsh 4.15.2 macOS wheel, 41 s, 1.4 GB, 26 MB file):
   - 50 km: 181,970 nodes, one piece; targets failed at the coast (worst gamma 0.01, smallest angle 3.7°, 0.39 % below
@@ -657,9 +796,90 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     smallest angle 7.3°, 87 % of the poor faces at the coast.
   - All seeds checked at sea against the GLORYS static depth (`data/dataset/glorys12_static_res-0p25_levels-10.zip`).
     seamsh's lost-seed warnings print the seed as (longitude, latitude), the order it receives.
+- **Mesh configs since 16 Dec 2026** (maintainer's revision; seamsh 0.6.0+fork, made on the laptop): one coastline
+  coarsening per config, the same at every level, no strait refinement, seeds for the seas behind closed straits. Every
+  level coarser than its coastline has a `shore_proximity` field from the coastline's size to the level's size over
+  `field_max` = (√3/2)(size_max − size_min) / ((size_max/size_min)^(1/n) − 1) with n = 6: the width of n rows of
+  triangles, a triangle's height apart, whose sizes grow geometrically (the derivation is in each config; the
+  maintainer's draft had √(3/2) for the row spacing). `tests/test_meshing_config.py` checks these conventions.
+  - **Code changes with them:** `shore_proximity` measures the distance from the level's coarsened coastline (before,
+    it read the shapefile again, so islands, seas and fjords the coarsening removes still refined the mesh for up to
+    `field_max` around them: uniform 200 km 90,630 vertices then, 76,670 now); its `filepath`, `physical_name_field`
+    and `curve_type` settings are gone. `bathymetry_hessian` fills land with the nearest sea depth before smoothing
+    (before, with 0: a step at every coast).
+  - `uniform_<N>km` (25 to 200 km): 20 km coastline, `shore_proximity` 20 → N km, seeds in the Mediterranean, Black Sea,
+    Azov, Marmara and Baltic (the Red Sea needs none: Bab-el-Mandeb stays open at 20 km). Gibraltar, the Danish and the
+    Turkish straits close: the Mediterranean, Baltic, Black Sea, Azov and Marmara are separate pieces, so no message
+    passes between them and the ocean (the meshes before 16 Dec linked them within 0–6 steps). Lost without a seed: the
+    north of the Gulf of California (92 grid points at 50 km), Arctic channels and fjords (Svalbard, Franz Josef Land,
+    Severnaya Zemlya, the Canadian Arctic, Greenland), the Strait of Magellan, the Strait of Georgia. Vertices at 25 /
+    30 / 35 / 40 / 50 / 60 / 70 / 85 / 100 / 120 / 150 / 200 km: 723,183 / 525,894 / 406,546 / 327,437 / 234,287 /
+    182,578 / 151,084 / 122,182 / 106,627 / 94,640 / 84,416 / 76,670 (the 20 km coast dominates the coarse meshes: about
+    10,000 vertices would cover the ocean at 200 km); 6 pieces each; 5,100–6,200 grid points too far from the mesh to be
+    decoded. The 50 km mesh meets every quality target (worst gamma 0.57, smallest angle 26.8°, 0.25 % below 0.8), which
+    the 10 km coastline failed. `uniform_mini.toml` was removed.
+  - **Not the meshes of before** (decided: accepted, documented): graph files made from the uniform configs before
+    16 Dec 2026 (10 km coastline, strait refinement) are different meshes under the same names: do not mix them in
+    comparisons. `uniform_50km`, the production mesh, has 234,287 vertices (181,970 before, +29 %): check the GPU
+    memory (memfit) before production runs. The coarse meshes are no longer a resolution series (85–200 km: 77–122 k
+    vertices), so the JUBE baseline (`uniform_120km`, about 3× its old size), `demo_5000` and the mesh studies are
+    not comparable with earlier results.
+  - `bathymetry_<N>km` (25, 50, 100, 200 km): as `uniform_<N>km` with a `bathymetry` field (GLORYS12 `deptho`, linear
+    in √depth from 20 km at zero depth, `q_low = 0`, to S at its 90th percentile, ~5,300 m) instead of the uniform
+    one, and `shore_proximity` 20 km → S; S = 26 / 60 / 151 / 350 km matches the uniform vertex counts (730,212 /
+    238,048 / 107,919 / 77,256, within 1.6 %; estimated first from ∫ dA / s² on the depth grid, then meshed). With
+    20 km on the shallowest tenth of the ocean (`q_low = 0.1`, ~231 m), the 100 and 200 km meshes would exceed the
+    uniform counts at any S. At 25 km the field barely varies (20–26 km). Quality at 50 km: worst gamma 0.59, smallest
+    angle 27.1°. They replace `lambrechts_mini` and `lambrechts_coarse` (removed) for comparisons with the uniform
+    meshes.
+  - `lambrechts.toml`: the World Ocean mesh of Lambrechts et al. (2008, section 3.3): shore proximity 30 → 200 km over
+    500 km, √depth 25–500 km and the bathymetry Hessian 25–500 km (both between the 10th and 90th percentiles, which
+    the paper does not give), 10 km coastline, no seeds besides the ocean (Black Sea, Azov, Marmara lost). 393,980
+    triangles (the paper: 436,409, GSHHS and ETOPO1), 205,118 vertices; worst gamma 0.34, smallest angle 13.8°
+    (below the targets), 0.84 % below gamma 0.8, most poor faces away from the coast (the Hessian's sharp size changes
+    over seamounts and trenches). Without the Hessian field: 109,534 vertices, 0.32, 10.1°, 1.05 %.
+  - Hierarchies, `hierarchy_<N>km_coast_<C>km`, levels finest first, the same seeds at every level (20 km coastline:
+    as the uniform configs; 10 km: Black Sea, Azov, Marmara): `hierarchy_20km_coast_20km` (20 / 80 / 320 km; the
+    20 km level has no `shore_proximity` field) 1,085,899 / 130,025 / 69,005 vertices, 6,219 grid points undecoded;
+    `hierarchy_20km_coast_10km` 1,211,259 / 223,398 / 151,616, 6,920; `hierarchy_50km_coast_20km` (50 / 200 km, the
+    meshes of `uniform_50km` and `uniform_200km`) 234,287 / 76,670, 5,845; `hierarchy_50km_coast_10km` 323,882 /
+    164,264, 6,466. Mesh-to-mesh decoders leave out 4–13 nodes. Times 1–4.2 min, at most 3.8 GB.
 - **Descriptions** of all `configs/mesh/*.toml` match their fields (checked on 30 Oct 2026). The `lambrechts*`
-  configs take the smaller of a shore-proximity and a bathymetry field; they said "uniform 300 km" before.
-  `domain.sampling` in them is ignored (the shore-proximity field has its own).
+  configs took the smaller of a shore-proximity and a bathymetry field; they said "uniform 300 km" before.
+- **Coastline version** (checked on 16 Dec 2026): `ne_10m_coastline` (Natural Earth 1:10m physical) has file version
+  `5.0.0-pre9` (its `VERSION.txt`), the same file in every release from 5.0.0 to 5.1.2 (May 2022, the latest) and on
+  `master` of `nvkelso/natural-earth-vector`; the CDN's zip (naciscdn.org) is that file. The laptop copy is identical
+  (`git hash-object` of the `.shp`: `2066748e6cc68b7e6ac701d486658cb721cb772b`). The configs said "version 4.1.0"
+  until 16 Dec 2026: the newest entry of the version history in the bundled README, which was not updated for 5.0
+  (release 4.1.0 shipped file version 4.0.0, a different file). Graph and mesh files made before then carry the old
+  text in their `description`. To do: check the JUPITER copy in `data/geometry/ne_10m_coastline` the same way.
+- **Encoder edges across land: parked** (16 Dec 2026, maintainer's decision after a feasibility study). Idea: drop an
+  encoder edge when land (an isthmus, a peninsula, an island) lies between its ends, so that a node does not see
+  across it. Prototype (scratch, `hierarchy_50km`, laptop): Natural Earth's `ne_10m_land` (version 5.1.1, the same
+  file from release 5.0.0 to 5.1.2) in the south-polar stereographic plane, where the point at infinity is the North
+  Pole (water): every land mass, Antarctica included, is a bounded polygon, and `shapely.union_all` dissolves the
+  seams of land split at ±180° and Antarctica's slit to the pole (no stitching of coastline lines, which the
+  north-polar plane needs: pieces, 100 m gaps at the antimeridian, Antarctica a ring around the land); an STRtree of
+  the rings in pieces of 50 points finds the edges that touch land; each such edge is intersected with those land
+  polygons, and a land part touching neither end is a crossing (an end on land is a coastal node, not a crossing:
+  22 % of mesh0's boundary vertices lie on Natural Earth land, so no end may be assumed at sea). Edges are straight in
+  the plane, not great circles: up to ~4.5 km off for 200 km edges at 70° S, ~0.8 km at the equator, under 0.2 km for
+  grid → mesh0 edges; exact crossings would need gnomonic projections (six cube faces). Cost: 36 s and 1.5 GB for the
+  three encoders. Edges dropped by the width of the land crossed (median 2.9 / 5.0 / 8.9 km for the three encoders):
+
+  | Encoder (edges) | any land | ≥ 1 km | ≥ 5 km | ≥ 20 km |
+  |---|---|---|---|---|
+  | grid → mesh0 (1.02 M) | 2,348 (0.23 %) | 1,974 | 633 | 17 |
+  | mesh0 → mesh1 (361 k) | 5,699 (1.58 %) | 5,167 | 2,845 | 301 (0.08 %) |
+  | mesh1 → mesh2 (81 k) | 2,595 (3.20 %) | 2,450 | 1,780 | 646 (0.80 %) |
+
+  With any land, 962 grid points and 637 mesh0 vertices (archipelagos: Bahamas, Cuba, Indonesia) lose all their
+  grid → mesh0 edges, 1,888 mesh0 and 899 mesh1 nodes all their mesh-to-mesh edges; with ≥ 20 km, none, 33 and 142. A
+  threshold on the land mass's area does not help (a 2 km cape of Eurasia is Eurasia). Most crossings are capes,
+  islets and coastline wiggles of a few km; real barriers (≥ 20 km) are rare, so the feature was parked. If taken up:
+  a minimum land width (~20 km), the encoders only, shapely in the `mesh` extra, and land and coastline from the same
+  release (`ne_10m_land` has 2,741 small islands the coastline lacks). Earlier variants measured: grid-mask sampling
+  (rule ocean…land…ocean, ~1 s per encoder) and the coastline lines with 3D arc intersections (4.3 s for grid → mesh0).
 - **seamsh limits the domain** (11 Nov 2026, read from the fork's `develop` at `f1ab87d` and measured with the
   standalone `validate_seamsh.py`): `coarsen_boundaries` keeps only the water reachable from the single seed `x0`
   (moby-dick: the stereographic origin, the North Pole) by a flood fill over a Delaunay triangulation of the coastline
@@ -675,7 +895,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   the fork's `develop`: kit with PR guide, notes (bugs with line numbers), validation script, reference results, data
   and moby-dick's mesh code in `$PROJECT/claude-work/ed336b51-7c1c-4db2-b3ca-b6880ad836fd/seamsh-refactoring-kit{,.tar.gz}` (copy it out before this session's directory is deleted). The script reproduces
   `uniform_120km.msh` exactly (vertices within 1.4e-9 m, same triangles).
-- **Black Sea in the configs (11 Nov 2026):** every ocean config refines the coarsening
+- **Black Sea in the configs (11 Nov–16 Dec 2026; seeds since then):** every ocean config refined the coarsening
   (`[[coarsen_boundaries.fields]]`, 250 m, growth 0.02) and the mesh (`[[fields]]`, 3 km, growth 0.3) with the
   `point_refinement` field at the Bosporus, Dardanelles and Kerch Strait.
 - **Meshes made with seamsh v0.6.0+fork (12 Nov 2026):** `pyproject.toml` pins the fork's release tag (its
@@ -704,7 +924,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   the Black Sea stays a separate basin: 47–61 hops from the Aegean through the strait elements, more than any
   `gnn_msg_steps`; what changes is that its ocean points get mesh vertices. A coarser coastline (30 km) with nine
   straits refined keeps every basin but lowers the smallest angle at 120 km to 2.5°: 10 km stays the better choice.
-- **Processor edges go both ways since 11 Nov 2026:** `mesh_graph.faces_to_edges` (from GraphCast) gave each face's
+- **Processor edges go both ways since 11 Nov 2026:** `graphs.mesh.faces_to_edges` (from GraphCast) gave each face's
   edges in one direction, which covers both only on a closed mesh. On the ocean meshes the coastline edges belong to
   one face, so they were one-way (3,612 of 194,040 edges at 120 km, 9,357 of 1,061,739 at 50 km): every model trained
   on ocean meshes before then, including the mesh study and the icosahedral comparison, passed messages along the
@@ -764,8 +984,9 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       2026 every `moby-dick` command loaded gmsh and seamsh, so the training image (with NVIDIA's proprietary
       libraries in the same process) could not be distributed. **Since 27 Nov 2026 (the settled plan of the seamsh
       notes):** gmsh and seamsh are the optional `mesh` extra; only `mobydick.meshing` imports them (`make-ocean-mesh`,
-      loaded lazily by the CLI, which says what to install when the extra is missing); training reads graph files
-      with xarray (`mobydick.graph_file`). The training image (`spack.yaml` without Ubuntu's `gmsh` and `python3-gmsh`) holds
+      loaded lazily by the CLI, which says what to install when the extra is missing); training reads graph stores
+      with xarray (`mobydick.graphs.graph_store`). The training image (`spack.yaml` without Ubuntu's `gmsh` and
+      `python3-gmsh`) holds
       no GPL code and its recipe checks that; `tests/test_mesh_extra.py` and the CI job `core` keep it so. The training
       image itself stays unpublished (NVIDIA's terms: publish the recipe). The mesh image (`containers/mesh.def`,
       micromamba `mambaorg/micromamba:2.10.0`, `containers/mesh-environment.yml`: conda-forge GDAL 3.13.1 and gmsh
@@ -777,7 +998,6 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       exception; Spack's and Ubuntu's readline (GPL-3.0) are not linked by GDAL; OpenCASCADE (with gmsh) LGPL-2.1.
     - The base image `nvcr.io/nvidia/jax` is governed by the NVIDIA Software License Agreement and Product-Specific
       Terms for AI Products (`/workspace/license.txt`): check them before sharing `moby-dick.sif` outside the project.
-      The `graph-gpu` extra (nx-cugraph, Apache-2.0) pulls proprietary CUDA libraries.
     - `configs/analysis/ocean_regions.toml` (all ocean regions of graph-statistics, passed to the command as an
       argument) is partly adapted from the IHO Sea Areas v3 (Flanders Marine Institute 2018,
       https://doi.org/10.14284/323, CC BY-NC-SA 4.0), so the whole file is CC BY-NC-SA 4.0 (non-commercial,
@@ -786,10 +1006,11 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       check a dataset's own record.
     - Mesh files are declared CC BY-NC-SA 4.0 in every mesh config (perhaps copied from GraphCast's weights license),
       although their inputs need neither NC nor SA (Natural Earth is public domain; GLORYS bathymetry, used by the
-      `lambrechts*` meshes, is under the Copernicus Marine licence, which allows commercial use with attribution, and
-      that attribution is missing from their license text). Trained model weights have no declared license, and the
-      README does not state the data attributions (Copernicus Marine for GLORYS and WAVERYS, C3S for ERA5, CEMS for
-      GloFAS) needed when distributing weights, predictions or derived data. Decisions for the maintainer.
+      `bathymetry_*` and `lambrechts` meshes, is under the Copernicus Marine licence, which allows commercial use with
+      attribution, and that attribution is missing from their license text). Trained model weights have no declared
+      license, and the README does not state the data attributions (Copernicus Marine for GLORYS and WAVERYS, C3S for
+      ERA5, CEMS for GloFAS) needed when distributing weights, predictions or derived data. Decisions for the
+      maintainer.
 <!-- REUSE-IgnoreEnd -->
 - Do not commit `moby-dick.sif`, `moby-dick.def` (generated copy), `spack-env/`, `runs/`, `logs/`, `data/`,
   benchmark `results/` or the local `repro/` reproducers.

@@ -37,7 +37,10 @@ A training config selects one with `[model] architecture` (`mobydick.models.MODE
 
 - the **encoder** maps ocean grid points to the mesh vertices within a radius;
 - the **processor** passes messages between mesh vertices for `gnn_msg_steps` steps;
-- the **decoder** interpolates back to the ocean grid points from the triangles that contain them.
+- the **decoder** interpolates back to the ocean grid points from the vertices of their closest triangles.
+
+The model reads these graphs from a graph store written with the mesh: the grid and its ocean mask, the mesh, and the
+encoder, processor and decoder edges, so training and analysis run on the same graphs and build none of their own.
 
 It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
 changes (`tendency_std`). The loss has a mask per variable and depth level, weighs levels by depth, and leaves out
@@ -93,41 +96,71 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | Command | What it does |
 |---|---|
 | `moby-dick download DATASET CLIMATOLOGY ANOMALY_STD OUTPUT --config configs/download/zarr_v3_lexi.toml` | standardize the raw dataset into a local Zarr store (local or S3 inputs) |
-| `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the training mask |
+| `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the ocean mask of the grid, for the mesh commands |
 | `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
-| `moby-dick make-ocean-mesh CONFIG OUTPUT.nc [--msh FILE]` | generate an ocean mesh (`configs/mesh/`), a UGRID NetCDF-4 mesh file |
-| `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | generate the icosahedral multi-mesh (experimental) |
-| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50_120_300km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one file, with the links between levels |
-| `moby-dick combine-meshes OUTPUT.nc FINE.nc COARSE.nc ...` | put meshes into one hierarchy file, with the links between levels |
-| `moby-dick compute-grid-basis MESH MASK OUTPUT.npz` | linear basis functions of a mesh at the ocean grid points (draft) |
-| `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
+| `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
+| `moby-dick make-icosahedral-mesh CONFIG OUTPUT.zarr` | the same for the icosahedral multi-mesh (experimental) |
+| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
+| `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph store (`configs/analysis/`) |
+| `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to the directory `OUTPUT` |
+
+Paths of inputs in the TOML files (the dataset, tendency_std, graph stores, the mask, the coastline, the bathymetry)
+are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
+`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.zarr`; absolute paths and URLs are used
+as they are. Paths given as arguments (settings files, outputs) are relative to the current directory.
+
+A saved model is a Zarr directory, like the data and the graph stores: the parameters (group `params`, one array per
+parameter of each Haiku module) and, as JSON attributes of the root group (`settings`), the settings of the model, the
+task at the depth levels it was trained on, its description and license
+(`mobydick.training.saved_model.load_model`). Running it also needs its graph store and tendency_std.
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
-reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.grain_utils.GrainRuntimeConfig`).
+reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
 
 ## Running on a cluster
 
 `scripts/train.sh` and `scripts/download.sh` run the commands in the image with the inherited environment, binding the
-data under `/data` in the container; they work on any cluster. Cluster-specific settings live under `clusters/<name>/`.
+data under `/data` in the container (the data directory of the training configs); they work on any cluster. Cluster-specific settings live under `clusters/<name>/`.
 `clusters/jupiter` has the environment, Slurm jobs, a mesh study and JUBE benchmarks for the JUPITER booster (GH200
 GPUs, Jülich Supercomputing Centre):
 
 ```bash
-sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model.npz train_dir
+sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_dir
 ```
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `src/mobydick/` | shared code: command line, data download and loading, meshes, graph network blocks, losses, normalization, training loop |
-| `src/mobydick/leviathan/` | the Leviathan model and its settings |
+| `src/mobydick/` | the package, one subpackage per area (see "Code layout") |
 | `configs/` | download, mesh and training settings |
 | `scripts/` | portable launchers for Apptainer |
 | `clusters/` | cluster-specific environments, jobs and benchmarks |
 | `tests/` | pytest suite (synthetic data, CPU only) |
 | `notebooks/` | exploratory notebooks, not maintained with the code |
 | `docs/` | logbook, findings on the data, slides of the ESiWACE3 hackathon on JUPITER |
+
+## Code layout
+
+| Package | Contents |
+|---|---|
+| `mobydick.cli` | the `moby-dick` command group; each command is imported only when it runs |
+| `mobydick.config`, `mobydick.task` | reading TOML settings; the variables and levels of a task |
+| `mobydick.geometry` | coordinate systems, barycentric coordinates, the grid and its mask |
+| `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph stores |
+| `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
+| `mobydick.graph_statistics` | statistics of the graphs of a model |
+| `mobydick.data` | the standardized anomaly stores (download) and the training samples (Grain pipeline) |
+| `mobydick.gnn` | typed graph networks (from GraphCast) |
+| `mobydick.predictors` | predictor interface, losses, normalization, masks, autoregressive rollouts |
+| `mobydick.leviathan`, `mobydick.models` | the Leviathan model; the registry of models |
+| `mobydick.training` | the training loop, checkpoints, saved models, data parallelism |
+| `mobydick.xarray_utils`, `mobydick.plotting` | xarray with JAX arrays; plots of fields and graphs |
+
+Packages follow the same conventions: settings in `config.py` (pydantic models that reject unknown keys), click
+commands in `commands.py` (they read the settings and call the package's functions), the rest named after what it does.
+Lower layers do not import higher ones: the graphs and the meshes load no JAX, the data pipeline no model or training
+code, and only `mobydick.meshing` imports gmsh and seamsh; `tests/test_dependencies.py` checks the rules.
 
 ## Development
 

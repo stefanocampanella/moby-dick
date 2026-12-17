@@ -27,13 +27,14 @@ ENVIRONMENT = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
 # The modules of every command and of training, as the CLI and the training processes import them.
 CORE_MODULES = (
   "mobydick",
-  "mobydick.training",
-  "mobydick.training_utils",
-  "mobydick.graph_statistics.cli",
-  "mobydick.mesh_commands",
-  "mobydick.model_graphs",
-  "mobydick.graph_file",
-  "mobydick.downloader",
+  "mobydick.cli",
+  "mobydick.training.commands",
+  "mobydick.training.predictor",
+  "mobydick.graph_statistics.commands",
+  "mobydick.graphs.commands",
+  "mobydick.graphs.model_graphs",
+  "mobydick.graphs.graph_store",
+  "mobydick.data.download",
   "mobydick.leviathan.model",
 )
 
@@ -55,13 +56,13 @@ import sys
 sys.modules["gmsh"] = None  # Importing it raises ModuleNotFoundError, as when it is not installed.
 sys.modules["seamsh"] = None
 from click.testing import CliRunner
-import mobydick
+from mobydick.cli import cli
 runner = CliRunner()
-listed = runner.invoke(mobydick.cli, ["--help"])
+listed = runner.invoke(cli, ["--help"])
 assert listed.exit_code == 0 and "needs the mesh extra" in listed.output, listed.output
-failed = runner.invoke(mobydick.cli, ["make-ocean-mesh", "config.toml", "mesh.nc"])
+failed = runner.invoke(cli, ["make-ocean-mesh", "config.toml", "mesh.zarr"])
 assert failed.exit_code == 1 and 'pip install "moby-dick[mesh]"' in failed.output, failed.output
-assert runner.invoke(mobydick.cli, ["make-icosahedral-mesh", "--help"]).exit_code == 0
+assert runner.invoke(cli, ["make-icosahedral-mesh", "--help"]).exit_code == 0
 """
   result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, env=ENVIRONMENT)
   assert result.returncode == 0, result.stderr
@@ -73,11 +74,11 @@ def test_a_broken_gmsh_does_not_break_help(tmp_path):
   (tmp_path / "gmsh.py").write_text('raise OSError("libGLU.so.1: cannot open shared object file")\n')
   code = """
 from click.testing import CliRunner
-import mobydick
+from mobydick.cli import cli
 runner = CliRunner()
-listed = runner.invoke(mobydick.cli, ["--help"])
+listed = runner.invoke(cli, ["--help"])
 assert listed.exit_code == 0 and "make-ocean-mesh" in listed.output, listed.output
-failed = runner.invoke(mobydick.cli, ["make-ocean-mesh", "config.toml", "mesh.nc"])
+failed = runner.invoke(cli, ["make-ocean-mesh", "config.toml", "mesh.zarr"])
 assert failed.exit_code == 1 and "libGLU" in failed.output, failed.output
 """
   environment = {**ENVIRONMENT, "PYTHONPATH": os.pathsep.join([str(tmp_path), *sys.path])}
@@ -90,7 +91,7 @@ def test_with_the_extra_make_ocean_mesh_is_the_command():
   import pytest
 
   pytest.importorskip("seamsh", reason="needs the mesh extra")
-  import mobydick
+  from mobydick.cli import cli
 
-  result = CliRunner().invoke(mobydick.cli, ["make-ocean-mesh", "--help"])
+  result = CliRunner().invoke(cli, ["make-ocean-mesh", "--help"])
   assert result.exit_code == 0 and "--msh" in result.output

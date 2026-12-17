@@ -12,35 +12,33 @@ It is a fork of GraphCast, developed by DeepMind and released under the Apache L
 The following files contain code from GraphCast, modified for this project. Each says so in its header; the changes
 are recorded in the git history:
 
-  src/mobydick/autoregressive.py
-  src/mobydick/casting.py
-  src/mobydick/checkpoint.py
-  src/mobydick/data_utils.py
-  src/mobydick/deep_typed_graph_net.py
-  src/mobydick/icosahedral_mesh.py
-  src/mobydick/losses.py
-  src/mobydick/mesh_connectivity.py
-  src/mobydick/mesh_graph.py
+  src/mobydick/data/solar_radiation.py
+  src/mobydick/data/windows.py
+  src/mobydick/gnn/deep_typed_graph_net.py
+  src/mobydick/gnn/typed_graph.py
+  src/mobydick/gnn/typed_graph_net.py
+  src/mobydick/graphs/connectivity.py
+  src/mobydick/graphs/icosahedral.py
+  src/mobydick/graphs/mesh.py
+  src/mobydick/leviathan/features.py
   src/mobydick/leviathan/model.py
-  src/mobydick/leviathan/model_utils.py
-  src/mobydick/normalization.py
-  src/mobydick/plot_utils.py
-  src/mobydick/predictor_base.py
-  src/mobydick/rollout.py
-  src/mobydick/solar_radiation.py
+  src/mobydick/plotting.py
+  src/mobydick/predictors/autoregressive.py
+  src/mobydick/predictors/base.py
+  src/mobydick/predictors/casting.py
+  src/mobydick/predictors/losses.py
+  src/mobydick/predictors/normalization.py
+  src/mobydick/predictors/rollout.py
   src/mobydick/task.py
-  src/mobydick/typed_graph.py
-  src/mobydick/typed_graph_net.py
-  src/mobydick/xarray_jax.py
-  src/mobydick/xarray_tree.py
-  tests/test_checkpoint.py
-  tests/test_data_utils.py
-  tests/test_icosahedral_mesh.py
-  tests/test_mesh_connectivity.py
-  tests/test_mesh_graph.py
-  tests/test_solar_radiation.py
-  tests/test_xarray_jax.py
-  tests/test_xarray_tree.py
+  src/mobydick/xarray_utils/xarray_jax.py
+  src/mobydick/xarray_utils/xarray_tree.py
+  tests/test_data_solar_radiation.py
+  tests/test_data_windows.py
+  tests/test_graphs_connectivity.py
+  tests/test_graphs_icosahedral.py
+  tests/test_graphs_mesh.py
+  tests/test_xarray_utils_xarray_jax.py
+  tests/test_xarray_utils_xarray_tree.py
   notebooks/graphcast_demo.ipynb
 
 spack/templates/container/moby-dick.def is a modified copy of Spack's Singularity container template, released

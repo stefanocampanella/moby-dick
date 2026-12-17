@@ -233,7 +233,7 @@ jobs:
 
           installed = [m for m in ("gmsh", "seamsh") if importlib.util.find_spec(m)]
           assert not installed, f"installed without the mesh extra: {installed}"
-          import mobydick, mobydick.training, mobydick.graph_statistics.cli  # noqa: E401, F401
+          import mobydick.cli, mobydick.training.commands, mobydick.graph_statistics.commands  # noqa: E401, F401
 
           loaded = sorted({"gmsh", "seamsh"} & set(sys.modules))
           assert not loaded, loaded
