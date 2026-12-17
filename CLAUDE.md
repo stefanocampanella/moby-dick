@@ -12,7 +12,8 @@ umbrella import package `mobydick` (shared code), one subpackage per model (firs
 `MOBYDICK_<MODEL>_*`), image `moby-dick.sif`. GraphCast stays named where the text describes the origin (headers,
 NOTICE, comparisons with upstream); data paths and the checkout directory still say `graphcast`.
 Leviathan runs on unstructured triangular ocean meshes (made with seamsh and gmsh, stored with the model's grid and
-graphs in NetCDF-4 graph files since 14 Dec 2026; UGRID mesh files from 27 Nov, `.msh` before), not the icosahedral
+graphs in Zarr v3 graph stores since 17 Dec 2026, NetCDF-4 graph files from 14 Dec, UGRID mesh files from 27 Nov,
+`.msh` before), not the icosahedral
 multi-mesh. The main target system is JUPITER (JSC, GH200 GPUs, Slurm partition `booster`).
 The README describes the project (rewritten on 8 Nov 2026); `TODO.md` lists open work.
 
@@ -29,31 +30,31 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   current directory, unless absolute (since 16 Dec 2026; before, absolute container paths `/data/...`), and the
   shipped configs name them `geometry/…`, `dataset`, `tendency_std`, `mask`, `bathymetry/…`):
   `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
-  `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.nc [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
-  grid of the training mask and the model's graphs as a graph file, see "Graph files" below; `--msh` also writes the
+  `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.zarr [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
+  grid of the training mask and the model's graphs as a graph store, see "Graph stores" below; `--msh` also writes the
   mesh alone in gmsh's format, for viewing; run it in the mesh image (`containers/mesh.def`; the training image has
   no gmsh since 27 Nov 2026) with the data directory holding `geometry/ne_10m_coastline` and `mask`, e.g.
   `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick --data-dir
-  /data make-ocean-mesh configs/mesh/uniform_120km.toml data/geometry/uniform_120km.nc`; the `bathymetry_*` and
+  /data make-ocean-mesh configs/mesh/uniform_120km.toml data/geometry/uniform_120km.zarr`; the `bathymetry_*` and
   `lambrechts` configs also need `bathymetry` in it; the coastline coarsening is the minimum of
   `[[coarsen_boundaries.fields]]`, like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026;
   `combine-meshes` and `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder
-  weights are in the graph file),
-  `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.nc` (experimental: the icosahedral multi-mesh on the WGS84
+  weights are in the graph store),
+  `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.zarr` (experimental: the icosahedral multi-mesh on the WGS84
   ellipsoid, for comparison with the ocean meshes; settings `splits`, `description`, `license` and `[graph]` in
   `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `graph.path` of a training config can point to the
   output; `icosahedral_6.toml`, GraphCast's 6 refinements, gives 40,962 vertices, 327,660 directed edges, finest
-  edges 110–132 km, 11.6 MB as `.msh`). Its graph file holds the finest triangles, the edges of all levels as the
+  edges 110–132 km, 11.6 MB as `.msh`). Its graph store holds the finest triangles, the edges of all levels as the
   processor's edges, and GraphCast's mesh size (longest finest edge) at every node. Trained on 8
   Nov 2026 against the ocean meshes (see "Icosahedral multi-mesh vs ocean mesh" below), from
-  `data/geometry/icosahedral_6.msh` (to be regenerated as `.nc`).
+  `data/geometry/icosahedral_6.msh` (to be regenerated as `.zarr`).
 - Graph statistics: `moby-dick graph-statistics CONFIG.toml REGIONS.toml [--json OUTPUT.json]` (package
   `mobydick.graph_statistics`: `config`, `graphs`, `structure`, `geometry`, `squashed`, `quantities`, `compute`,
   `report`, `commands`;
-  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph file (`geometry/uniform_50km.nc`
+  `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph store (`geometry/uniform_50km.zarr`
   in the data directory, as in the training configs), and
   `message_passing_steps`, one per mesh, finest first; until 13 Nov 2026 the mask and meshes were CLI arguments, until
-  14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph file, the graphs it trains
+  14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph store, the graphs it trains
   on: encoders grid → mesh 0
   and mesh i−1 → mesh i, processors, decoders mesh i → mesh i−1 and mesh 0 → grid (mesh-to-mesh graphs follow the
   grid's rules until hierarchical models define theirs). Every graph: nodes, edges, geodesic edge lengths; encoders:
@@ -124,7 +125,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
   (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
   store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
-  14 Dec 2026: the mask is in the graph file; `.env` keeps MASK for the mesh commands).
+  14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands).
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
@@ -137,7 +138,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   "Standardized anomaly stores" below.
 - Mesh study: `clusters/jupiter/slurm/mesh_study.sh [--account A] STUDY SEEDS MESH:MSG_STEPS[:EDGE_CHUNK_SIZE[:HH:MM:SS]]
   ...` (demo_5000 on 8 nodes per case and seed, validation loss on held-out windows; jobs use the checkout's `src`;
-  MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.nc`, or another graph file's name, `GEOMETRY_DIR/MESH.nc`).
+  MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.zarr`, or another graph store's name, `GEOMETRY_DIR/MESH.zarr`).
 - Benchmarks: JUBE in `clusters/jupiter/benchmarks/jube` (`uv sync`, then
   `uv run jube run training.xml --tag <sweep> [modifiers]`; add `dryrun` to check without submitting).
   Everything runs at all 50 levels (`production_run.toml`, coarse mesh × 8 steps unless a tag says otherwise); cases
@@ -164,7 +165,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (767 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (768 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -249,7 +250,7 @@ coordinate and relative time (the previous `ARCOTimeseriesSource` did all of thi
 climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick download-mask` writes the training mask: the
 mask variable (`name`, default `glorys_mask`) at one depth position (`level`), as a single boolean `(lat, lon)`
 DataArray (`configs/download/mask.toml`); the mesh commands read it (`geometry.grid.get_grid`: lat, lon, mask) and
-store it in the graph file, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
+store it in the graph store, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
 
 - `tendency_std` (residual normalization in training) is the zero-mean standard deviation of the one-step differences
   of the standardized anomalies over the whole series, per variable and point (no time dimension). The copy in use,
@@ -506,21 +507,21 @@ Preliminary (27 Oct 2026, login node with a 20-core quota, short runs, throwaway
 **Code layout** (16 Dec 2026, PR "subpackages"; the README's "Code layout" lists the packages): `mobydick` is split
 into `cli` (the click group, commands imported lazily from the `COMMANDS` registry; `cli.options` the logging option),
 `config` (`read_configs`), `task`, `geometry` (`gis`, `basis`, `grid`), `graphs` (`mesh`, `icosahedral`,
-`connectivity`, `pruning`, `model_graphs`, `graph_file`), `meshing` (GPL extra), `graph_statistics`, `data`, `gnn`,
+`connectivity`, `pruning`, `model_graphs`, `graph_store`), `meshing` (GPL extra), `graph_statistics`, `data`, `gnn`,
 `predictors`, `leviathan`, `models`, `training`, `xarray_utils` and `plotting`. Every package with settings has a
 `config.py` (pydantic models with `extra="forbid"`, no shared base class; `ReadConfig` and `NamedOptaxConfig` forward
 their extra keys) that imports only other `config.py`, every package with commands a `commands.py` (thin click
 commands). Rules, checked by `tests/test_dependencies.py`: `geometry`, `graphs`, `graph_statistics` and `meshing`
 load no JAX; `data` imports no model, graph or training code (its functions take their settings sections); `graphs`
 no `data`; only `meshing` (not its `config`) imports gmsh and seamsh; `mobydick.cli`, `mobydick.meshing.config` and
-`mobydick.graphs.graph_file` load no JAX, Grain or Orbax. The notebooks still import the old module paths
+`mobydick.graphs.graph_store` load no JAX, Grain or Orbax. The notebooks still import the old module paths
 (`mobydick.mesh_graph`, `dataloader_utils`, …) until their own refactoring.
 
 **Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the best configuration:
 50 km mesh × 16 message passing steps, 40,000 steps, validation; `demo_5000.toml` is a
 5000-step demo on 8 nodes) validated by pydantic models in `training/config.py` (`TrainingConfig` with sections
 task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), graph
-(the graph file), mask (only `fill_value`), dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
+(the graph store), mask (only `fill_value`), dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
 TOML are relative to the data directory (`scripts/train.sh` passes `--data-dir /data`, where it binds the inputs). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
 variables (`data.grain_runtime.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker
 count.
@@ -536,7 +537,7 @@ weights: linear in that coordinate, summing to 1.
 **Training loop** (`training/loop.py`, `loop.run`; the command in `training/commands.py`; helpers in `training/`:
 `predictor`, `optimizer`, `checkpoints`, `saved_model`, `parallel`, `tensorboard`, `memory`, `loss_masks`): reads the
 graphs (`get_graphs` →
-`graph_file.read_graph_file`, `[graph] path`; the dataset and tendency_std must have the file's grid), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
+`graph_store.read_graph_store`, `[graph] path`; the dataset and tendency_std must have the file's grid), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
 TensorBoard logging, and a data-parallel map over the device mesh (`training.parallel.data_parallel`). The train step is
 lowered and compiled once; its XLA memory analysis (`training.memory.run_analysis_and_report`, "Memory usage" in the
 log) predicts GPU OOM before training starts.
@@ -588,16 +589,19 @@ log) predicts GPU OOM before training starts.
 → the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). Training is one-step;
 `predictors/autoregressive.py` / `predictors/rollout.py` handle multi-step.
 
-**Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph file
+**Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
 (`_graphs: model_graphs.ModelGraphs`, one mesh; a hierarchy is refused) and builds no connectivity (since 14 Dec 2026;
 before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
-`connected_grid_nodes`, settings now gone; see "Graph files"). Grid nodes are the unmasked points (what
+`connected_grid_nodes`, settings now gone; see "Graph stores"). Grid nodes are the unmasked points (what
 `connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
 model ignores the decoder weights (for the planned interpolating decoder). Saved models
 (`training/saved_model.py`, since 17 Dec 2026; before, an `.npz` of GraphCast's serialized `CheckPoint` dataclass,
-which cannot be loaded any more) are Orbax directories: the parameters (item `params`) and `SavedModelSettings` as
-JSON (item `settings`: the frozen `[model]` settings, the task with its levels resolved to depth positions,
-description, license), no mesh, grid or tendency_std: running one needs its graph file and tendency_std (decided).
+which cannot be loaded any more; in PR #25, of the same day, Orbax directories) are Zarr v3 directories written with zarr-python (no Orbax): the parameters (group `params`, the parameter
+`name` of Haiku module `path` as the array `params/<path>/<name>`, one chunk, Blosc-zstd with shuffle) and
+`SavedModelSettings` as JSON in the root group's attributes (`settings`: the frozen `[model]` settings, the task with
+its levels resolved to depth positions, description, license); process 0 writes host copies into a temporary sibling
+directory renamed when complete, and `--overwrite` replaces only a saved model. No mesh, grid or tendency_std:
+running one needs its graph store and tendency_std (decided).
 `load_model` restores the parameters as host numpy arrays whatever devices trained them. The model's settings are the
 pydantic `LeviathanConfig` (frozen), the task one frozen pydantic `mobydick.task.Task` (the `[task]` table; `levels`
 may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the task at the dataset's levels, which
@@ -624,7 +628,7 @@ geodesic edge features use `geometry/gis.py`.
 `xarray_utils/xarray_jax.py`): windows of
 the standardized anomaly store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
 workers; residuals are normalized with `tendency_std`, and the boolean surface mask (from `moby-dick download-mask`) comes
-from the graph file. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
+from the graph store. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
 GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 1 worker x 2 threads.
 
@@ -632,9 +636,15 @@ GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 
 `coastline.py`, the command in `commands.py`) generates mesh files from `configs/mesh/*.toml`;
 generated meshes and geometry live in `data/geometry` (gitignored, bound as `/data/geometry`; `geometry/` in the data
   directory of the configs).
-- **Graph files** (14 Dec 2026, `mobydick/graphs/graph_file.py`, written by `make-ocean-mesh` and
-  `make-icosahedral-mesh`;
-  decided: the simplest NetCDF-4, groups read and written with `xr.DataTree`, no UGRID conventions; the UGRID mesh files
+- **Graph stores** (17 Dec 2026, `mobydick/graphs/graph_store.py`, written by `make-ocean-mesh` and
+  `make-icosahedral-mesh`; the graph files of 14–17 Dec 2026 were NetCDF-4 with the same groups and variables, and
+  the text below still says "graph file" for them; decided on 17 Dec 2026: one cloud-optimized format for data,
+  graphs and models, Zarr v3 directories with consolidated metadata, every array one chunk compressed with Blosc
+  (zstd, shuffle), written and read with `xr.DataTree`; `uniform_200km` gives a store identical to the NetCDF file,
+  14 MB in 33 files, read 3–4× faster; `--overwrite` replaces only a graph store (`check_output`), as writing deletes
+  the directory; NetCDF graph files are not read: regenerate them, or convert one with
+  `xr.open_datatree(nc).to_zarr(...)`;
+  decided on 14 Dec 2026: the simplest structure, groups read and written with `xr.DataTree`, no UGRID conventions; the UGRID mesh files
   of 27 Nov–14 Dec opened in QGIS and ParaView only with workarounds, dropped as fruitless): everything a model's
   graphs need, built once by `mobydick.graphs.model_graphs.build` (`ModelGraphs`: grid, meshes, `encoders[l]` level l−1
   → mesh
@@ -743,10 +753,10 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   or `[[levels]]`, finest first, each with its own `coarsen_boundaries` (seeds included) and `fields`;
   `make-ocean-mesh` loads the coastline once, meshes each level in a gmsh model of its own, refuses levels not finest
   first (by vertex count, since 15 Dec 2026; the median edge until then, which a 10 km shore-proximity field at every
-  level makes about equal) and writes one graph file with the encoders and decoders between levels (`--msh F.msh` gives
+  level makes about equal) and writes one graph store with the encoders and decoders between levels (`--msh F.msh` gives
   `F_<name>.msh` after each level's `name`, `F_level<l>.msh` for a level without one; names are unique). With
   `--msh`, the gmsh files are written only after the level-order check passes. They hold the triangles and nodes of
-  the graph file, one discrete surface per piece, largest first, so that gmsh colours the pieces apart (since 15 Dec
+  the graph store, one discrete surface per piece, largest first, so that gmsh colours the pieces apart (since 15 Dec
   2026; before, the whole gmsh model, whose geometry points, such as the coastline's B-spline control points, lie off
   the mesh and showed in gmsh).
   **15–16 Dec 2026** (maintainer's revision; replaced by the configs of 16 Dec 2026, below) four hierarchy configs,
@@ -974,8 +984,8 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       2026 every `moby-dick` command loaded gmsh and seamsh, so the training image (with NVIDIA's proprietary
       libraries in the same process) could not be distributed. **Since 27 Nov 2026 (the settled plan of the seamsh
       notes):** gmsh and seamsh are the optional `mesh` extra; only `mobydick.meshing` imports them (`make-ocean-mesh`,
-      loaded lazily by the CLI, which says what to install when the extra is missing); training reads graph files
-      with xarray (`mobydick.graphs.graph_file`). The training image (`spack.yaml` without Ubuntu's `gmsh` and
+      loaded lazily by the CLI, which says what to install when the extra is missing); training reads graph stores
+      with xarray (`mobydick.graphs.graph_store`). The training image (`spack.yaml` without Ubuntu's `gmsh` and
       `python3-gmsh`) holds
       no GPL code and its recipe checks that; `tests/test_mesh_extra.py` and the CI job `core` keep it so. The training
       image itself stays unpublished (NVIDIA's terms: publish the recipe). The mesh image (`containers/mesh.def`,
