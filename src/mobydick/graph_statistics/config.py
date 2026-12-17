@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Settings of moby-dick graph-statistics: the input (a graph file, relative to the data directory unless absolute) and
+"""Settings of moby-dick graph-statistics: the input (a graph store, relative to the data directory unless absolute) and
 the settings of the statistics (`GraphStatisticsConfig`), and the ocean regions of the basin connectivity
 (`RegionsConfig`, a file of its own: regions may be derived from data under other licenses)."""
 
@@ -131,7 +131,7 @@ class GraphStatisticsConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   graph: DataPath = Field(
-    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, meshes and graphs"
+    description="Graph store of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, meshes and graphs"
   )
   message_passing_steps: list[NonNegativeInt] = Field(
     min_length=1,

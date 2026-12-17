@@ -3,7 +3,7 @@
 
 # A hierarchy of 2 global ocean meshes, finest first, for hierarchical (multigrid-like) models, written to one graph
 # file with the links between consecutive levels:
-#   moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_10km.toml OUTPUT.nc [--msh OUTPUT.msh]
+#   moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_10km.toml OUTPUT.zarr [--msh OUTPUT.msh]
 # Every level coarsens the coastline at 10 km and meshes it at 10 km; away from the coast the mesh size grows to the
 # level's own size (50 and 200 km). All levels have the same coastline, so the nodes of a finer level lie in the next
 # coarser mesh, but for a few. Made on 16 Dec 2026 (seamsh 0.6.0+fork): 323,882 / 164,264 vertices; 6,466 grid points
@@ -35,7 +35,7 @@ license = """
 smoothness = 0.3
 
 # The grid of the model (the mask written by moby-dick download-mask), the encoder radius and the decoder cutoff of its
-# graphs: the graph file holds them with the mesh.
+# graphs: the graph store holds them with the mesh.
 [graph]
 mask = "mask"
 radius_query_fraction_edge_length = 0.6

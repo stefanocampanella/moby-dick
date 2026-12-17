@@ -268,7 +268,7 @@ class LevelConfig(BaseModel):
 class MeshGenerationConfig(BaseModel):
   """Settings of moby-dick make-ocean-mesh: one mesh (`coarsen_boundaries` and `fields`) or a hierarchy (`levels`,
   finest first, each with its own coarsening and fields), meshed from one coastline and written, with the grid and
-  the graphs of `graph`, to one graph file. The target mesh size of a mesh is the minimum of its fields."""
+  the graphs of `graph`, to one graph store. The target mesh size of a mesh is the minimum of its fields."""
 
   model_config = ConfigDict(extra="forbid")
 

@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The saved model: an Orbax directory with the parameters and the settings."""
+"""The saved model: a Zarr directory with the parameters and the settings."""
 
 import json
 import pathlib
@@ -24,8 +24,9 @@ from jax.sharding import NamedSharding, PartitionSpec
 from pydantic import ValidationError
 
 from mobydick.config import read_configs
+from mobydick.training import saved_model
 from mobydick.training.config import TrainingConfig
-from mobydick.training.saved_model import SETTINGS_ITEM, SavedModelSettings, load_model, save_model
+from mobydick.training.saved_model import SETTINGS_ATTRIBUTE, SavedModelSettings, load_model, save_model
 
 PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
 
@@ -74,6 +75,26 @@ def test_saved_models_are_replaced_only_with_overwrite(configs, tmp_path):
     save_model(tmp_path / "model", configs, configs.task.resolve([1]), params)
   save_model(tmp_path / "model", configs, configs.task.resolve([1]), params, overwrite=True)
   assert load_model(tmp_path / "model").settings.task.levels == (1,)
+  (tmp_path / "other").mkdir()
+  with pytest.raises(ValueError, match="not a saved model"):
+    save_model(tmp_path / "other", configs, configs.task.resolve([1]), params, overwrite=True)
+
+
+def test_an_interrupted_save_leaves_the_previous_model(configs, tmp_path, monkeypatch):
+  """The model is written to a temporary directory beside the output and renamed when complete: a save that fails
+  midway (a full disk, a killed job) leaves the previous model, and no partial one, in place."""
+  params = _replicated_params()
+  save_model(tmp_path / "model", configs, configs.task.resolve([0]), params)
+
+  def fail(path, settings, host_params):
+    path.mkdir()
+    raise OSError("disk full")
+
+  monkeypatch.setattr(saved_model, "_write", fail)
+  with pytest.raises(OSError, match="disk full"):
+    save_model(tmp_path / "model", configs, configs.task.resolve([1]), params, overwrite=True)
+  assert sorted(path.name for path in tmp_path.iterdir()) == ["model"]
+  assert load_model(tmp_path / "model").settings.task.levels == (0,)
 
 
 def test_saved_settings_are_validated(configs, tmp_path):
@@ -84,9 +105,11 @@ def test_saved_settings_are_validated(configs, tmp_path):
       model=configs.model, task=configs.task.model_copy(update={"levels": "all"}), description="", license=""
     )
   save_model(tmp_path / "model", configs, configs.task.resolve([0]), _replicated_params())
-  metadata = next((tmp_path / "model" / SETTINGS_ITEM).glob("metadata"))
-  settings = json.loads(metadata.read_text())
+  metadata_path = tmp_path / "model" / "zarr.json"
+  metadata = json.loads(metadata_path.read_text())
+  settings = metadata["attributes"][SETTINGS_ATTRIBUTE]
   assert settings["task"]["levels"] == [0]
-  metadata.write_text(json.dumps({**settings, "graph": "geometry/uniform_50km.nc"}))
+  metadata["attributes"][SETTINGS_ATTRIBUTE] = {**settings, "graph": "geometry/uniform_50km.zarr"}
+  metadata_path.write_text(json.dumps(metadata))
   with pytest.raises(ValidationError, match="graph"):
     load_model(tmp_path / "model")

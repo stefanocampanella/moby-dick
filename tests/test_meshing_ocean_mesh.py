@@ -38,7 +38,7 @@ from mobydick.geometry.gis import (
   stereographic_crs,
 )
 from mobydick.geometry.grid import get_grid
-from mobydick.graphs.graph_file import read_graph_file, read_size_fields
+from mobydick.graphs.graph_store import read_graph_store, read_size_fields
 from mobydick.graphs.mesh import MeshData, boundary_vertices, face_components, faces_to_edges
 from mobydick.meshing.commands import make_ocean_mesh
 from mobydick.meshing.config import LevelConfig
@@ -54,7 +54,7 @@ def _graph_table(directory: pathlib.Path) -> str:
 
 
 def read_mesh(path: pathlib.Path, level: int = 0) -> MeshData:
-  return read_graph_file(path).meshes[level]
+  return read_graph_store(path).meshes[level]
 
 
 @pytest.fixture
@@ -94,10 +94,10 @@ def test_make_ocean_mesh(coastline):
   """The CLI meshes the ocean north of the coastline and stores the description and the mesh size at every node, with
   the grid of the mask and the graphs between them."""
   config = _write_config(coastline / "mesh.toml")
-  output = coastline / "out" / "mesh.nc"
+  output = coastline / "out" / "mesh.zarr"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  graphs = read_graph_file(output)
+  graphs = read_graph_store(output)
   mesh_data = graphs.meshes[0]
   vertices = mesh_data.mesh_graph.vertices
   latitudes = np.degrees(np.arcsin(vertices[:, 2] / np.linalg.norm(vertices, axis=1)))
@@ -194,7 +194,7 @@ def test_a_narrow_channel_needs_refinement_to_keep_the_sea_behind_it(channel_coa
     )
     + _graph_table(channel_coastline)
   )
-  output = channel_coastline / "mesh.nc"
+  output = channel_coastline / "mesh.zarr"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   graph = read_mesh(output).mesh_graph
@@ -210,19 +210,22 @@ def test_a_narrow_channel_needs_refinement_to_keep_the_sea_behind_it(channel_coa
 
 
 def test_make_ocean_mesh_refuses_existing_output(coastline):
-  """An existing output is replaced only with --overwrite."""
+  """An existing output is refused before meshing without --overwrite, and even with it unless it is a graph store:
+  writing deletes the output directory, so a mistyped OUTPUT_PATH must not lose another directory."""
   config = _write_config(coastline / "mesh.toml")
-  output = coastline / "mesh.nc"
-  output.write_text("existing")
+  output = coastline / "mesh.zarr"
+  (output / "notes").mkdir(parents=True)
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output)])
   assert result.exit_code != 0 and "--overwrite" in result.output
-  assert output.read_text() == "existing"
+  result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--overwrite"])
+  assert result.exit_code != 0 and "not a graph store" in result.output
+  assert (output / "notes").is_dir()
 
 
 def test_invalid_config_is_a_click_error(coastline):
   """Invalid settings are reported as a CLI error before anything is meshed or written."""
   config = _write_config(coastline / "mesh.toml", extra="unknown = 1\n")
-  output = coastline / "mesh.nc"
+  output = coastline / "mesh.zarr"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output)])
   assert result.exit_code != 0 and "Invalid configuration" in result.output
   assert not output.exists()
@@ -235,18 +238,18 @@ SHORE_FIELD = (
 
 
 def _mesh(coastline: pathlib.Path, name: str, extra: str = "") -> pathlib.Path:
-  """Mesh the synthetic coastline with the test settings (plus extra TOML), into coastline / name.nc."""
+  """Mesh the synthetic coastline with the test settings (plus extra TOML), into coastline / name.zarr."""
   # Paths are used as they are: the shapefile by its absolute path.
   extra = extra.replace('"coast.shp"', f'"{coastline / "coast.shp"}"')
   config = _write_config(coastline / f"{name}.toml", extra=extra)
-  output = coastline / f"{name}.nc"
+  output = coastline / f"{name}.zarr"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output)])
   assert result.exit_code == 0, result.output
   return output
 
 
 def test_the_size_fields_are_written_at_every_node(coastline):
-  """With two fields, the graph file holds each at every node of the triangles, and the mesh size is their minimum."""
+  """With two fields, the graph store holds each at every node of the triangles, and the mesh size is their minimum."""
   output = _mesh(coastline, "two_fields", extra=SHORE_FIELD)
   mesh_data = read_mesh(output)
   sizes = read_size_fields(output)
@@ -282,12 +285,12 @@ def test_distances_from_the_coast_are_from_the_coarsened_coastline(coastline):
 
 def test_the_msh_option_writes_the_mesh_for_gmsh(coastline):
   """--msh also writes the mesh in gmsh's format, for looking at it in gmsh, with its license and description: the
-  triangles and nodes of the graph file, one surface per piece of the mesh (gmsh colours each its own), and nothing of the meshed geometry (the coastline's points,
+  triangles and nodes of the graph store, one surface per piece of the mesh (gmsh colours each its own), and nothing of the meshed geometry (the coastline's points,
   e.g. B-spline control points off the mesh, which gmsh would draw)."""
   import gmsh
 
   config = _write_config(coastline / "mesh.toml")
-  output, msh = coastline / "mesh.nc", coastline / "mesh.msh"
+  output, msh = coastline / "mesh.zarr", coastline / "mesh.msh"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--msh", str(msh), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   assert "A test license" in msh.read_text()
@@ -308,7 +311,7 @@ def test_the_msh_option_writes_the_mesh_for_gmsh(coastline):
     assert written == {tuple(face) for face in mesh.mesh_graph.faces}
   finally:
     gmsh.finalize()
-  result = CliRunner().invoke(make_ocean_mesh, [str(config), str(coastline / "other.nc"), "--msh", str(msh)])
+  result = CliRunner().invoke(make_ocean_mesh, [str(config), str(coastline / "other.zarr"), "--msh", str(msh)])
   assert result.exit_code != 0 and "--overwrite" in result.output
 
 
@@ -324,7 +327,7 @@ def _mesh_channel(coastline: pathlib.Path, seeds: str, coarsening: float, size: 
     f'fields = [{{name = "uniform", value = {coarsening}}}]\n'
     f'[[fields]]\nname = "uniform"\nvalue = {size}\n' + _graph_table(coastline)
   )
-  output = coastline / "seeds.nc"
+  output = coastline / "seeds.zarr"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--overwrite", "--log-level", "info"])
   assert result.exit_code == 0, result.output
   return output, result.output
@@ -435,11 +438,11 @@ def test_one_config_makes_a_hierarchy(channel_coastline):
     channel_coastline,
     [("fine", 200_000.0, 300_000.0, "[[90.0, 0.0]]"), ("coarse", 400_000.0, 800_000.0, "[[90.0, 0.0], [0.0, 20.0]]")],
   )
-  output, msh = channel_coastline / "hierarchy.nc", channel_coastline / "hierarchy.msh"
+  output, msh = channel_coastline / "hierarchy.zarr", channel_coastline / "hierarchy.msh"
   arguments = [str(config), str(output), "--msh", str(msh), "--log-level", "warning"]
   result = CliRunner().invoke(make_ocean_mesh, arguments)
   assert result.exit_code == 0, result.output
-  graphs = read_graph_file(output)
+  graphs = read_graph_store(output)
   assert graphs.num_levels == 2
   fine, coarse = (mesh.mesh_graph for mesh in graphs.meshes)
   assert face_components(fine.faces, len(fine.vertices))[0] == 1
@@ -468,12 +471,12 @@ def test_one_config_makes_a_hierarchy(channel_coastline):
 
 def test_the_levels_of_a_hierarchy_must_be_finest_first(channel_coastline):
   """Levels given coarsest first are refused after meshing, with their vertex counts, and nothing is written (neither
-  the graph file nor the gmsh files of --msh, so that a corrected run needs no --overwrite)."""
+  the graph store nor the gmsh files of --msh, so that a corrected run needs no --overwrite)."""
   config = _hierarchy_config(
     channel_coastline,
     [("coarse", 400_000.0, 800_000.0, "[[90.0, 0.0]]"), ("fine", 200_000.0, 300_000.0, "[[90.0, 0.0]]")],
   )
-  output = channel_coastline / "reversed.nc"
+  output = channel_coastline / "reversed.zarr"
   arguments = [str(config), str(output), "--msh", str(channel_coastline / "reversed.msh"), "--log-level", "warning"]
   result = CliRunner().invoke(make_ocean_mesh, arguments)
   assert result.exit_code != 0 and "finest first" in result.output

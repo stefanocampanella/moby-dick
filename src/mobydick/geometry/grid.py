@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The model's grid: latitudes, longitudes and the mask of the points that are graph nodes, from the mask written by
-moby-dick download-mask (or a graph file, which stores it)."""
+moby-dick download-mask (or a graph store, which stores it)."""
 
 import logging
 import os
@@ -34,7 +34,7 @@ class Grid(NamedTuple):
 
 
 def check_grid_coordinates(name: str, data: xr.Dataset, grid: Grid) -> None:
-  """Fail unless `data` has the latitudes and longitudes of the grid (that of the graph file, in training)."""
+  """Fail unless `data` has the latitudes and longitudes of the grid (that of the graph store, in training)."""
   for dim, values in (("lat", grid.lat), ("lon", grid.lon)):
     if not np.array_equal(data[dim].values, values):
       raise ValueError(f"{name} and the grid have different {dim} coordinates")

@@ -12,18 +12,19 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the graph files (`mobydick.graphs.graph_file`): the grid, the meshes and the graphs of a model in NetCDF-4 groups."""
+"""Tests of the graph stores (`mobydick.graphs.graph_store`): the grid, the meshes and the graphs of a model in the groups of a Zarr store."""
 
 import dataclasses
 
-import h5py
 import numpy as np
 import pytest
 import xarray as xr
+import zarr
+from zarr.codecs import BloscCodec
 
 from mobydick.geometry.gis import cartesian_to_lat_lon, cartesian_unit_sphere_crs
 from mobydick.geometry.grid import Grid
-from mobydick.graphs import graph_file, icosahedral, model_graphs
+from mobydick.graphs import graph_store, icosahedral, model_graphs
 from mobydick.graphs.mesh import MeshData, faces_to_edges
 from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 
@@ -73,9 +74,9 @@ def test_the_graphs_read_back_as_written(hierarchy, tmp_path):
   directed processor edges, mesh size, size fields, description and license as one text each, line breaks inside
   kept), the encoders and decoders of every level (decoder weights to float32 precision), and the encoder radius."""
   fields = [{"uniform": np.full(len(mesh.mesh_graph.vertices), 1e6)} for mesh in hierarchy.meshes]
-  path = tmp_path / "graphs.nc"
-  graph_file.write_graph_file(path, hierarchy, fields)
-  read = graph_file.read_graph_file(path)
+  path = tmp_path / "graphs.zarr"
+  graph_store.write_graph_store(path, hierarchy, fields)
+  read = graph_store.read_graph_store(path)
   assert read.num_levels == 2 and read.radius_query_fraction_edge_length == 0.6
   assert read.decoder_circumradius_factor == 1.5
   for got, want in zip(read.grid, hierarchy.grid, strict=True):
@@ -89,17 +90,17 @@ def test_the_graphs_read_back_as_written(hierarchy, tmp_path):
     assert got.mesh_size is not None and want.mesh_size is not None
     np.testing.assert_array_equal(got.mesh_size, want.mesh_size)
     assert got.description == ["\n".join(want.description)] and got.license == want.license
-    np.testing.assert_array_equal(graph_file.read_size_fields(path, level)["uniform"], fields[level]["uniform"])
+    np.testing.assert_array_equal(graph_store.read_size_fields(path, level)["uniform"], fields[level]["uniform"])
     _assert_same_bipartite(read.encoders[level], hierarchy.encoders[level])
     _assert_same_bipartite(read.decoders[level], hierarchy.decoders[level])
 
 
 def test_one_group_per_node_set_and_graph(hierarchy, tmp_path):
-  """The file has the grid, each mesh, and one encoder (finer to coarser) and one decoder (coarser to finer) per pair
-  of consecutive levels, every array compressed."""
-  path = tmp_path / "graphs.nc"
-  graph_file.write_graph_file(path, hierarchy)
-  with xr.open_datatree(path, engine="h5netcdf") as tree:
+  """The store has the grid, each mesh, and one encoder (finer to coarser) and one decoder (coarser to finer) per pair
+  of consecutive levels, every array one chunk (graphs are read whole) compressed with Blosc."""
+  path = tmp_path / "graphs.zarr"
+  graph_store.write_graph_store(path, hierarchy)
+  with xr.open_datatree(path, engine="zarr") as tree:
     assert set(tree.groups) == {
       "/",
       "/grid",
@@ -112,8 +113,10 @@ def test_one_group_per_node_set_and_graph(hierarchy, tmp_path):
     }
     assert set(tree["mesh0_to_mesh1"].data_vars) == {"senders", "receivers"}
     assert set(tree["mesh1_to_mesh0"].data_vars) == {"senders", "receivers", "weights"}
-  with h5py.File(path) as file:
-    assert file["grid/mask"].compression == "gzip" and file["mesh1_to_mesh0/weights"].compression == "gzip"
+  for name in ("grid/mask", "mesh0/vertices", "mesh1_to_mesh0/weights"):
+    array = zarr.open_array(path / name, mode="r")
+    assert array.chunks == array.shape
+    assert [type(codec) for codec in array.compressors] == [BloscCodec]
 
 
 def test_empty_graphs_are_written(tmp_path):
@@ -122,9 +125,9 @@ def test_empty_graphs_are_written(tmp_path):
   graphs = model_graphs.build([mesh], _grid(), 0.6, 1.5)
   empty = Bipartite(senders=np.zeros(0, np.int64), receivers=np.zeros(0, np.int64))
   graphs = dataclasses.replace(graphs, encoders=[empty])
-  path = tmp_path / "graphs.nc"
-  graph_file.write_graph_file(path, graphs)
-  assert len(graph_file.read_graph_file(path).encoders[0].senders) == 0
+  path = tmp_path / "graphs.zarr"
+  graph_store.write_graph_store(path, graphs)
+  assert len(graph_store.read_graph_store(path).encoders[0].senders) == 0
 
 
 @pytest.mark.parametrize(
@@ -164,17 +167,17 @@ def test_decoders_may_leave_nodes_out(tmp_path):
   decoder = graphs.decoders[0]
   assert decoder.weights is not None
   partial = Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
-  path = tmp_path / "graphs.nc"
-  graph_file.write_graph_file(path, dataclasses.replace(graphs, decoders=[partial]))
-  np.testing.assert_array_equal(graph_file.read_graph_file(path).decoders[0].receivers, partial.receivers)
+  path = tmp_path / "graphs.zarr"
+  graph_store.write_graph_store(path, dataclasses.replace(graphs, decoders=[partial]))
+  np.testing.assert_array_equal(graph_store.read_graph_store(path).decoders[0].receivers, partial.receivers)
 
 
 def test_only_earth_centred_metres_are_written(tmp_path):
-  """Graph files hold WGS84 Earth-centred coordinates in metres (the graphs are built in them): a mesh on the unit
+  """Graph stores hold WGS84 Earth-centred coordinates in metres (the graphs are built in them): a mesh on the unit
   sphere is refused."""
   graph = icosahedral.get_multi_mesh_graph(1, crs=cartesian_unit_sphere_crs)
   # The grid (in metres) is far from every face: without a cutoff every point is still decoded.
   meshes = [MeshData(mesh_graph=graph, mesh_size=None, description=[], license=[])]
   graphs = model_graphs.build(meshes, _grid(), 0.6, np.inf)
   with pytest.raises(ValueError, match="Earth-centred WGS84"):
-    graph_file.write_graph_file(tmp_path / "unit.nc", graphs)
+    graph_store.write_graph_store(tmp_path / "unit.zarr", graphs)

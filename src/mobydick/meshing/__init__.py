@@ -19,6 +19,6 @@ hierarchy and its gmsh files (`ocean_mesh`), the size fields (`size_fields`), th
 This subpackage needs the `mesh` extra (`pip install "moby-dick[mesh]"`): gmsh (GPL-2.0-or-later) and seamsh (GPL-3.0).
 No module outside it imports it, its settings import neither, and the CLI imports it only when `make-ocean-mesh` runs,
 so that training and the other commands never load GPL code (tests and the CI job `core` check it). It may import
-`mobydick.graphs` and `mobydick.geometry`; its output, the graph files, is written and read with
-`mobydick.graphs.graph_file`.
+`mobydick.graphs` and `mobydick.geometry`; its output, the graph stores, is written and read with
+`mobydick.graphs.graph_store`.
 """

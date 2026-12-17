@@ -12,18 +12,25 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The saved model, written at the end of training: an Orbax directory with the parameters (item `params`, an Orbax
-tree) and the settings (item `settings`, JSON validated by `SavedModelSettings`). The graphs the model was trained on
-stay in their graph file, and the residual scales in tendency_std: running the model needs both."""
+"""The saved model, written at the end of training: a Zarr v3 directory with consolidated metadata, whose root group
+holds the settings (attribute `settings`, JSON validated by `SavedModelSettings`) and the parameters (group `params`:
+the parameter `name` of the Haiku module `path` is the array `params/<path>/<name>`, one chunk, compressed with Blosc).
+The graphs the model was trained on stay in their graph store, and the residual scales in tendency_std: running the
+model needs both."""
 
 import dataclasses
+import json
 import logging
 import pathlib
+import shutil
+import uuid
 
 import jax
 import numpy as np
-import orbax.checkpoint as ocp
+import zarr
+from jax.experimental import multihost_utils
 from pydantic import BaseModel, ConfigDict, field_validator
+from zarr.codecs import BloscCodec
 
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.task import Task
@@ -32,8 +39,9 @@ from mobydick.training.predictor import Params
 
 logger = logging.getLogger(__name__)
 
-# The items of the directory: `params` and `settings` (a subdirectory holding the JSON file `metadata`).
-SETTINGS_ITEM = "settings"
+SETTINGS_ATTRIBUTE = "settings"
+PARAMS_GROUP = "params"
+_COMPRESSOR = BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")
 
 
 class SavedModelSettings(BaseModel):
@@ -61,45 +69,78 @@ class SavedModel:
 
 
 def is_saved_model(path: pathlib.Path) -> bool:
-  """Whether path is a directory written by save_model (it has the settings item)."""
-  return (path / SETTINGS_ITEM / "metadata").is_file()
+  """Whether path is a directory written by save_model (a Zarr group with the settings attribute)."""
+  metadata = path / "zarr.json"
+  return metadata.is_file() and SETTINGS_ATTRIBUTE in json.loads(metadata.read_text()).get("attributes", {})
 
 
-def _checkpointer() -> ocp.Checkpointer:
-  return ocp.Checkpointer(
-    ocp.CompositeCheckpointHandler(params=ocp.PyTreeCheckpointHandler(), settings=ocp.JsonCheckpointHandler())
+def _on_host(value) -> np.ndarray:
+  """A host copy of a parameter: one replica of a replicated global array, gathered from every process otherwise
+  (a collective: every process calls it, in the same order)."""
+  if isinstance(value, jax.Array) and not value.is_fully_addressable:
+    if value.is_fully_replicated:
+      return np.asarray(value.addressable_data(0))
+    return np.asarray(multihost_utils.process_allgather(value, tiled=True))
+  return np.asarray(value)
+
+
+def _write(path: pathlib.Path, settings: SavedModelSettings, params: dict[str, dict[str, np.ndarray]]) -> None:
+  root = zarr.open_group(
+    path, mode="w-", zarr_format=3, attributes={SETTINGS_ATTRIBUTE: settings.model_dump(mode="json")}
   )
+  for module, leaves in params.items():
+    for name, value in leaves.items():
+      root.create_array(
+        f"{PARAMS_GROUP}/{module}/{name}",
+        data=value,
+        chunks=value.shape if value.size else "auto",
+        compressors=[_COMPRESSOR],
+      )
+  zarr.consolidate_metadata(path)
 
 
 def save_model(
   output_path: pathlib.Path, configs: TrainingConfig, task: Task, params: Params, *, overwrite: bool = False
 ) -> None:
-  """Save the model's settings and parameters to the directory output_path (replaced with overwrite). Every process
-  takes part (the parameters are global arrays); the primary one writes."""
+  """Save the model's settings and parameters to the directory output_path (an existing saved model is replaced with
+  overwrite). Every process takes part (the parameters are global arrays); the first one writes, into a temporary
+  directory beside output_path that is renamed when complete, so that an interrupted save leaves no partial model."""
   settings = SavedModelSettings(
     model=configs.model, task=task, description=configs.description, license=configs.license
   )
-  logger.info(f"Saving the model to {output_path}")
-  with _checkpointer() as checkpointer:
-    checkpointer.save(
-      output_path.absolute(),
-      args=ocp.args.Composite(
-        params=ocp.args.PyTreeSave(params), settings=ocp.args.JsonSave(settings.model_dump(mode="json"))
-      ),
-      force=overwrite,
-    )
+  # Every process checks (a shared filesystem), so that none waits for a primary that failed.
+  if output_path.exists() and not (overwrite and is_saved_model(output_path)):
+    raise ValueError(f"{output_path} exists" + (" and is not a saved model" if overwrite else ": pass overwrite"))
+  host_params = {module: {name: _on_host(value) for name, value in leaves.items()} for module, leaves in params.items()}
+  if jax.process_index() == 0:
+    logger.info(f"Saving the model to {output_path}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output_path.with_name(f".{output_path.name}.tmp-{uuid.uuid4().hex}")
+    try:
+      _write(temporary, settings, host_params)
+      # A link to a saved model is replaced by the new model, its target kept.
+      if output_path.is_symlink():
+        output_path.unlink()
+      elif output_path.exists():
+        shutil.rmtree(output_path)
+      temporary.rename(output_path)
+    finally:
+      if temporary.exists():
+        shutil.rmtree(temporary)
+  multihost_utils.sync_global_devices("save_model")
 
 
 def load_model(path: pathlib.Path) -> SavedModel:
-  """Load a saved model, its parameters as numpy arrays on the host, whatever devices it was trained on."""
-  path = path.absolute()
-  with _checkpointer() as checkpointer:
-    metadata = checkpointer.metadata(path).item_metadata["params"].tree
-    restore_args = jax.tree.map(lambda _: ocp.RestoreArgs(restore_type=np.ndarray), metadata)
-    restored = checkpointer.restore(
-      path,
-      args=ocp.args.Composite(
-        params=ocp.args.PyTreeRestore(restore_args=restore_args), settings=ocp.args.JsonRestore()
-      ),
-    )
-  return SavedModel(settings=SavedModelSettings.model_validate(restored["settings"]), params=restored["params"])
+  """Load a saved model, its parameters as numpy arrays on the host."""
+  root = zarr.open_group(path, mode="r")
+  params: dict[str, dict[str, np.ndarray]] = {}
+  group = root[PARAMS_GROUP]
+  if not isinstance(group, zarr.Group):
+    raise TypeError(f"{path / PARAMS_GROUP} is not a group of parameters")
+  for array_path, node in group.members(max_depth=None):
+    if isinstance(node, zarr.Array):
+      # Parameter names have no "/": the rest is the module's path.
+      module, name = array_path.rsplit("/", 1)
+      params.setdefault(module, {})[name] = np.asarray(node[...])
+  settings = SavedModelSettings.model_validate(root.attrs[SETTINGS_ATTRIBUTE])
+  return SavedModel(settings=settings, params=params)

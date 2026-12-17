@@ -101,9 +101,9 @@ def check_writable_paths(
     sync_global_devices(f"empty_{directory}")
 
   # The final model is written to the directory output_path, whose parent directory is created if missing. Without
-  # overwrite, output_path must not exist; with overwrite, an existing one must be a saved model, which Orbax deletes
-  # (every directory in it must be writable) before writing the new one in a temporary directory beside it, renamed
-  # when complete (the parent must be writable).
+  # overwrite, output_path must not exist; with overwrite, an existing one must be a saved model. save_model writes the
+  # new one in a temporary directory beside it, then deletes the old one (every directory in it must be writable) and
+  # renames the new one (the parent must be writable).
   ensure_directory_exists(output_path.parent)
   if output_path.exists():
     if not overwrite:
@@ -184,7 +184,7 @@ def run(
   if outside := points_outside_the_grid_mask(tendency_std, grid, task.target_variables):
     logger.warning(
       f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
-      "predicted nor in the loss. Was the graph file made with the mask of the dataset?"
+      "predicted nor in the loss. Was the graph store made with the mask of the dataset?"
     )
   static_data = xarray_jax.wrap_data((tendency_std, loss_masks), to_jax=True, np_contiguous=False)
 

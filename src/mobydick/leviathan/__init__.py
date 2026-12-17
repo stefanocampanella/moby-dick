@@ -15,5 +15,5 @@
 """Leviathan: an encoder-processor-decoder graph neural network on unstructured ocean meshes.
 
 The model (`model`), its node and edge features (`features`) and its settings (`config`). It runs on the graphs of a
-graph file (`mobydick.graphs`) with the networks of `mobydick.gnn`; no data or training code.
+graph store (`mobydick.graphs`) with the networks of `mobydick.gnn`; no data or training code.
 """

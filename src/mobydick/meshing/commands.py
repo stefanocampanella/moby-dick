@@ -22,6 +22,7 @@ import click
 from mobydick.cli import options
 from mobydick.config import read_configs
 from mobydick.geometry.grid import get_grid
+from mobydick.graphs.graph_store import check_output
 from mobydick.meshing.config import MeshGenerationConfig
 from mobydick.meshing.ocean_mesh import LevelOrderError, msh_paths, write_ocean_mesh
 
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 @click.argument(
   "output_path",
   required=True,
-  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True),
+  type=click.Path(path_type=pathlib.Path, file_okay=False, writable=True),
 )
 @click.option(
   "--msh",
@@ -48,7 +49,7 @@ logger = logging.getLogger(__name__)
 )
 @click.option(
   "--overwrite/--no-overwrite",
-  help="Whether to overwrite existing outputs",
+  help="Whether to replace existing outputs (OUTPUT_PATH only if it is a graph store)",
   default=False,
   is_flag=True,
 )
@@ -62,20 +63,23 @@ def make_ocean_mesh(
 ):
   """Mesh the ocean bounded by the coastline of CONFIG_PATH, one mesh or a hierarchy (`levels`, finest first), and
   write it, with its mesh size fields, the grid of the mask of `graph` and the graphs of the model (encoders and
-  decoders between consecutive levels, processors), to OUTPUT_PATH, a graph file (NetCDF-4, e.g. .nc). With --msh and
+  decoders between consecutive levels, processors), to OUTPUT_PATH, a graph store (a Zarr directory, e.g. .zarr). With --msh and
   a hierarchy, each level goes to a file of its own, named after the level (<stem>_<name>.msh, or <stem>_level<l>.msh
   for a level without a name)."""
   options.configure_logging(log_level)
   # Invalid settings and an existing output fail before meshing.
   configs = read_configs(config_path, schema=MeshGenerationConfig)
-  outputs = [output_path, *(msh_paths(msh_path, configs.mesh_levels()) if msh_path else [])]
-  for path in outputs:
+  try:
+    check_output(output_path, overwrite)
+  except FileExistsError as error:
+    raise click.ClickException(str(error)) from error
+  for path in msh_paths(msh_path, configs.mesh_levels()) if msh_path else []:
     if path.exists() and not overwrite:
       raise click.ClickException(f"{path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {configs!r}")
   logger.info(f"Reading the mask {configs.graph.mask}")
   grid = get_grid(configs.graph.mask)
   try:
-    write_ocean_mesh(configs, grid, output_path, msh_path)
+    write_ocean_mesh(configs, grid, output_path, msh_path, overwrite=overwrite)
   except LevelOrderError as error:
     raise click.ClickException(str(error)) from error

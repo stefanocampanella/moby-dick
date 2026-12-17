@@ -11,7 +11,7 @@ setup() {
     common_setup
     stub apptainer
     # A project with an image, a training config and the three data inputs (tendency_std as a SquashFS image). MASK
-    # is set, as in the site settings, for the mesh commands: training takes the mask from the graph file.
+    # is set, as in the site settings, for the mesh commands: training takes the mask from the graph store.
     mkdir -p "${PROJECT}/configs/training" "${PROJECT}/data/dataset" "${PROJECT}/data/mask" "${PROJECT}/data/geometry"
     touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/tendency_std.sqsh"
     export DATASET=data/dataset MASK=data/mask TENDENCY_STD="${PROJECT}/data/tendency_std.sqsh" \

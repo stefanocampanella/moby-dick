@@ -280,7 +280,7 @@ class TinyModel:
   mask: xr.DataArray
 
   def graphs(self, mask: np.ndarray | None = None):
-    """The graphs of the model on the grid with `mask` (every point by default) and the mesh, as in a graph file."""
+    """The graphs of the model on the grid with `mask` (every point by default) and the mesh, as in a graph store."""
     from mobydick.geometry.grid import Grid
     from mobydick.graphs import model_graphs
 

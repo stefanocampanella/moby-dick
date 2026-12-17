@@ -62,7 +62,7 @@ def test_time_dependent_inputs_that_are_not_rolled_out_fail():
 
 
 def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
-  """The encoder, processor and decoder of the model are the edges of its graphs (those of the graph file), in their
+  """The encoder, processor and decoder of the model are the edges of its graphs (those of the graph store), in their
   order: the model builds no connectivity of its own."""
   graphs = tiny_model.graphs(tiny_model.mask.values)
   built = {}
