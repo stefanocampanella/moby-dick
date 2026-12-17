@@ -17,7 +17,7 @@ starting with the date it was finished, followed by what was done and, when know
     linear trend fitted on the training years, or a trend-aware normal in ARCO-OCEAN;
   * a clearness-index score for `ssrd` (`ssrd` / TOA) instead of the night rule;
   * the rivers of ARCO-OCEAN v2.1;
-  * sea ice, if it comes back (a zero-inflated encoding, as for `tp`).
+  * sea ice back among the targets (in v2 as `siconc`, `sivol`, `usic`, `vsic`; a zero-inflated encoding, as for `tp`).
 * Hierarchical processor on multiple meshes (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass
   messages over long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over
   50 km × 16 (8 Nov 2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs
@@ -145,9 +145,9 @@ starting with the date it was finished, followed by what was done and, when know
 ## Done
 
 * 17 Dec 2026: the data pipeline on ARCO-OCEAN v2 (#30–#35): Icechunk inputs with their snapshots recorded, v2
-  variables and `seafrac` masks, no sea ice, one store layout, `tp` as a hurdle, `ssrd` 0 at night, TOA in the store,
+  variables and `seafrac` masks, sea ice left out, one store layout, `tp` as a hurdle, `ssrd` 0 at night, TOA in the store,
   a test period (2024-01 → 2026-06), tendency_std over the training years, no cap on z, sea-area loss weights.
-* 17 Dec 2026: dropped: a sea-ice loss for zero-inflated variables (ARCO-OCEAN v2 has no sea ice).
+* 17 Dec 2026: dropped: a sea-ice loss for zero-inflated variables (moby-dick no longer trains on sea ice; v2 keeps it).
 * 17 Dec 2026: reduced-resolution ARCO-OCEAN exists upstream (v2 at 0.5° and 1°, `res=0p5`, `res=1p0`).
 * 17 Dec 2026: saved models hold the model's settings and parameters (#25; Zarr v3 since #26); the graphs stay in
   their graph store and the residual scales in tendency_std (decided).
