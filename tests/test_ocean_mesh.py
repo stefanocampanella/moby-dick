@@ -39,8 +39,9 @@ from mobydick.gis_utils import (
   stereographic_crs,
 )
 from mobydick.graph_file import read_graph_file, read_size_fields
+from mobydick.mesh_config import LevelConfig
 from mobydick.mesh_graph import MeshData, boundary_vertices, face_components, faces_to_edges
-from mobydick.meshing.geospatial_mesh import make_ocean_mesh
+from mobydick.meshing.geospatial_mesh import make_ocean_mesh, msh_paths
 from mobydick.meshing.geospatial_mesh_utils import PointRefinementField
 
 COAST_LATITUDE = -70.0
@@ -256,13 +257,33 @@ def test_the_size_fields_are_written_at_every_node(coastline):
 
 
 def test_the_msh_option_writes_the_mesh_for_gmsh(coastline):
-  """--msh also writes the mesh in gmsh's format, for looking at it in gmsh, with its license and description."""
+  """--msh also writes the mesh in gmsh's format, for looking at it in gmsh, with its license and description: the
+  triangles and nodes of the graph file, one surface per piece of the mesh (gmsh colours each its own), and nothing of the meshed geometry (the coastline's points,
+  e.g. B-spline control points off the mesh, which gmsh would draw)."""
+  import gmsh
+
   config = _write_config(coastline / "mesh.toml")
   output, msh = coastline / "mesh.nc", coastline / "mesh.msh"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--msh", str(msh), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  text = msh.read_text()
-  assert "$Nodes" in text and "$Elements" in text and "A test license" in text
+  assert "A test license" in msh.read_text()
+  mesh = read_mesh(output)
+  gmsh.initialize()
+  try:
+    gmsh.option.setNumber("General.Verbosity", 0)
+    gmsh.open(str(msh))
+    count, _ = face_components(mesh.mesh_graph.faces, len(mesh.mesh_graph.vertices))
+    assert gmsh.model.getEntities() == [(2, surface) for surface in range(1, count + 1)]
+    assert list(gmsh.model.mesh.getElementTypes()) == [2]
+    tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    order = np.argsort(tags)
+    np.testing.assert_array_equal(tags[order], np.arange(1, len(mesh.mesh_graph.vertices) + 1))
+    np.testing.assert_allclose(coordinates.reshape(-1, 3)[order], mesh.mesh_graph.vertices)
+    _, nodes = gmsh.model.mesh.getElementsByType(2)
+    written = {tuple(face) for face in nodes.reshape(-1, 3) - 1}
+    assert written == {tuple(face) for face in mesh.mesh_graph.faces}
+  finally:
+    gmsh.finalize()
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(coastline / "other.nc"), "--msh", str(msh)])
   assert result.exit_code != 0 and "--overwrite" in result.output
 
@@ -355,11 +376,37 @@ def _hierarchy_config(coastline: pathlib.Path, levels: list[tuple[str, float, fl
   return path
 
 
+def test_gmsh_files_are_named_after_the_levels():
+  """One mesh goes to the --msh path itself; each level of a hierarchy to `<stem>_<name>.msh`, or, without a name, to
+  `<stem>_level<number>.msh`."""
+  level = {
+    "coarsen_boundaries": {"fields": [{"name": "uniform", "value": 1e6}]},
+    "fields": [{"name": "uniform", "value": 1e6}],
+  }
+  levels = [LevelConfig.model_validate({**level, "name": "50km"}), LevelConfig.model_validate(level)]
+  path = pathlib.Path("out/mesh.msh")
+  assert msh_paths(path, levels[:1]) == [path]
+  assert msh_paths(path, levels) == [pathlib.Path("out/mesh_50km.msh"), pathlib.Path("out/mesh_level1.msh")]
+
+
+def _msh_triangles_per_surface(path: pathlib.Path) -> list[int]:
+  """The number of triangles of each surface of a gmsh file, in the order of the surfaces."""
+  import gmsh
+
+  gmsh.initialize()
+  try:
+    gmsh.option.setNumber("General.Verbosity", 0)
+    gmsh.open(str(path))
+    return [len(gmsh.model.mesh.getElementsByType(2, tag)[0]) for _, tag in gmsh.model.getEntities(2)]
+  finally:
+    gmsh.finalize()
+
+
 def test_one_config_makes_a_hierarchy(channel_coastline):
   """A config with levels makes every mesh from one coastline and writes them, with the links, to one file: the fine
   level keeps the channel open (one connected ocean), the coarse one coarsens the coastline at its own size, so the
   sea is a piece of its own, kept by its seed, and the channel's fine vertices are not decoded from it; with --msh each
-  level gets a gmsh file."""
+  level gets a gmsh file, named after the level, with one surface per piece."""
   config = _hierarchy_config(
     channel_coastline,
     [("fine", 200_000.0, 300_000.0, "[[90.0, 0.0]]"), ("coarse", 400_000.0, 800_000.0, "[[90.0, 0.0], [0.0, 20.0]]")],
@@ -382,18 +429,22 @@ def test_one_config_makes_a_hierarchy(channel_coastline):
   np.testing.assert_array_equal(decoder.receivers, np.repeat(decoded, 3))
   assert np.all(np.diff(decoded) > 0) and 0 < len(fine.vertices) - len(decoded) < 0.05 * len(fine.vertices)
   assert decoder.senders.max() < len(coarse.vertices)
-  assert sorted(path.name for path in channel_coastline.glob("hierarchy_level*.msh")) == [
-    "hierarchy_level0.msh",
-    "hierarchy_level1.msh",
+  assert sorted(path.name for path in channel_coastline.glob("hierarchy_*.msh")) == [
+    "hierarchy_coarse.msh",
+    "hierarchy_fine.msh",
   ]
+  # In the gmsh file of the coarse level the ocean and the sea are surfaces of their own (gmsh colours them apart),
+  # the larger first.
+  triangles = _msh_triangles_per_surface(channel_coastline / "hierarchy_coarse.msh")
+  assert len(triangles) == 2 and triangles[0] > triangles[1] and sum(triangles) == len(coarse.faces)
   # The outputs exist: a second run needs --overwrite, also for the per-level gmsh files.
   result = CliRunner().invoke(make_ocean_mesh, arguments)
   assert result.exit_code != 0 and "--overwrite" in result.output
 
 
 def test_the_levels_of_a_hierarchy_must_be_finest_first(channel_coastline):
-  """Levels given coarsest first are refused after meshing, with the median edges, and nothing is written (neither the
-  graph file nor the gmsh files of --msh, so that a corrected run needs no --overwrite)."""
+  """Levels given coarsest first are refused after meshing, with their vertex counts, and nothing is written (neither
+  the graph file nor the gmsh files of --msh, so that a corrected run needs no --overwrite)."""
   config = _hierarchy_config(
     channel_coastline,
     [("coarse", 400_000.0, 800_000.0, "[[90.0, 0.0]]"), ("fine", 200_000.0, 300_000.0, "[[90.0, 0.0]]")],

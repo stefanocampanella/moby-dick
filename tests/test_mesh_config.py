@@ -102,34 +102,40 @@ def test_equirectangular_seeds_are_latitude_then_longitude():
   assert stereographic.seeds() == [(0.0, 0.0)]
 
 
+# A seed in the Black Sea (latitude, longitude), as in the hierarchy configs.
+BLACK_SEA_SEED = (43.5, 34.0)
+
+
 @pytest.mark.parametrize(
   "path", sorted(set(MESH_CONFIGS.glob("*.toml")) - set(MESH_CONFIGS.glob("icosahedral_*.toml"))), ids=lambda p: p.name
 )
 def test_shipped_configs_are_valid(path):
-  """Every shipped ocean mesh config validates, a uniform config's name and description give its value in km, the
-  finest mesh keeps the Black Sea, and the coarser levels of a hierarchy coarsen the coastline at their size."""
+  """Every shipped ocean mesh config validates, a uniform config's name and description give its value in km, and the
+  meshes keep the Black Sea: a single mesh refines the coastline at the Turkish straits and Kerch, so that the Black
+  Sea is part of the ocean; every level of a hierarchy has a seed in it (a piece of its own) and a uniform field
+  giving the level's size."""
   configs = cli_utils.read_configs(path, schema=MeshGenerationConfig)
+  levels = configs.mesh_levels()
   if path.name.startswith("uniform_") and path.stem.endswith("km"):
-    (field,) = [field for field in configs.mesh_levels()[0].fields if field.name == "uniform"]
+    (field,) = [field for field in levels[0].fields if field.name == "uniform"]
     km = int(path.stem.removeprefix("uniform_").removesuffix("km"))
     assert field.value == km * 1000
     assert f"value of {km} km" in " ".join(configs.description.split())
-  # Every ocean mesh keeps the Black Sea: coarsening and mesh size refined at the Turkish straits and Kerch.
-  for fields in (configs.mesh_levels()[0].coarsen_boundaries.fields, configs.mesh_levels()[0].fields):
-    (refinement,) = [field for field in fields if field.name == "point_refinement"]
-    assert len(refinement.points) == 3
-  (coarsening,) = [field for field in configs.mesh_levels()[0].coarsen_boundaries.fields if field.name == "uniform"]
-  assert coarsening.value == 10_000.0
   # Paths are container paths, used as they are; every model's grid is the training mask, with the encoder radius of
   # the production model.
   assert configs.domain.filepath.startswith("/data/")
   assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
-  assert "Black Sea" in configs.description
-  # The coarser levels of a hierarchy coarsen the coastline at their own size, with seeds for the seas to keep.
-  for level in configs.mesh_levels()[1:]:
-    (size,) = [field.value for field in level.fields if field.name == "uniform"]
-    (coarsening,) = [field.value for field in level.coarsen_boundaries.fields if field.name == "uniform"]
-    assert coarsening == size and len(level.coarsen_boundaries.x0) > 1, level.name
+  if len(levels) == 1:
+    for fields in (levels[0].coarsen_boundaries.fields, levels[0].fields):
+      (refinement,) = [field for field in fields if field.name == "point_refinement"]
+      assert len(refinement.points) == 3
+    (coarsening,) = [field for field in levels[0].coarsen_boundaries.fields if field.name == "uniform"]
+    assert coarsening.value == 10_000.0
+    assert "Black Sea" in configs.description
+  else:
+    for level in levels:
+      assert BLACK_SEA_SEED in level.coarsen_boundaries.x0, level.name
+      assert [field.name for field in level.fields].count("uniform") == 1, level.name
 
 
 @pytest.mark.parametrize("path", sorted(MESH_CONFIGS.glob("icosahedral_*.toml")), ids=lambda path: path.name)
@@ -215,7 +221,9 @@ def test_field_arguments():
 
 def test_one_mesh_or_a_hierarchy():
   """A config describes one mesh (coarsen_boundaries and fields) or a hierarchy (levels, at least two), not both and
-  not neither; mesh_levels() gives the meshes to make in either form."""
+  not neither; mesh_levels() gives the meshes to make in either form. Level names name the gmsh files of --msh, so
+  they fit in a file name and are unique, ignoring case (file systems may) and counting the default level<number> of
+  a level without a name, so that no level's gmsh file overwrites another's."""
   level = {"coarsen_boundaries": {"fields": [UNIFORM_COARSENING]}, "fields": [{"name": "uniform", "value": 1e6}]}
   hierarchy = {"graph": GRAPH, "domain": {"filepath": "coast.shp"}, "levels": [{**level, "name": "fine"}, level]}
   configs = MeshGenerationConfig.model_validate(hierarchy)
@@ -225,6 +233,10 @@ def test_one_mesh_or_a_hierarchy():
     ({**MINIMAL, "levels": hierarchy["levels"]}, "not both"),
     ({"graph": GRAPH, "domain": {"filepath": "coast.shp"}}, "either"),
     ({**hierarchy, "levels": [level]}, "at least 2"),
+    ({**hierarchy, "levels": [{**level, "name": "fine"}, {**level, "name": "fine"}]}, "names of the levels must be"),
+    ({**hierarchy, "levels": [{**level, "name": "fine"}, {**level, "name": "FINE"}]}, "names of the levels must be"),
+    ({**hierarchy, "levels": [{**level, "name": "level1"}, level]}, "names of the levels must be"),
+    ({**hierarchy, "levels": [{**level, "name": "../fine"}, level]}, "should match pattern"),
     (
       {"graph": GRAPH, "domain": {"filepath": "coast.shp"}, "fields": MINIMAL["fields"]},
       "both coarsen_boundaries and fields",

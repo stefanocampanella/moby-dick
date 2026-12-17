@@ -615,11 +615,12 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, an older copy than the training
   mask's 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB peak (0.9 GB without them),
   11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
-  - **Cutoff at 1.5 on `hierarchy_50_120_300km`** (15 Dec 2026, laptop, local mask of 693,310 points): left out
-    1,213 grid nodes (0.17 %), 6,343 mesh0 nodes (3.5 %) and 1,790 mesh1 nodes (5.8 %); the longest decoder edge goes
-    from 196 to 75 km (to the grid), 1,546 to 186 km (mesh1 → mesh0) and 2,007 to 480 km (mesh2 → mesh1). The test
-    costs 0.1 s per decoder against 11 s for the closest-face query. The long edges were shortcuts: with them the
-    hierarchy × [16, 16, 16] linked the Black Sea to the Aegean and the Gulf of Boothia to Foxe Basin in 0–4 steps;
+  - **Cutoff at 1.5 on `hierarchy_50_120_300km`** (its version of 27 Nov 2026, now `hierarchy_50km`; 15 Dec 2026,
+    laptop, local mask of 693,310 points): left out 1,213 grid nodes (0.17 %), 6,343 mesh0 nodes (3.5 %) and 1,790 mesh1
+    nodes (5.8 %); the longest decoder edge goes from 196 to 75 km (to the grid), 1,546 to 186 km (mesh1 → mesh0) and
+    2,007 to 480 km (mesh2 → mesh1). The test costs 0.1 s per decoder against 11 s for the closest-face query. The
+    long edges were shortcuts: with them the hierarchy × [16, 16, 16] linked the Black Sea to the Aegean and the Gulf
+    of Boothia to Foxe Basin in 0–4 steps;
     without them 20–29 and 62 steps (the uniform meshes' values), and Baltic–North Sea ocean → basin falls from 99.8 %
     to 49.5 %. Graph files written before then lack the attribute: regenerate them. With the default
     `mesh2grid_edge_normalization_factor` (none) Leviathan divides decoder edge lengths by the longest decoder edge,
@@ -664,10 +665,35 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
 - **Hierarchies in one config** (27 Nov 2026): `MeshGenerationConfig` takes one mesh (`coarsen_boundaries`, `fields`)
   or `[[levels]]`, finest first, each with its own `coarsen_boundaries` (seeds included) and `fields`;
   `make-ocean-mesh` loads the coastline once, meshes each level in a gmsh model of its own, refuses levels not finest
-  first (by median edge) and writes one graph file with the encoders and decoders between levels (`--msh F.msh` gives
-  `F_level<l>.msh`). With `--msh`, the gmsh files are written only
-  after the level-order check passes.
-  `configs/mesh/hierarchy_50_120_300km.toml` (decided: the finest keeps the strait refinement and one connected ocean;
+  first (by vertex count, since 15 Dec 2026; the median edge until then, which a 10 km shore-proximity field at every
+  level makes about equal) and writes one graph file with the encoders and decoders between levels (`--msh F.msh` gives
+  `F_<name>.msh` after each level's `name`, `F_level<l>.msh` for a level without one; names are unique). With
+  `--msh`, the gmsh files are written only after the level-order check passes. They hold the triangles and nodes of
+  the graph file, one discrete surface per piece, largest first, so that gmsh colours the pieces apart (since 15 Dec
+  2026; before, the whole gmsh model, whose geometry points, such as the coastline's B-spline control points, lie off
+  the mesh and showed in gmsh).
+  **Since 15 Dec 2026** (maintainer's revision) four hierarchy configs, named after the finest level, each level's
+  mesh size growing linearly from the coastline's coarsening size to the level's size (`shore_proximity`, `field_max`
+  the width of six geometrically growing rows, `n_max = 5`; with `n_max = 4` the 50 km hierarchy had 3.5–5 % fewer
+  vertices), seeds at each level for the seas lost without one that stay pieces of at least 15 triangles. Made locally:
+  - `hierarchy_50km.toml` (was `hierarchy_50_120_300km.toml`): levels 50 / 120 / 300 km, coastline at about half the
+    size (25 / 60 / 160 km; the Strait of Gibraltar closes at 25 km, the Strait of Sicily at 160 km), `field_max` 220 /
+    525 / 1,345 km, 7 / 13 / 13 seeds besides the North Pole; 235,505 / 52,441 / 11,014 vertices (27 Nov: 181,970 /
+    30,916 / 5,001), 8 / 13 / 14 pieces; 5,865 grid points undecoded (12,921 without seeds: Arctic fjords and
+    channels), 3,334 and 1,707 nodes left out by the mesh-to-mesh decoders (Aegean islands, Canadian Arctic,
+    Philippine and Molucca seas, Bahamas); 51 s, 3.7 GB, 39 MB.
+  - `hierarchy_20km.toml`: levels 20 / 80 / 320 km, coastline 10 / 40 / 160 km, `field_max` 85 / 350 / 1,395 km, 3 / 7
+    / 13 seeds; 1,249,314 / 103,791 / 10,641 vertices, 4 / 8 / 14 pieces; 7,029 grid points undecoded, 14,947 and 3,993
+    nodes left out (Canadian Arctic, gulfs of the Kara Sea, Philippine seas, Aegean islands, fjords of Antarctica,
+    Greenland and Chile); 3.4 min, 5.6 GB, 140 MB.
+  - `hierarchy_50km_coast10.toml` and `hierarchy_20km_coast10.toml`: the same levels, the coastline at 10 km at every
+    level, `field_max` 155 / 290 / 600 km and 85 / 215 / 630 km, seeds in the Black Sea, Azov and Marmara only (941 grid
+    points lost without them at 50 km); 374,815 / 230,389 / 205,822 and 1,249,314 / 265,183 / 204,745 vertices, 4
+    pieces per level; 6,718 and 7,029 grid points undecoded, 6–10 nodes left out by each mesh-to-mesh decoder; the
+    10 km coast dominates the coarser levels (median edge about 25 km at every level of the 50 km one, hence the
+    vertex-count order check); 2.4 and 4.4 min, 4.1 and 4.9 GB, 85 and 172 MB.
+  The description below is of the version of 27 Nov 2026 (then `hierarchy_50_120_300km.toml`).
+  (decided: the finest keeps the strait refinement and one connected ocean;
   the coarser levels coarsen the coastline at their size, with seeds, and may be in pieces), made locally on 27 Nov
   2026 (seamsh 0.6.0+fork, gmsh 4.15.2 macOS wheel, 41 s, 1.4 GB, 26 MB file):
   - 50 km: 181,970 nodes, one piece; targets failed at the coast (worst gamma 0.01, smallest angle 3.7°, 0.39 % below

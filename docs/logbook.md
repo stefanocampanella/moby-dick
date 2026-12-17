@@ -2004,3 +2004,22 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Hierarchy 50/120/300 km at 1.5: 1,213 grid, 6,343 mesh0 and 1,790 mesh1 nodes undecoded; longest decoder edges 75 /
   186 / 480 km (196 / 1,546 / 2,007 before). Black Sea–Aegean and Gulf of Boothia–Foxe Basin lose their shortcut
   through the coarse decoders (0–4 steps before, 20–29 and 62 after).
+
+
+## 2026-12-15 16:47: four mesh hierarchies, gmsh files per piece (`feature/mesh-hierarchies`)
+
+- Requests (maintainer's revisions of the hierarchy config, in steps): drop the strait refinement and mesh the coast at
+  the same size as the bulk; then a `shore_proximity` field at every level, from the coastline's coarsening size at the
+  coast to the level's size, `field_max` the width of six geometrically growing rows (`n_max = 5`; `n_max = 4` tried
+  on the 50 km hierarchy: 3.5–5 % fewer vertices, kept 5); seeds for the major seas lost at each level; `.msh` files
+  named after the levels; then a 20/80/320 km hierarchy, the same two with the coastline at 10 km at every level, and
+  short names.
+- Configs: `hierarchy_50km` (was `hierarchy_50_120_300km`; coastline 25 / 60 / 160 km), `hierarchy_20km` (10 / 40 /
+  160 km), `hierarchy_50km_coast10`, `hierarchy_20km_coast10`. Seeds chosen per level from a run without seeds (lost
+  grid points and finer nodes outside the coarser mesh) and one with ~40 candidates (pieces of at least 15 triangles).
+- Code: the level order is checked by vertex count (a 10 km coast at every level gives every level a median edge of
+  about 25 km); `median_edge_length` removed; level names unique, with a file-name pattern; `--msh` writes the graph
+  file's triangles and nodes, one discrete surface per piece (gmsh colours them apart), instead of the whole gmsh
+  model, whose geometry points (B-spline control points of the coastline, off the mesh) gmsh drew.
+- Results (laptop): 50 km 235,505 / 52,441 / 11,014 vertices; 20 km 1,249,314 / 103,791 / 10,641; 50 km coast10
+  374,815 / 230,389 / 205,822; 20 km coast10 1,249,314 / 265,183 / 204,745. Details in CLAUDE.md.
