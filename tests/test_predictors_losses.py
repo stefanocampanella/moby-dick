@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the masked, latitude- and level-weighted losses: masked points do not count, per-variable masks, empty
-levels, and bfloat16 inputs (as inside the model).
+"""Tests of the masked, area- and level-weighted losses: masked points do not count, per-variable masks, empty
+levels, sea-area weights within a level, thickness level weights, and bfloat16 inputs (as inside the model).
 """
 
 import numpy as np
@@ -36,8 +36,8 @@ def _data(levels: int = 2, value: float = 1.0) -> tuple[xr.Dataset, xr.Dataset]:
   return predictions, targets
 
 
-def _loss(predictions, targets, mask=None):
-  loss, diagnostics = losses.weighted_mse(predictions, targets, mask=mask)
+def _loss(predictions, targets, mask=None, **options):
+  loss, diagnostics = losses.weighted_mse(predictions, targets, mask=mask, **options)
   return float(loss.values[0]), {name: float(value.values[0]) for name, value in diagnostics.items()}
 
 
@@ -110,3 +110,46 @@ def test_level_weights_follow_depth():
   assert (weights[0] - weights[1]) / (weights[1] - weights[2]) == pytest.approx(
     (depth[1] - depth[0]) / (depth[2] - depth[1])
   )
+
+
+def _area(levels: int = 2, thickness=None) -> xr.Dataset:
+  """Sea areas of 1 everywhere but 3 at longitude 180, for the surface and every level, with layer thicknesses."""
+  surface = np.ones((LAT.size, 2))
+  surface[:, 1] = 3.0
+  thickness = np.ones(levels) if thickness is None else np.asarray(thickness, float)
+  return xr.Dataset(
+    {
+      "surface": (("lat", "lon"), surface),
+      "volume": (("level", "lat", "lon"), np.broadcast_to(surface, (levels, *surface.shape))),
+    },
+    coords={"lat": LAT, "lon": [0.0, 180.0], "level": np.arange(levels), "thickness": ("level", thickness)},
+  )
+
+
+def test_points_weigh_by_their_sea_area():
+  """Within a level, a point counts in proportion to its sea area: errors of 1 and 3 on cells of area 1 and 3 give
+  (1 + 3 · 9) / 4 = 7 per level, not the unweighted 5; a point of area 0 (land) does not count."""
+  predictions, targets = _data(levels=1)
+  targets = targets.isel(level=0, drop=True)
+  predictions = predictions.isel(level=0, drop=True)
+  predictions["x"][..., 1] = targets["x"][..., 1] + 3.0
+  area = _area(levels=1)
+  assert _loss(predictions, targets, area=area)[0] == pytest.approx(7.0)
+  assert _loss(predictions, targets)[0] == pytest.approx(5.0)
+  land = area.assign(surface=area["surface"] * xr.DataArray([1.0, 0.0], dims="lon"))
+  assert _loss(predictions, targets, area=land)[0] == pytest.approx(1.0)
+  # Area and mask together: the mask still excludes its points.
+  mask = xr.DataArray(np.array([[True, False]] * LAT.size), dims=("lat", "lon"))
+  assert _loss(predictions, targets, mask, area=area)[0] == pytest.approx(1.0)
+
+
+def test_thickness_level_weights():
+  """With levels_normalization_coord = "thickness", levels weigh in proportion to their thickness (from the area's
+  coordinate): squared errors 1 and 4 on layers 1 and 3 thick give (1 · 1 + 3 · 4) / 4, divided by the 2 levels as
+  for the linear weights."""
+  predictions, targets = _data()
+  loss, _ = _loss(predictions, targets, area=_area(thickness=[1.0, 3.0]), levels_normalization_coord="thickness")
+  assert loss == pytest.approx((1.0 * 1.0 + 3.0 * 4.0) / 4.0 / 2)
+  np.testing.assert_allclose(losses.thickness_level_weights(_area(thickness=[1.0, 3.0])).values, [0.25, 0.75])
+  with pytest.raises(ValueError, match="thickness"):
+    _loss(predictions, targets, levels_normalization_coord="thickness")

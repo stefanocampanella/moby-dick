@@ -17,7 +17,6 @@ import numpy as np
 import xarray as xr
 
 from mobydick.data.download import climatology_index
-from mobydick.predictors.losses import normalized_latitude_weights
 
 
 def get_climatology_ref(climatology: xr.Dataset, targets_sample: xr.Dataset, time_dim: str = "time") -> xr.Dataset:
@@ -34,36 +33,39 @@ def get_climatology_ref(climatology: xr.Dataset, targets_sample: xr.Dataset, tim
 
 def spatial_average(
   dataset: xr.Dataset,
+  area: xr.DataArray,
   skipna: bool,
   preserved_dims: list[str] | None = None,
-  level_dim="level",
 ) -> xr.Dataset:
-  dataset = dataset.mean(level_dim, skipna=skipna)
+  """Mean over every dimension but `preserved_dims` (default batch and time), each point weighted by its sea area
+  (`area`, e.g. areacello × seafrac, over (lat, lon) or (level, lat, lon); 0 outside the sea)."""
   preserved_dims = preserved_dims or ["batch", "time"]
-  dummy_da = xr.DataArray(coords=dataset.coords)
-  weights = normalized_latitude_weights(dummy_da)
-  return dataset.weighted(weights).mean([dim for dim in dataset.dims if dim not in preserved_dims], skipna=skipna)
+  return dataset.weighted(area.fillna(0.0)).mean(
+    [dim for dim in dataset.dims if dim not in preserved_dims], skipna=skipna
+  )
 
 
 def get_acc(
   forecast: xr.Dataset,
   truth: xr.Dataset,
   climatology_ref: xr.Dataset,
+  area: xr.DataArray,
   skipna: bool = False,
 ) -> xr.Dataset:
   forecast_anom = forecast - climatology_ref
   truth_anom = truth - climatology_ref
-  norm_sq = spatial_average(forecast_anom**2, skipna=skipna) * spatial_average(truth_anom**2, skipna=skipna)
+  norm_sq = spatial_average(forecast_anom**2, area, skipna=skipna) * spatial_average(truth_anom**2, area, skipna=skipna)
   norm = xr.apply_ufunc(np.sqrt, norm_sq)
-  return spatial_average(forecast_anom * truth_anom, skipna=skipna) / norm
+  return spatial_average(forecast_anom * truth_anom, area, skipna=skipna) / norm
 
 
 def get_rmse(
   forecast: xr.Dataset,
   truth: xr.Dataset,
+  area: xr.DataArray,
   skipna: bool = False,
 ) -> xr.Dataset:
-  mse = spatial_average((forecast - truth) ** 2, skipna=skipna)
+  mse = spatial_average((forecast - truth) ** 2, area, skipna=skipna)
   return xr.apply_ufunc(np.sqrt, mse)
 
 
@@ -71,15 +73,17 @@ def get_nrmse(
   forecast: xr.Dataset,
   truth: xr.Dataset,
   climatology_ref: xr.Dataset,
+  area: xr.DataArray,
   skipna: bool = False,
 ) -> xr.Dataset:
-  norm = get_rmse(climatology_ref, truth, skipna=skipna)
-  return get_rmse(forecast, truth, skipna=skipna) / norm
+  norm = get_rmse(climatology_ref, truth, area, skipna=skipna)
+  return get_rmse(forecast, truth, area, skipna=skipna) / norm
 
 
 def get_bias(
   forecast: xr.Dataset,
   truth: xr.Dataset,
+  area: xr.DataArray,
   skipna: bool = False,
 ) -> xr.Dataset:
-  return spatial_average(forecast - truth, skipna=skipna)
+  return spatial_average(forecast - truth, area, skipna=skipna)

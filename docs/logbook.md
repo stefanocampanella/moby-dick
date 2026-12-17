@@ -2352,3 +2352,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   below 0.01, everything else stays above 0.01; series with mostly zero differences: 2–8 points per level of deep
   `so`. Numbers in CLAUDE.md; floor left to the maintainer. Tests: 794 passed, bats 35, every hook.
 
+## 2026-12-17 21:29: PR E of the ARCO-OCEAN v2 stack, weights from the cell geometry
+
+- PR D published as #33 (stacked on #32), CI green. Its review found one issue (z unbounded where the in-sample
+  anomaly_std is 0, now that the cap is gone); maintainer: check the largest |z| after 2023 on the first stores.
+- PR E, `feature/cell-geometry-weights` (stacked on PR D). Maintainer's answers: sea-area weights by default, no
+  setting; thickness level weights as an option.
+  - Within a level, every point of the loss weighs `areacello × seafrac` (`training.loss_masks.get_sea_area`, from the
+    store at all its levels, scaled to mean 1 over the sea surface), passed with the loss masks through `Mask` to the
+    loss; `losses.normalized_latitude_weights` (cos(lat)) removed. The validation scores take the same areas.
+  - `level_weights_coord = "thickness"`: levels in proportion to the layer thickness from `depth_bnds`.
+  - 1° store: sea surface 3.62e14 m², 37.5 % of the 45,328 sea cells partly sea; thickness 1.0 m to 448 m.
+  - Tests: 798 passed, every hook.
+

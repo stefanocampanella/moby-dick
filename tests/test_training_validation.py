@@ -21,7 +21,6 @@ import xarray as xr
 
 from mobydick.training import validation
 
-# A regular global grid (latitudes from -90 + 45/2 to 90 - 45/2), as the latitude weights expect.
 LAT = np.linspace(-67.5, 67.5, 4)
 LON = np.arange(0.0, 360.0, 90.0)
 LEVEL = np.array([0, 1])
@@ -36,18 +35,31 @@ def _field(values: np.ndarray) -> xr.Dataset:
   )
 
 
+# Sea area of the cells: cos(latitude), and land (0) in one cell.
+AREA = xr.DataArray(
+  np.broadcast_to(np.cos(np.deg2rad(LAT))[:, None], (LAT.size, LON.size)).copy(),
+  dims=("lat", "lon"),
+  coords={"lat": LAT, "lon": LON},
+)
+AREA[0, 0] = 0.0
+
+
 @pytest.fixture
 def truth() -> xr.Dataset:
   return _field(np.random.default_rng(0).normal(size=(2, TIME.size, LEVEL.size, LAT.size, LON.size)))
 
 
-def test_spatial_average_weights_latitudes_by_area():
-  """The average over levels, latitudes and longitudes weighs latitudes by cos(latitude) (area), per batch and time."""
-  values = np.broadcast_to(LAT[None, None, None, :, None], (2, TIME.size, LEVEL.size, LAT.size, LON.size))
-  average = validation.spatial_average(_field(np.abs(values)), skipna=False)
+def test_spatial_average_weights_points_by_sea_area():
+  """The average over levels, latitudes and longitudes weighs each point by its sea area, per batch and time; land
+  (area 0) does not count, even where the field has a value (here 1e6)."""
+  values = np.broadcast_to(
+    np.abs(LAT)[None, None, None, :, None], (2, TIME.size, LEVEL.size, LAT.size, LON.size)
+  ).copy()
+  values[..., 0, 0] = 1e6
+  average = validation.spatial_average(_field(values), AREA, skipna=False)
 
-  weights = np.cos(np.deg2rad(LAT))
-  expected = (np.abs(LAT) * weights).sum() / weights.sum()
+  weights = AREA.values
+  expected = (np.abs(LAT)[:, None] * weights).sum() / weights.sum()
   assert average["t"].dims == ("batch", "time")
   np.testing.assert_allclose(average["t"].values, expected)
 
@@ -55,13 +67,13 @@ def test_spatial_average_weights_latitudes_by_area():
 def test_rmse_and_bias_of_a_shifted_forecast(truth):
   """A forecast off by +2 everywhere has RMSE 2 and bias +2 (forecast minus truth)."""
   forecast = truth + 2.0
-  np.testing.assert_allclose(validation.get_rmse(forecast, truth)["t"].values, 2.0)
-  np.testing.assert_allclose(validation.get_bias(forecast, truth)["t"].values, 2.0)
+  np.testing.assert_allclose(validation.get_rmse(forecast, truth, AREA)["t"].values, 2.0)
+  np.testing.assert_allclose(validation.get_bias(forecast, truth, AREA)["t"].values, 2.0)
 
 
 def test_normalized_rmse(truth):
   """The RMSE relative to that of the climatology: 2 / 4 when the climatology is off by 4."""
-  nrmse = validation.get_nrmse(truth + 2.0, truth, climatology_ref=truth + 4.0)
+  nrmse = validation.get_nrmse(truth + 2.0, truth, climatology_ref=truth + 4.0, area=AREA)
   np.testing.assert_allclose(nrmse["t"].values, 0.5)
 
 
@@ -70,14 +82,14 @@ def test_anomaly_correlation(truth, sign, expected):
   """The ACC is 1 for anomalies proportional to the true ones, -1 for opposite ones, whatever their amplitude."""
   climatology = xr.zeros_like(truth) + 0.5
   forecast = climatology + sign * (truth - climatology)
-  np.testing.assert_allclose(validation.get_acc(forecast, truth, climatology)["t"].values, expected)
+  np.testing.assert_allclose(validation.get_acc(forecast, truth, climatology, AREA)["t"].values, expected)
 
 
 def test_skipna_ignores_missing_points(truth):
   """With skipna, missing points (e.g. land) are left out of the averages."""
   forecast = (truth + 2.0).where(truth.lat > 0)
-  np.testing.assert_allclose(validation.get_rmse(forecast, truth, skipna=True)["t"].values, 2.0)
-  assert np.isnan(validation.get_rmse(forecast, truth, skipna=False)["t"].values).all()
+  np.testing.assert_allclose(validation.get_rmse(forecast, truth, AREA, skipna=True)["t"].values, 2.0)
+  assert np.isnan(validation.get_rmse(forecast, truth, AREA, skipna=False)["t"].values).all()
 
 
 def test_climatology_reference_of_the_target_days(truth):
