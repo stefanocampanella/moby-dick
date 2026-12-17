@@ -31,7 +31,6 @@ This module provides:
 - Utilities to load Total Solar Irradiance (TSI) time series consistent with ERA5.
 - Vectorized/JAX-compatible routines to compute instantaneous and integrated
   TOA radiation, with an optional JIT-compiled path (`use_jit=True`).
-- Xarray-friendly wrappers that preserve coordinates and dimension names.
 
 See also:
 https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation and
@@ -47,8 +46,6 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import xarray as xa
-
-from mobydick.xarray_utils.xarray_jax import wrap
 
 # Default value of the `integration_period` argument to be compatible with ERA5.
 _DEFAULT_INTEGRATION_PERIOD = pd.Timedelta(hours=1)
@@ -537,96 +534,3 @@ def get_toa_incident_solar_radiation(
       )
     )
   return jnp.stack(results, axis=0)
-
-
-def get_toa_incident_solar_radiation_for_xarray(
-  data_array_like: xa.DataArray | xa.Dataset,
-  tsi_data: xa.DataArray | None = None,
-  integration_period: _TimedeltaLike = _DEFAULT_INTEGRATION_PERIOD,
-  num_integration_bins: int = _DEFAULT_NUM_INTEGRATION_BINS,
-  use_jit: bool = False,
-  forward: bool = False,
-) -> xa.DataArray:
-  """Computes the solar radiation incident at the top of the atmosphere.
-
-  Xarray wrapper around `get_toa_incident_solar_radiation` that reads the
-  `time`/`datetime`, `lat`, and `lon` coordinates from the input and returns
-  an `xa.DataArray` with matching dimensions and copied coordinates.
-
-  Integration window:
-  - If `forward` is False (default), values are integrated over
-    `[t - integration_period, t]` for each timestamp `t`.
-  - If `forward` is True, values are integrated over `[t, t + integration_period]`.
-
-  Args:
-    data_array_like: A `xa.Dataset` or `xa.DataArray` from which to take the time
-      and spatial coordinates for which to compute the solar radiation. It must
-      contain `lat` and `lon` spatial dimensions with corresponding coordinates.
-      If a `time` dimension is present, the `datetime` coordinate should be a
-      vector associated with that dimension containing timestamps for which to
-      compute the solar radiation. Otherwise, the `datetime` coordinate should
-      be a scalar representing the timestamp for which to compute the solar
-      radiation.
-    tsi_data: A DataArray containing yearly TSI data as returned by a
-      `TsiDataLoader`. The default is to use ERA5 compatible TSI data.
-    integration_period: Timedelta to use to integrate the radiation, e.g. if
-      producing radiation for 1989-11-08 21:00:00, and `integration_period` is
-      "1h", radiation will be integrated from 1989-11-08 20:00:00 to 1989-11-08
-      21:00:00. The default value ("1h") matches ERA5.
-    num_integration_bins: Number of equally spaced bins to divide the
-      `integration_period` in when approximating the integral using the
-      trapezoidal rule. Performance and peak memory usage are affected by this
-      value. The default (360) provides a good approximation, but lower values
-      may work to improve performance and reduce memory usage.
-    use_jit: Set to True to use the jitted implementation, or False to use the
-      non-jitted one.
-    forward: If True, integrate forward in time from each timestamp; otherwise
-      integrate ending at each timestamp.
-
-  Returns:
-    xa.DataArray (units: J⋅m⁻²) with dimensions `(time, lat, lon)` if
-    `data_array_like` had a `time` dimension; or dimensions `(lat, lon)`
-    otherwise. The `datetime` coordinate and the coordinates for the dimensions
-    are copied to the returned array. Values represent the total top-of-
-    atmosphere solar radiation integrated over `integration_period` for the
-    corresponding `datetime` and integration direction.
-
-  Raises:
-    ValueError: If there are missing coordinates or dimensions.
-  """
-  missing_dims = {"lat", "lon"} - set(data_array_like.dims)
-  if missing_dims:
-    raise ValueError(f"'{missing_dims}' dimensions are missing in `data_array_like`.")
-
-  missing_coords = {"datetime", "lat", "lon"} - set(data_array_like.coords)
-  if missing_coords:
-    raise ValueError(f"'{missing_coords}' coordinates are missing in `data_array_like`.")
-
-  if "time" in data_array_like.dims:
-    timestamps = data_array_like.coords["datetime"].data
-  else:
-    timestamps = [data_array_like.coords["datetime"].data.item()]
-
-  radiation = get_toa_incident_solar_radiation(
-    timestamps=timestamps,
-    latitude=data_array_like.coords["lat"].data,
-    longitude=data_array_like.coords["lon"].data,
-    tsi_data=tsi_data,
-    integration_period=integration_period,
-    num_integration_bins=num_integration_bins,
-    use_jit=use_jit,
-    forward=forward,
-  )
-  radiation = wrap(radiation)
-
-  if "time" in data_array_like.dims:
-    output = xa.DataArray(radiation, dims=("time", "lat", "lon"))
-  else:
-    output = xa.DataArray(radiation[0], dims=("lat", "lon"))
-
-  # Preserve as many of the original coordinates as possible, so long as the
-  # dimension or the coordinate still exist in the output array.
-  for k, coord in data_array_like.coords.items():
-    if set(coord.dims).issubset(set(output.dims)):
-      output.coords[k] = coord
-  return output

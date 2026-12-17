@@ -50,69 +50,6 @@ def _seed():
   np.random.seed(0)
 
 
-def test_missing_dim_raises_value_error():
-  """Inputs without the lat or lon dimensions are rejected."""
-  data = xa.DataArray(
-    np.random.randn(2, 2),
-    coords=[np.array([0.1, 0.2]), np.array([0.0, 0.5])],
-    dims=["lon", "x"],
-  )
-  with pytest.raises(ValueError, match=r".* dimensions are missing in `data_array_like`."):
-    solar_radiation.get_toa_incident_solar_radiation_for_xarray(data, integration_period="1h", num_integration_bins=360)
-
-
-def test_missing_coordinate_raises_value_error():
-  """Inputs without the `datetime` coordinate are rejected."""
-  data = xa.Dataset(
-    data_vars={"var1": (["x", "lat", "lon"], np.random.randn(2, 3, 2))},
-    coords={
-      "lat": np.array([0.0, 0.1, 0.2]),
-      "lon": np.array([0.0, 0.5]),
-    },
-  )
-  with pytest.raises(ValueError, match=r".* coordinates are missing in `data_array_like`."):
-    solar_radiation.get_toa_incident_solar_radiation_for_xarray(data, integration_period="1h", num_integration_bins=360)
-
-
-def test_shape_multiple_timestamps():
-  """With a time dimension, the radiation has the dimensions and shape of the input's (time, lat, lon)."""
-  data = xa.Dataset(
-    data_vars={"var1": (["time", "lat", "lon"], np.random.randn(2, 4, 2))},
-    coords={
-      "lat": np.array([0.0, 0.1, 0.2, 0.3]),
-      "lon": np.array([0.0, 0.5]),
-      "time": np.array([100, 200], dtype="timedelta64[s]"),
-      "datetime": xa.Variable("time", np.array([10, 20], dtype="datetime64[D]")),
-    },
-  )
-
-  actual = solar_radiation.get_toa_incident_solar_radiation_for_xarray(
-    data, integration_period="1h", num_integration_bins=2
-  )
-
-  assert actual.dims == ("time", "lat", "lon")
-  assert actual.shape == (2, 4, 2)
-
-
-def test_shape_single_timestamp():
-  """With a scalar `datetime`, the radiation has the input's (lat, lon) dimensions and shape."""
-  data = xa.Dataset(
-    data_vars={"var1": (["lat", "lon"], np.random.randn(4, 2))},
-    coords={
-      "lat": np.array([0.0, 0.1, 0.2, 0.3]),
-      "lon": np.array([0.0, 0.5]),
-      "datetime": np.datetime64(10, "D"),
-    },
-  )
-
-  actual = solar_radiation.get_toa_incident_solar_radiation_for_xarray(
-    data, integration_period="1h", num_integration_bins=2
-  )
-
-  assert actual.dims == ("lat", "lon")
-  assert actual.shape == (4, 2)
-
-
 @pytest.mark.parametrize(
   ("periods", "repeats", "use_jit"),
   [

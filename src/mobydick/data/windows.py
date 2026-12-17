@@ -29,6 +29,7 @@ import pandas as pd
 import xarray
 
 from mobydick.data import solar_radiation
+from mobydick.data.config import ToaConfig
 from mobydick.xarray_utils.xarray_jax import wrap
 
 TimedeltaLike = Any  # Something convertible to pd.Timedelta.
@@ -53,7 +54,11 @@ _DERIVED_VARS = {
   f"{YEAR_PROGRESS}_sin",
   f"{YEAR_PROGRESS}_cos",
 }
-_DEFAULT_TISR_NAME = "toa_incident_solar_radiation"
+# TOA incident solar radiation (`ToaConfig`): the sum over the day after each timestamp, the window of the daily sums
+# stamped at 00:00, by the trapezoidal rule over 15-minute bins (within 1.2e-4 of the scale of 1361 W m-2 over a day
+# against 30-second bins, below the bfloat16 resolution of the values).
+TOA_INTEGRATION_PERIOD = pd.Timedelta(days=1)
+TOA_INTEGRATION_BINS = 96
 
 
 def get_year_progress(seconds_since_epoch: np.ndarray) -> np.ndarray:
@@ -188,52 +193,34 @@ def add_derived_vars(data: xarray.Dataset, to_jax=False, device=None) -> None:
     )
 
 
-def add_tisr_var(
-  data: xarray.Dataset,
-  tisr_name: str = _DEFAULT_TISR_NAME,
-  integration_period: TimedeltaLike = solar_radiation._DEFAULT_INTEGRATION_PERIOD,
-  forward=False,
-  device=None,
-) -> None:
-  """Adds ERA5-compatible TISR to `data` in place if missing.
+def toa_incident_solar_radiation(datetimes: np.ndarray, lat: np.ndarray, lon: np.ndarray, toa: ToaConfig) -> np.ndarray:
+  """The TOA incident solar radiation of each datetime on the (lat, lon) grid, summed over the following day and
+  divided by toa.scale (float32, dimensions time, lat, lon): the variable the downloader writes and `add_tisr_var`
+  computes."""
+  radiation = solar_radiation.get_toa_incident_solar_radiation(
+    pd.DatetimeIndex(datetimes),
+    lat,
+    lon,
+    integration_period=TOA_INTEGRATION_PERIOD,
+    num_integration_bins=TOA_INTEGRATION_BINS,
+    use_jit=True,
+    forward=True,
+  )
+  return (np.asarray(radiation, np.float64) / toa.scale).astype(np.float32)
 
-  Computes top-of-atmosphere incident solar radiation integrated over a
-  configurable period and adds it as a new variable to the dataset if it does
-  not already exist.
 
-  Integration window semantics (delegated to
-  `solar_radiation.get_toa_incident_solar_radiation_for_xarray`):
-  - If `forward` is False (default), integrate over `[t - integration_period, t]`.
-  - If `forward` is True, integrate over `[t, t + integration_period]`.
+def add_tisr_var(data: xarray.Dataset, toa: ToaConfig | None = None, device=None) -> None:
+  """Add the TOA incident solar radiation (`toa_incident_solar_radiation`; default settings without toa) to data in
+  place, unless it is there (e.g. read from the standardized store, which the downloader computes the same way).
 
-  Notes:
-  - Units of the added variable are J⋅m⁻² (energy integrated over time).
-  - Output dimensions follow the input: `(time, lat, lon)` (and `batch` if
-    present with size 1; we squeeze and re-expand a singleton batch dimension).
-  - Uses the JAX JIT path for performance (`use_jit=True`).
-
-  Args:
-    data: Xarray Dataset to which the TISR variable will be added. Must contain
-      coordinates `datetime`, `lat`, and `lon`. If a `batch` dimension exists,
-      it must have size 1.
-    tisr_name: Name to use for the created TISR variable (default:
-      `"toa_incident_solar_radiation"`).
-    integration_period: Timedelta-like defining the integration window length
-      (default: one hour), matching ERA5 when set to 1h.
-    forward: If True, integrates forward in time from each `datetime`; otherwise
-      integrates ending at each `datetime`.
-    device: JAX device to use when adding TISR feature as a (wrapped) JAX array (not implemented).
-
-  Raises:
-    ValueError: If required coordinates (`datetime`, `lat`, `lon`) are missing,
-      or missing TISR requires generation for a batch larger than one.
-
-  Warns:
-    RuntimeWarning: If missing TISR requires unsupported multi-sample generation.
+  data needs the coordinates `datetime` (along time), `lat` and `lon`, and at most one batch element (the datetimes
+  may differ between elements). device: not supported (must be None).
   """
-
-  if tisr_name in data.data_vars:
+  toa = toa or ToaConfig()
+  if toa.name in data.data_vars:
     return
+  if device is not None:
+    raise ValueError("Sharding is not supported for TISR computation.")
 
   if data.sizes.get("batch", 1) > 1:
     warnings.warn(
@@ -250,18 +237,15 @@ def add_tisr_var(
   # Remove `batch` dimension of size one if present. An error will be raised if
   # the `batch` dimension exists and has size greater than one.
   data_no_batch = data.squeeze("batch") if "batch" in data.dims else data
-
-  tisr = solar_radiation.get_toa_incident_solar_radiation_for_xarray(
-    data_no_batch, use_jit=True, integration_period=integration_period, forward=forward
+  values = toa_incident_solar_radiation(
+    data_no_batch["datetime"].values, data_no_batch["lat"].values, data_no_batch["lon"].values, toa
   )
-
-  if device is not None:
-    raise ValueError("Sharding is not supported for TISR computation.")
-
+  coords = {name: data_no_batch.coords[name] for name in ("time", "datetime", "lat", "lon") if name in data.coords}
+  tisr = xarray.DataArray(values, dims=("time", "lat", "lon"), coords=coords)
   if "batch" in data.dims:
     tisr = tisr.expand_dims("batch", axis=0)
 
-  data.update({tisr_name: tisr})
+  data.update({toa.name: tisr})
 
 
 def extract_input_target_times(
@@ -379,9 +363,7 @@ def extract_inputs_targets_forcings(
   levels: tuple[int, ...] | None,
   input_duration: TimedeltaLike,
   target_lead_times: TargetLeadTimes,
-  tisr_name: str = _DEFAULT_TISR_NAME,
-  integration_period: TimedeltaLike = "1D",
-  forward: bool = False,
+  toa: ToaConfig | None = None,
   to_jax=False,
   derived_vars_device=None,
 ) -> tuple[xarray.Dataset, xarray.Dataset, xarray.Dataset]:
@@ -392,13 +374,11 @@ def extract_inputs_targets_forcings(
   "forcings" dataset containing any requested derived variables:
   - Day/year progress features (and sin/cos transforms) via `add_derived_vars`.
   - Top-of-atmosphere incident solar radiation (TISR) via `add_tisr_var` when
-    `tisr_name` is included in `forcing_variables`.
+    its name is among the variables and it is not in the dataset.
   The last element of the dataset time coordinate will correspond to the
   greatest lead time of targets and forcings. Input times are selected starting
   from lead time 0 in the backward time direction. Hence, the dataset has to be
   at least `input_duration + target_duration` long.
-
-  TISR is integrated over `[t - integration_period, t]` if `forward=False` and `[t, t + integration_period]` otherwise.
 
   Args:
     dataset: Dataset with dims including `batch`, `time`, `level`, `lat`, `lon`. The
@@ -406,16 +386,13 @@ def extract_inputs_targets_forcings(
     input_variables: Variables to include in the inputs dataset.
     target_variables: Variables to include in the targets dataset.
     forcing_variables: Variables to compute/collect as forcings (may include
-      derived vars like `day_progress_*`, `year_progress_*`, and `tisr_name`).
+      derived vars like `day_progress_*`, `year_progress_*`, and the TISR).
     levels: Levels to select, or None if already selected in the required order.
     input_duration: Duration of the contiguous input window ending at lead time
       0.
     target_lead_times: A single lead time, a slice of lead times (inclusive), or
       a sequence of lead times relative to the final input timestep.
-    tisr_name: Name under which to add TISR if requested in `forcing_variables`.
-    integration_period: Time span over which to integrate TISR energy.
-    forward: Whether to compute TISR forward from each timestamp (`True`) or
-      ending at each timestamp (`False`).
+    toa: Settings of the TISR (default settings if None), as in the download settings.
     to_jax: Boolean flag to specify wether to use (wrapped) JAX arrays for derived vars or not.
     derived_vars_device: Specify which JAX device to use for derived vars when `to_jax` is true.
 
@@ -436,14 +413,9 @@ def extract_inputs_targets_forcings(
   # computed manually for the target lead times. Compute the requested ones.
   if (set(forcing_variables) | set(input_variables)) & _DERIVED_VARS:
     add_derived_vars(dataset, to_jax=to_jax, device=derived_vars_device)
-  if (set(forcing_variables) | set(input_variables)) & {tisr_name}:
-    add_tisr_var(
-      dataset,
-      tisr_name=tisr_name,
-      integration_period=integration_period,
-      forward=forward,
-      device=derived_vars_device,
-    )
+  toa = toa or ToaConfig()
+  if toa.name in (set(forcing_variables) | set(input_variables)):
+    add_tisr_var(dataset, toa, device=derived_vars_device)
 
   # `datetime` is needed by add_derived_vars but breaks autoregressive rollouts.
   dataset = dataset.drop_vars("datetime")

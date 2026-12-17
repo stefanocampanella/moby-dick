@@ -40,14 +40,29 @@ if "--xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", "
 
 DEPTH, LAT, LON = 3, 4, 5
 # Download settings matching the synthetic inputs (as configs/download/zarr_v3_lexi.toml does for the real ones): every
-# variable but the unused siconc, the sea fraction as the mask, the geometry written as it is.
-VARIABLES = ["thetao", "zos", "deptho", "seafrac", "lsm", "areacello", "volcello"]
+# variable but the unused siconc, the sea fraction as the mask, the geometry written as it is, precipitation as a hurdle
+# at 1 mm, shortwave radiation 0 at night, and the TOA incident solar radiation.
+VARIABLES = ["thetao", "zos", "tp", "ssrd", "deptho", "seafrac", "lsm", "areacello", "volcello"]
 MASKS = {"seafrac": ["thetao", "zos", "deptho"]}
 UNNORMALIZED = ["seafrac", "areacello", "volcello"]
-DOWNLOAD_SETTINGS = {"variables": VARIABLES, "masks": MASKS, "unnormalized": UNNORMALIZED}
+HURDLE = {"tp": 0.001}
+ZERO_BELOW_CLIMATOLOGY = {"ssrd": 1.0e4}
+TOA_NAME, TOA_SCALE = "toa_incident_solar_radiation", 1361.0 * 86400.0
+TOA = {"name": TOA_NAME, "scale": TOA_SCALE}
+DOWNLOAD_SETTINGS = {
+  "variables": VARIABLES,
+  "masks": MASKS,
+  "unnormalized": UNNORMALIZED,
+  "hurdle": HURDLE,
+  "zero_below_climatology": ZERO_BELOW_CLIMATOLOGY,
+  "toa": TOA,
+}
 # Points of zos with a zero anomaly_std on 2020-03-01 (climatology day 59): equal to the climatology, and not.
 ZOS_EQUAL, ZOS_UNEQUAL = (0, 1), (1, 1)
 LAND_COLUMN = (3, 4)
+# Points of tp whose statistics give no Gamma distribution (NaN, as in bins without wet days; a mean at the threshold),
+# and of ssrd in polar night (climatology below the threshold of the night rule).
+TP_NAN, TP_AT_THRESHOLD, SSRD_NIGHT = (2, 0), (2, 1), (0, 2)
 
 
 def to_toml(settings: dict) -> str:
@@ -73,13 +88,16 @@ def to_toml(settings: dict) -> str:
 
 
 @pytest.fixture(scope="session")
-def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset]:
-  """Dataset, 365-day climatology and anomaly_std, around February 29 of a leap year, shaped like the published ones.
+def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset, xr.Dataset]:
+  """Dataset, 365-day climatology, anomaly_std and probabilities, around February 29 of a leap year, shaped like the
+  published ones.
 
   Missing values are outside the sea only (sea fraction 0): a land column, and land below the first level at another
   point; one cell is partly sea. Static fields (depth 0 on land, lsm, cell areas and sea volumes) have no time
   dimension, the grid has bounds, siconc has no statistics (unused), and zos has a zero anomaly_std on one day at two
-  points.
+  points. Precipitation (tp) has dry days, some below the 1 mm threshold, statistics over the wet days (NaN at one
+  point, a mean at the threshold at another) and the probability of a wet day; shortwave radiation (ssrd) is in polar
+  night at one point.
   """
   rng = np.random.default_rng(0)
   time = pd.date_range("2020-02-20", "2020-03-05", freq="D")
@@ -121,12 +139,32 @@ def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset]:
   dataset["siconc"] = (("time", "lat", "lon"), rng.random((len(time), LAT, LON)))
   climatology = xr.Dataset(fields(365, 10.0, 5.0), coords={"time": np.arange(365), **coords})
   anomaly_std = xr.Dataset(fields(365, 0.5, 1.0), coords={"time": np.arange(365), **coords})
+  surface = ("time", "lat", "lon")
+  # Precipitation in m: no rain on about 40 % of the days, light rain below 1 mm on some, Gamma-distributed amounts.
+  tp = rng.gamma(0.7, 0.006, (len(time), LAT, LON)) * (rng.random((len(time), LAT, LON)) < 0.6)
+  dataset["tp"] = (surface, tp)
+  climatology["tp"] = (surface, rng.uniform(0.003, 0.012, (365, LAT, LON)))
+  anomaly_std["tp"] = (surface, rng.uniform(0.002, 0.01, (365, LAT, LON)))
+  climatology["tp"][(slice(None), *TP_NAN)] = np.nan
+  anomaly_std["tp"][(slice(None), *TP_NAN)] = np.nan
+  climatology["tp"][(slice(None), *TP_AT_THRESHOLD)] = HURDLE["tp"]
+  probability = xr.Dataset(
+    {"wet_day": (surface, rng.uniform(0.0, 1.0, (365, LAT, LON)))}, coords={"time": np.arange(365), **coords}
+  )
+  # Shortwave radiation in J m-2; at one point the sun stays down (numerical noise in the values and statistics).
+  ssrd = rng.uniform(1e6, 2e7, (len(time), LAT, LON))
+  ssrd[(slice(None), *SSRD_NIGHT)] = rng.uniform(0.0, 1.0, len(time))
+  dataset["ssrd"] = (surface, ssrd)
+  climatology["ssrd"] = (surface, rng.uniform(1e6, 2e7, (365, LAT, LON)))
+  anomaly_std["ssrd"] = (surface, rng.uniform(1e5, 1e6, (365, LAT, LON)))
+  climatology["ssrd"][(slice(None), *SSRD_NIGHT)] = 0.5
+  anomaly_std["ssrd"][(slice(None), *SSRD_NIGHT)] = 0.3
   # 2020-03-01 uses climatology day 59: a zero anomaly_std where the value equals the climatology, and where not.
   day = time.get_loc(pd.Timestamp("2020-03-01"))
   for point in (ZOS_EQUAL, ZOS_UNEQUAL):
     anomaly_std["zos"][(59, *point)] = 0.0
   dataset["zos"][(day, *ZOS_EQUAL)] = climatology["zos"][(59, *ZOS_EQUAL)]
-  return dataset, climatology, anomaly_std
+  return dataset, climatology, anomaly_std, probability
 
 
 def _write_repository(path: pathlib.Path, groups: dict[str | None, xr.Dataset], message: str = "inputs") -> str:
@@ -149,8 +187,8 @@ def write_repository():
 
 @pytest.fixture(scope="session")
 def input_paths(inputs, tmp_path_factory) -> tuple[str, str]:
-  """The inputs as local Icechunk repositories, as published: the dataset at the root of one, the climatology and
-  anomaly_std as groups of the statistics repository, one Zarr chunk per day and level."""
+  """The inputs as local Icechunk repositories, as published: the dataset at the root of one, the climatology,
+  anomaly_std and probabilities as groups of the statistics repository, one Zarr chunk per day and level."""
 
   def per_day_and_level(data: xr.Dataset) -> xr.Dataset:
     data = data.copy()
@@ -158,10 +196,15 @@ def input_paths(inputs, tmp_path_factory) -> tuple[str, str]:
       values.encoding["chunks"] = tuple(1 if dim in ("time", "depth") else size for dim, size in values.sizes.items())
     return data
 
-  dataset, climatology, anomaly_std = (per_day_and_level(data) for data in inputs)
+  dataset, climatology, anomaly_std, probability = (per_day_and_level(data) for data in inputs)
   root = tmp_path_factory.mktemp("inputs")
   _write_repository(root / "dataset", {None: dataset})
-  _write_repository(root / "statistics", {"climatology": climatology, "anomaly_std": anomaly_std})
+  statistics: dict[str | None, xr.Dataset] = {
+    "climatology": climatology,
+    "anomaly_std": anomaly_std,
+    "probability": probability,
+  }
+  _write_repository(root / "statistics", statistics)
   return str(root / "dataset"), str(root / "statistics")
 
 
@@ -180,18 +223,29 @@ def output_path(tmp_path) -> pathlib.Path:
 
 @pytest.fixture
 def download_settings() -> dict:
-  """Download settings matching the synthetic inputs (variables, masks and unnormalized variables)."""
+  """Download settings matching the synthetic inputs (variables, masks, unnormalized variables and encodings)."""
   return {
     "variables": list(VARIABLES),
     "masks": {k: list(v) for k, v in MASKS.items()},
     "unnormalized": list(UNNORMALIZED),
+    "hurdle": dict(HURDLE),
+    "zero_below_climatology": dict(ZERO_BELOW_CLIMATOLOGY),
+    "toa": dict(TOA),
   }
 
 
 @pytest.fixture
 def special_points() -> dict:
-  """Points of the synthetic inputs exercising the rules (zos on 2020-03-01, the land column)."""
-  return {"zos_equal": ZOS_EQUAL, "zos_unequal": ZOS_UNEQUAL, "land_column": LAND_COLUMN}
+  """Points of the synthetic inputs exercising the rules (zos on 2020-03-01, the land column, the statistics of tp
+  without a distribution, ssrd in polar night)."""
+  return {
+    "zos_equal": ZOS_EQUAL,
+    "zos_unequal": ZOS_UNEQUAL,
+    "land_column": LAND_COLUMN,
+    "tp_nan": TP_NAN,
+    "tp_at_threshold": TP_AT_THRESHOLD,
+    "ssrd_night": SSRD_NIGHT,
+  }
 
 
 @pytest.fixture
@@ -224,12 +278,32 @@ def _inside(dataset: xr.Dataset, name: str) -> xr.DataArray | None:
 @pytest.fixture(scope="session")
 def reference(inputs) -> xr.Dataset:
   """Standardized anomalies of the inputs, computed directly by the rules (absolute time, no batch dimension)."""
-  dataset, climatology, anomaly_std = inputs
+  import scipy.stats
+
+  from mobydick.data import solar_radiation
+
+  dataset, climatology, anomaly_std, probability = inputs
   days = [_climatology_day(date) for date in dataset.indexes["time"]]
   result = {}
   for name in VARIABLES:
     values = dataset[name]
     inside = _inside(dataset, name)
+    if name in HURDLE:
+      # The normal score of the Gamma distribution with the moments of the wet days' excess, by its CDF or survival
+      # function (finite in this data).
+      threshold, x = HURDLE[name], values.values
+      m = climatology[name].isel(time=days).values - threshold
+      std = anomaly_std[name].isel(time=days).values
+      wet = x >= threshold
+      with np.errstate(invalid="ignore", divide="ignore"):
+        shape, scale = (m / std) ** 2, std**2 / m
+        cdf = scipy.stats.gamma.cdf(x - threshold, shape, scale=scale)
+        sf = scipy.stats.gamma.sf(x - threshold, shape, scale=scale)
+        score = np.where(cdf < 0.5, scipy.stats.norm.ppf(cdf), scipy.stats.norm.isf(sf))
+      score = np.where(wet & (m > 0) & (std > 0), score, 0.0)
+      result[name] = values.copy(data=score).astype(np.float32)
+      result[f"{name}_wet"] = values.copy(data=wet - probability["wet_day"].isel(time=days).values).astype(np.float32)
+      continue
     if name in UNNORMALIZED:
       pass
     elif "time" not in values.dims:
@@ -246,10 +320,28 @@ def reference(inputs) -> xr.Dataset:
       x = values.values
       z = (x - mean) / np.maximum(std, floor).values
       equal = np.abs(x - mean) <= 4 * np.finfo(np.float32).eps * np.maximum(np.abs(x), np.abs(mean))
-      values = values.copy(data=np.where(equal, 0.0, z))
+      z = np.where(equal, 0.0, z)
+      if name in ZERO_BELOW_CLIMATOLOGY:
+        z = np.where(mean < ZERO_BELOW_CLIMATOLOGY[name], 0.0, z)
+      values = values.copy(data=z)
     if inside is not None:
       values = values.where(inside, 0.0)
     result[name] = values.astype(np.float32)
+  # The daily sum after each day's 00:00, with the downloader's 96 bins.
+  toa = solar_radiation.get_toa_incident_solar_radiation(
+    dataset.indexes["time"],
+    dataset["lat"].values,
+    dataset["lon"].values,
+    integration_period="1D",
+    num_integration_bins=96,
+    use_jit=True,
+    forward=True,
+  )
+  result[TOA_NAME] = xr.DataArray(
+    (np.asarray(toa, np.float64) / TOA_SCALE).astype(np.float32),
+    dims=("time", "lat", "lon"),
+    coords=dataset["zos"].coords,
+  )
   return xr.Dataset(result, coords=dataset.coords)
 
 

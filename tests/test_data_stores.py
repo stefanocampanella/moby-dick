@@ -26,7 +26,8 @@ def test_tendency_std_of_the_store(training_configs, tendency_std_path):
   """moby-dick compute-tendency-std writes what training reads: task levels selected, 0 at constant points."""
   source = SourceConfig(path=tendency_std_path)
   tendency_std = stores.get_tendency_std(source, training_configs.task.levels)
-  assert set(tendency_std.data_vars) == {"thetao", "zos"}
+  # Every time-dependent variable of the store, the forcings included.
+  assert set(tendency_std.data_vars) == {"thetao", "zos", "tp", "tp_wet", "ssrd", "toa_incident_solar_radiation"}
   assert tendency_std["level"].values.tolist() == list(training_configs.task.levels)
   # Land (outside the mask) is 0 in the store at all times: constant, tendency_std 0.
   assert float(tendency_std["thetao"].sel(level=2).isel(lat=0, lon=0)) == 0.0

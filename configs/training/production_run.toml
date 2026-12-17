@@ -46,7 +46,7 @@ target_variables = [
     "uo",
     "vo",
 ]
-# Given at the target time: the atmosphere.
+# Given at the target time: the atmosphere and the top-of-atmosphere incident solar radiation.
 forcing_variables = [
     "10u",
     "10v",
@@ -55,6 +55,9 @@ forcing_variables = [
     "mslp",
     "ssrd",
     "strd",
+    "tp",
+    "tp_wet",
+    "toa_incident_solar_radiation",
     "year_progress_sin",
     "year_progress_cos",
 ]

@@ -43,6 +43,20 @@ class CompressorConfig(BaseModel):
   shuffle: Literal["noshuffle", "shuffle", "bitshuffle"] = "shuffle"
 
 
+class ToaConfig(BaseModel):
+  """Top-of-atmosphere incident solar radiation, a forcing computed from the time and grid (not read): the sum over the
+  day after each timestamp (the window of the daily sums stamped at 00:00), divided by `scale`."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  name: str = Field(default="toa_incident_solar_radiation", description="Name of the variable")
+  scale: PositiveFloat = Field(
+    default=1361.0 * 86400.0,
+    description="J m-2 per unit: the default, the daily sum of the reference total solar irradiance (1361 W m-2), "
+    "gives values in [0, 0.45]",
+  )
+
+
 class DownloadConfig(BaseModel):
   """Settings of the standardized store, a Zarr v3 store of one chunk per timestep and depth level, sharded along
   time."""
@@ -63,6 +77,7 @@ class DownloadConfig(BaseModel):
   )
   climatology_group: str = Field(default="climatology", description="Group of the statistics repository")
   anomaly_std_group: str = Field(default="anomaly_std", description="Group of the statistics repository")
+  probability_group: str = Field(default="probability", description="Group of the statistics repository")
   period: tuple[datetime.date, datetime.date] | None = Field(
     default=None, description="Days of the dataset to standardize (inclusive). None: all of them"
   )
@@ -79,6 +94,24 @@ class DownloadConfig(BaseModel):
     default_factory=list,
     description="Static variables written as they are, not min-max normalized (e.g. a sea fraction, cell areas and "
     "volumes, used as weights)",
+  )
+  hurdle: dict[str, PositiveFloat] = Field(
+    default_factory=dict,
+    description="Variable -> wet threshold, that of its statistics (computed over the days at or above it; at most one "
+    "variable): written as `<name>_wet`, 1 on those days minus their probability (`wet_day_probability`), and `<name>`, "
+    "the normal score of the excess over the threshold under a Gamma distribution with the statistics' mean and "
+    "standard deviation, 0 on the other days",
+  )
+  wet_day_probability: str = Field(
+    default="wet_day", description="Variable of the probability group: the probability of a wet day (`hurdle`)"
+  )
+  zero_below_climatology: dict[str, float] = Field(
+    default_factory=dict,
+    description="Variable -> value: z-scores are 0 where the climatology is below it (e.g. shortwave radiation at "
+    "night, where the values and their anomaly_std are numerical noise)",
+  )
+  toa: ToaConfig | None = Field(
+    default=None, description="Write the top-of-atmosphere incident solar radiation (None: not written)"
   )
   equal_tolerance: PositiveFloat = Field(
     default=4.0,
@@ -98,9 +131,13 @@ class DownloadConfig(BaseModel):
       raise ValueError("a variable is listed under more than one mask")
     if overlap := set(masked) & set(self.masks):
       raise ValueError(f"masks cannot mask each other: {sorted(overlap)}")
-    needed = {*self.masks, *masked, *self.unnormalized}
+    needed = {*self.masks, *masked, *self.unnormalized, *self.hurdle, *self.zero_below_climatology}
     if self.variables is not None and (missing := sorted(needed - set(self.variables))):
-      raise ValueError(f"masks, masked and unnormalized variables must be among the variables: {missing}")
+      raise ValueError(f"the variables of the masks and the encodings must be among the variables: {missing}")
+    if len(self.hurdle) > 1:
+      raise ValueError("hurdle: at most one variable (the statistics have one wet-day probability)")
+    if both := sorted(set(self.hurdle) & ({*self.unnormalized, *self.zero_below_climatology})):
+      raise ValueError(f"hurdle variables are neither unnormalized nor in zero_below_climatology: {both}")
     if self.reference_period is not None and self.reference_period[0] > self.reference_period[1]:
       raise ValueError("reference_period must start before it ends")
     if self.period is not None and self.period[0] > self.period[1]:

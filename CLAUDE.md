@@ -166,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (773 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (789 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -334,8 +334,8 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     cell is sea. `_as_bool` takes every mask where it is positive (NaN false), no threshold setting.
   - **`static_variables` is gone** (2): `z` and `lsm` are static in v2 (still min-max normalized, like `deptho`).
   - **`variables`** selects what the store holds (the shipped config: the ocean state, seven ERA5 forcings, `deptho`,
-    `seafrac`, `z`, `lsm`, `areacello`, `volcello`; `tp` comes with its own encoding in a later PR); masks, masked and
-    unnormalized variables must be among them (validated). Without it every variable is written, and those without
+    `seafrac`, `z`, `lsm`, `areacello`, `volcello`, and `tp` since the next PR); the variables of the masks and of the
+    encodings below must be among them (validated). Without it every variable is written, and those without
     statistics fail.
   - **The cell geometry is kept** as published: `unnormalized` static variables are written as they are, not min-max
     normalized (`seafrac`, `areacello` in m², `volcello` in m³, for the area and volume weights of a later PR), and the
@@ -348,6 +348,46 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   - **One layout, Zarr v3 lexicographic** (`zarr_v3_lexi.toml`): `zarr_format` and `subchunk_order` are gone from
     `DownloadConfig` with `zarr_v2.toml`, `zarr_v3_colexi.toml` and the transpose codec (the benchmarks of 29 Oct
     2026 found the layouts within a few percent). The mask and tendency_std keep `zarr_format` (default 2).
+- **Forcing encodings** (17 Dec 2026, PR "forcing-encodings"; maintainer's answers: no factor on `tp_wet`, night
+  threshold 1e4, flat settings), from the v2 plan's analysis of the 1° statistics (untracked
+  `moby-dick-arco-ocean-v2-plan.md`, 3.3):
+  - **`tp` as a hurdle** (`DownloadConfig.hurdle = {tp = 0.001}`, at most one variable; the threshold is that of
+    v2's statistics, 1 mm, stated in their attributes' text only): v2's `climatology.tp` and `anomaly_std.tp` are over
+    wet days (tp ≥ 1 mm, NaN in bins without any) and `probability/wet_day` (group `probability_group`, variable
+    `wet_day_probability`) is their probability. The store gets `tp_wet` = 1{tp ≥ τ} − p (in [−1, 1], std 0.41 at
+    1°; no factor, and no division by √(p(1 − p)), which reaches 23 where p is small) and `tp` = Φ⁻¹(F(tp − τ)) on
+    wet days, F the Gamma distribution fitted by moments (shape (m/σ)², scale σ²/m, m = c − τ), 0 on dry days and
+    where c is NaN, σ ≤ 0 or m ≤ 0 (`download.gamma_normal_score`; no clip). Computed with `scipy.special.ndtri_exp`
+    of the log of `gammainc` below the median and minus that of `gammaincc` above; these (like scipy 1.18's
+    `gamma.logcdf`/`logsf`, logs of the CDF and SF) underflow beyond about 700 scale units, or for an excess near 0
+    with shapes ≥ 1, so the leading terms k log x − lnΓ(k+1) and (k−1) log x − x − lnΓ(k) replace them there: finite
+    for every positive excess, equal to the `norm.ppf`/`isf` form wherever that is finite (tests). In blocks of 2²²
+    values, in float64 for the wet days with a distribution only: a first version on whole shards with
+    `scipy.stats` took 3.6 GB above the inputs and 76 s per 32 days at 0.25° (about 29 GB per 256-day Dask task),
+    the blocked one 0.1 GB and 18 s (about 0.55 µs per value, 2 core-hours for the record), with equal scores (the 1°
+    check, bit for bit). Drizzle below 1 mm is lost.
+  - **Night rule** (`zero_below_climatology = {ssrd = 1.0e4}`): z = 0 where the climatology is below 1e4 J m⁻² (a
+    daily mean of 0.12 W m⁻²; 7.4 % of the 1° cell-days, polar night, where `ssrd` and its σ are numerical noise and
+    z had a std of 0.9). Not combinable with `hurdle` (validated).
+  - **TOA** (`[toa]`, `ToaConfig`: `name` `toa_incident_solar_radiation`, `scale` 1361 × 86,400 = 1.17590·10⁸ J m⁻²,
+    values in [0, 0.45]): written into the store by the downloader (time, lat, lon; one Dask chunk per shard), not
+    standardized, as the sum over [time, time + 1 day), the window of ARCO-OCEAN's daily sums stamped at 00:00, with
+    ERA5's TSI (`solar_radiation`, table 1951–2034), by the trapezoidal rule over 96 bins of 15 minutes
+    (`windows.TOA_INTEGRATION_BINS`): against 30-second bins the error is at most 1.2e-4 of the scale (360 bins
+    1.4e-5, 24 bins 1.8e-3), below the bfloat16 resolution of the values, and a day at 0.25° takes 0.22 s on bjoe (360
+    bins 0.6 s, about 2 h for the record). The data pipeline uses the stored variable (`add_tisr_var` returns when it
+    is in the window); without it, `add_tisr_var` and `extract_inputs_targets_forcings` compute it with the same
+    function (`windows.toa_incident_solar_radiation`, default `ToaConfig`; before, a window ending at the timestamp,
+    1 h by default, in J m⁻²). `solar_radiation.get_toa_incident_solar_radiation_for_xarray` was removed (unused).
+    `moby-dick download` sets JAX's platform to the CPU (`clusters/jupiter/.env` exports `JAX_PLATFORMS=cuda`, and
+    `download.sh` starts the container without GPUs, where JAX fails instead of falling back).
+    Window checked at 1° (5 days in February and September 2020): `ssrd` > TOA where TOA > 1e5 J m⁻² never with the
+    same day's window, 370–566 cell-days with the day before or after in September; below 1e5 J m⁻² (the polar-night
+    edge) some cell-days exceed it, likely cell means against TOA at the cell centre.
+  - The rules and constants are recorded: thresholds and comments in the variables' attributes (TOA: `scale`), every
+    rule in the store's `history`. The shipped training configs add `tp`, `tp_wet` and `toa_incident_solar_radiation`
+    to the forcings. `standardize(dataset, climatology, anomaly_std, probability, configs)`: the probabilities are
+    read only with `hurdle`.
 - **Residual connection was disabled from 27 Mar to 28 Oct 2026** (commit 21edee5): `normalization.InputsAndResiduals`
   (since split into `InputNormalization` and `OutputNormalization`) took its residual branch only
   `if self._residual_locations is not None`, always `None`, so training predicted the standardized targets directly and `tendency_std` was loaded but unused; models trained in that period are direct
@@ -571,9 +611,9 @@ TOML are relative to the data directory (`scripts/train.sh` passes `--data-dir /
 variables (`data.grain_runtime.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker
 count.
 Variables (ARCO-OCEAN v2, 17 Dec 2026): targets `zos`, `thetao`, `so`, `uo`, `vo`, which are also inputs; static
-inputs `deptho`, `seafrac`, `z`, `lsm` (no time dimension, as `land_sea_mask` in GraphCast); forcings 7 ERA5 variables
-(`10u`, `10v`, `2d`, `2t`, `mslp`, `ssrd`, `strd`; `tp` and the top-of-atmosphere radiation come with their encodings
-in a later PR); year progress in both. Until then (v1, 29 Oct 2026) the targets included sea ice (`siconc`,
+inputs `deptho`, `seafrac`, `z`, `lsm` (no time dimension, as `land_sea_mask` in GraphCast); forcings 8 ERA5 variables
+(`10u`, `10v`, `2d`, `2t`, `mslp`, `ssrd`, `strd`, and `tp` as `tp` and `tp_wet`) and the top-of-atmosphere incident
+solar radiation `toa_incident_solar_radiation`; year progress in both. Until then (v1, 29 Oct 2026) the targets included sea ice (`siconc`,
 `sithick`, `usi`, `vsi`), the static inputs `glorys_deptho`, `glorys_mask`, `glofas_mask`, `uparea`, and the forcings
 `msl`, `tp` and river discharge `dis24`. Leviathan sizes its output from the targets (one channel per level of a
 variable with depth, one for a variable without; `features.stacked_channels`), so any targets work (before, from

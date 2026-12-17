@@ -12,13 +12,25 @@ io_threads = 64
 # Variables written: the ocean state, the atmospheric forcings and the static fields. Sea ice is not used.
 variables = [
     "zos", "thetao", "so", "uo", "vo",
-    "10u", "10v", "2d", "2t", "mslp", "ssrd", "strd",
+    "10u", "10v", "2d", "2t", "mslp", "ssrd", "strd", "tp",
     "deptho", "seafrac", "z", "lsm", "areacello", "volcello",
 ]
 # Written as they are: the sea fraction (already in [0, 1]) and the cell areas and sea volumes (weights).
 unnormalized = ["seafrac", "areacello", "volcello"]
+# Precipitation as two features: tp_wet, 1 on wet days (at least 1 mm, the threshold of the published statistics,
+# which are over the wet days) minus the probability of a wet day, and tp, the normal score of the amount above 1 mm
+# under a Gamma distribution with the statistics' mean and standard deviation (0 on dry days).
+hurdle = { tp = 0.001 }
+# Shortwave radiation where the sun stays down (climatology below 1e4 J m-2, a daily mean of 0.12 W m-2) is
+# numerical noise: its z-score is 0 there.
+zero_below_climatology = { ssrd = 1.0e4 }
 
 # Values outside the sea (sea fraction 0) are 0 (a mask with depth masks variables without depth by its first level);
 # variables without a mask must be finite everywhere.
 [masks]
 seafrac = ["thetao", "so", "uo", "vo", "zos", "deptho"]
+
+# The top-of-atmosphere incident solar radiation, summed over each day and divided by the daily sum of 1361 W m-2.
+[toa]
+name = "toa_incident_solar_radiation"
+scale = 1.1759040e8
