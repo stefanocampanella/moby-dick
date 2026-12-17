@@ -142,10 +142,15 @@ def download(
   """Write the standardized anomalies of DATASET to OUTPUT, a local Zarr store with consolidated metadata.
 
   DATASET and STATISTICS are Icechunk repositories, local paths or s3://bucket/prefix (read anonymously); STATISTICS
-  holds the climatology and anomaly_std groups. The snapshots read are in the attributes of OUTPUT. Settings:
-  mobydick.data.config.DownloadConfig (Zarr v2 without a config file).
+  holds the climatology and anomaly_std groups (and the probabilities, for `hurdle`). The snapshots read are in the
+  attributes of OUTPUT. Settings: mobydick.data.config.DownloadConfig (defaults without a config file).
   """
   configs = _set_up(DownloadConfig, config_path, output_path, overwrite, log_level)
+  # The TOA radiation is computed with JAX: on the CPU whatever the environment selects (e.g. JAX_PLATFORMS=cuda
+  # in a container started without GPUs, where JAX would fail instead of falling back to the CPU).
+  import jax
+
+  jax.config.update("jax_platforms", "cpu")
   write_standardized_store(
     dataset_path,
     statistics_path,

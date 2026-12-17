@@ -35,7 +35,6 @@ import icechunk
 import numcodecs
 import numpy as np
 import scipy.special
-import scipy.stats
 import tensorstore
 import xarray as xr
 import xarray_tensorstore
@@ -208,16 +207,43 @@ def _min_max(values: xr.DataArray, inside: xr.DataArray | None) -> xr.DataArray:
   return ((values - minimum) / span.where(span != 0, 1)).astype(np.float32)
 
 
-def _gamma_log_cdf_sf(excess: np.ndarray, shape: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-  """Logarithms of the CDF and the survival function of the unit-scale Gamma distribution with the given shape, finite
-  for every positive excess: where scipy's underflow (below about 1e-308), their leading terms, exact to rounding
-  there, k log x - log Gamma(k + 1) near 0 and (k - 1) log x - x - log Gamma(k) in the tail."""
-  log_cdf = scipy.stats.gamma.logcdf(excess, shape)
-  log_sf = scipy.stats.gamma.logsf(excess, shape)
-  log_x = np.log(excess)
-  log_cdf = np.where(np.isneginf(log_cdf), shape * log_x - scipy.special.gammaln(shape + 1), log_cdf)
-  log_sf = np.where(np.isneginf(log_sf), (shape - 1) * log_x - excess - scipy.special.gammaln(shape), log_sf)
-  return log_cdf, log_sf
+# Values per block of the hurdle score: its float64 temporaries take tens of MB instead of tens of GB per shard.
+_SCORE_BLOCK = 1 << 22
+
+
+def _gamma_scores(excess: np.ndarray, shape: np.ndarray) -> np.ndarray:
+  """Normal scores of excesses under unit-scale Gamma distributions: Phi^-1 of the logarithm of the CDF below the
+  median, minus Phi^-1 of that of the survival function above it. Where these underflow (below about 1e-308), their
+  leading terms, exact to rounding there, replace them: k log x - log Gamma(k + 1) near 0 and (k - 1) log x - x -
+  log Gamma(k) in the tail, so that every positive excess has a finite score."""
+  with np.errstate(divide="ignore"):
+    cdf = scipy.special.gammainc(shape, excess)
+    lower = cdf < 0.5
+    log_cdf = np.log(cdf[lower])
+    asymptotic = shape[lower] * np.log(excess[lower]) - scipy.special.gammaln(shape[lower] + 1)
+    log_cdf = np.where(np.isneginf(log_cdf), asymptotic, log_cdf)
+    upper_shape, upper_excess = shape[~lower], excess[~lower]
+    log_sf = np.log(scipy.special.gammaincc(upper_shape, upper_excess))
+    asymptotic = (upper_shape - 1) * np.log(upper_excess) - upper_excess - scipy.special.gammaln(upper_shape)
+    log_sf = np.where(np.isneginf(log_sf), asymptotic, log_sf)
+  score = np.empty_like(excess)
+  score[lower] = scipy.special.ndtri_exp(log_cdf)
+  score[~lower] = -scipy.special.ndtri_exp(log_sf)
+  return score
+
+
+def _gamma_normal_score_block(x: np.ndarray, mean: np.ndarray, std: np.ndarray, threshold: float) -> np.ndarray:
+  """`gamma_normal_score` of flat arrays, computing only the wet days with a distribution (in float64)."""
+  # Comparisons with NaN are false.
+  valid = (x >= threshold) & (std > 0) & (mean > threshold)
+  x, mean, std = (values[valid].astype(np.float64) for values in (x, mean, std))
+  m = mean - threshold
+  shape, scale = (m / std) ** 2, std**2 / m
+  # The excess in units of the scale; at 0 the CDF is 0 and the score -inf, so it is at least the smallest normal.
+  excess = np.maximum((x - threshold) / scale, np.finfo(np.float64).tiny)
+  result = np.zeros(valid.shape, np.float32)
+  result[valid] = _gamma_scores(excess, shape)
+  return result
 
 
 def gamma_normal_score(x: np.ndarray, mean: np.ndarray, std: np.ndarray, threshold: float) -> np.ndarray:
@@ -226,19 +252,17 @@ def gamma_normal_score(x: np.ndarray, mean: np.ndarray, std: np.ndarray, thresho
   (the statistics of the wet days), by moments (shape k = (m / std)^2, scale std^2 / m).
 
   Computed from the logarithms of the CDF below the median and of the survival function above it, so that the scores
-  stay finite in both tails. 0 also where the statistics give no distribution (NaN, std <= 0 or mean <= threshold).
+  stay finite in both tails, in blocks of `_SCORE_BLOCK` values. 0 also where the statistics give no distribution
+  (NaN, std <= 0 or mean <= threshold). float32, of the broadcast shape of the inputs.
   """
-  x, mean, std = (np.asarray(values, np.float64) for values in (x, mean, std))
-  m = mean - threshold
-  # Comparisons with NaN are false.
-  valid = (x >= threshold) & (std > 0) & (m > 0)
-  shape = np.where(valid, (m / np.where(valid, std, 1.0)) ** 2, 1.0)
-  scale = np.where(valid, std**2 / np.where(valid, m, 1.0), 1.0)
-  # The excess in units of the scale; at 0 the CDF is 0 and the score -inf, so it is at least the smallest normal.
-  excess = np.where(valid, np.maximum((x - threshold) / scale, np.finfo(np.float64).tiny), 1.0)
-  log_cdf, log_sf = _gamma_log_cdf_sf(excess, shape)
-  score = np.where(log_cdf < np.log(0.5), scipy.special.ndtri_exp(log_cdf), -scipy.special.ndtri_exp(log_sf))
-  return np.where(valid, score, np.where(np.isnan(x), np.nan, 0.0)).astype(np.float32)
+  x, mean, std = np.broadcast_arrays(x, mean, std)
+  flat = [values.reshape(-1) for values in (x, mean, std)]
+  result = np.empty(flat[0].size, np.float32)
+  for start in range(0, result.size, _SCORE_BLOCK):
+    block = slice(start, start + _SCORE_BLOCK)
+    result[block] = _gamma_normal_score_block(*(values[block] for values in flat), threshold)
+  result[np.isnan(flat[0])] = np.nan
+  return result.reshape(x.shape)
 
 
 def _hurdle(

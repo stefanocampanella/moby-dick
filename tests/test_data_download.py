@@ -20,6 +20,10 @@ Inputs are the synthetic dataset, climatology and anomaly_std of conftest.py, in
 """
 
 import json
+import os
+import pathlib
+import subprocess
+import sys
 import types
 
 import dask
@@ -36,6 +40,7 @@ from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStd
 from mobydick.data.source import get_tensorstore_context
 from mobydick.geometry.grid import get_grid
 
+SRC = pathlib.Path(__file__).parents[1] / "src"
 # Shards smaller than the synthetic record, so that it spans several.
 SMALL_SHARDS = {"time_shard": 4, "depth_time_shard": 2}
 
@@ -467,6 +472,20 @@ class TestCli:
     assert result.exit_code == 0, result.output
     written = xarray_tensorstore.open_zarr(str(output_path), consolidated=True)
     _assert_equal_to_reference(xarray_tensorstore.read(written).compute(), reference)
+
+  def test_download_computes_on_the_cpu(self, input_paths, output_path, download_settings, write_config):
+    """The download computes the TOA radiation with JAX on the CPU even where the environment selects a GPU platform
+    that cannot start (JAX_PLATFORMS=cuda, as on the cluster, in a container without GPUs). In a fresh interpreter, as
+    this one has initialized its backends."""
+    config_path = write_config(download_settings)
+    code = "from mobydick.cli import cli; cli()"
+    arguments = ["download", *input_paths, str(output_path), "--config", str(config_path), "--log-level", "warning"]
+    environment = {**os.environ, "JAX_PLATFORMS": "cuda", "MOBYDICK_NO_BANNER": "1", "PYTHONPATH": str(SRC)}
+    result = subprocess.run(
+      [sys.executable, "-c", code, *arguments], capture_output=True, text=True, env=environment, check=False
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "toa_incident_solar_radiation" in xr.open_zarr(output_path).data_vars
 
   def test_snapshots_in_the_attributes(self, input_paths, output_path, download_settings, write_config):
     """The store records the repositories and snapshots it was read from; tendency_std keeps them."""

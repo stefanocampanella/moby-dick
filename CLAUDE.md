@@ -166,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (788 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (789 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -357,11 +357,15 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     `wet_day_probability`) is their probability. The store gets `tp_wet` = 1{tp ≥ τ} − p (in [−1, 1], std 0.41 at
     1°; no factor, and no division by √(p(1 − p)), which reaches 23 where p is small) and `tp` = Φ⁻¹(F(tp − τ)) on
     wet days, F the Gamma distribution fitted by moments (shape (m/σ)², scale σ²/m, m = c − τ), 0 on dry days and
-    where c is NaN, σ ≤ 0 or m ≤ 0 (`download.gamma_normal_score`; no clip). Computed from `gamma.logcdf` below the
-    median and `gamma.logsf` above with `scipy.special.ndtri_exp`; scipy 1.18's log functions are the logs of the
-    CDF and SF and underflow with them (beyond about 700 scale units, or an excess near 0 for shapes ≥ 1), so the
-    leading terms k log x − lnΓ(k+1) and (k−1) log x − x − lnΓ(k) replace them there: finite for every positive
-    excess, equal to the `norm.ppf`/`isf` form wherever that is finite (tests). Drizzle below 1 mm is lost.
+    where c is NaN, σ ≤ 0 or m ≤ 0 (`download.gamma_normal_score`; no clip). Computed with `scipy.special.ndtri_exp`
+    of the log of `gammainc` below the median and minus that of `gammaincc` above; these (like scipy 1.18's
+    `gamma.logcdf`/`logsf`, logs of the CDF and SF) underflow beyond about 700 scale units, or for an excess near 0
+    with shapes ≥ 1, so the leading terms k log x − lnΓ(k+1) and (k−1) log x − x − lnΓ(k) replace them there: finite
+    for every positive excess, equal to the `norm.ppf`/`isf` form wherever that is finite (tests). In blocks of 2²²
+    values, in float64 for the wet days with a distribution only: a first version on whole shards with
+    `scipy.stats` took 3.6 GB above the inputs and 76 s per 32 days at 0.25° (about 29 GB per 256-day Dask task),
+    the blocked one 0.1 GB and 18 s (about 0.55 µs per value, 2 core-hours for the record), with equal scores (the 1°
+    check, bit for bit). Drizzle below 1 mm is lost.
   - **Night rule** (`zero_below_climatology = {ssrd = 1.0e4}`): z = 0 where the climatology is below 1e4 J m⁻² (a
     daily mean of 0.12 W m⁻²; 7.4 % of the 1° cell-days, polar night, where `ssrd` and its σ are numerical noise and
     z had a std of 0.9). Not combinable with `hurdle` (validated).
@@ -375,6 +379,8 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     is in the window); without it, `add_tisr_var` and `extract_inputs_targets_forcings` compute it with the same
     function (`windows.toa_incident_solar_radiation`, default `ToaConfig`; before, a window ending at the timestamp,
     1 h by default, in J m⁻²). `solar_radiation.get_toa_incident_solar_radiation_for_xarray` was removed (unused).
+    `moby-dick download` sets JAX's platform to the CPU (`clusters/jupiter/.env` exports `JAX_PLATFORMS=cuda`, and
+    `download.sh` starts the container without GPUs, where JAX fails instead of falling back).
     Window checked at 1° (5 days in February and September 2020): `ssrd` > TOA where TOA > 1e5 J m⁻² never with the
     same day's window, 370–566 cell-days with the day before or after in September; below 1e5 J m⁻² (the polar-night
     edge) some cell-days exceed it, likely cell means against TOA at the cell centre.

@@ -2327,3 +2327,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   where TOA at the cell centre is 0: likely 1° cell means of `ssrd` against TOA at the centre latitude, where TOA
   changes steeply (a sub-day offset of ARCO-OCEAN's daily sums is not excluded). 5.6 min (run beside the tests),
   3.3 GB peak. Tests: 788 passed, bats 35, every hook.
+- `/code-review high` of PR C (20:45): two findings, both confirmed and fixed. (1) The TOA computation used JAX's
+  default platform, `cuda` under `clusters/jupiter/.env`, in a container without GPUs: JAX fails there (reproduced on
+  the VM with `JAX_PLATFORMS=cuda`), mid-write; `moby-dick download` now selects the CPU (test in a fresh interpreter).
+  (2) The hurdle score built float64 temporaries of whole 256-day shards, about 29 GB per Dask task at 0.25°
+  (measured 3.6 GB per 32 days): it now works in blocks of 2²² values on the wet days only, with `scipy.special`
+  directly, 0.1 GB and 18 s per 32 days instead of 76 s, scores equal bit for bit on the 1° days.
