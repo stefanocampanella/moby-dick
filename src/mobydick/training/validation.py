@@ -16,24 +16,20 @@
 import numpy as np
 import xarray as xr
 
+from mobydick.data.download import climatology_index
 from mobydick.predictors.losses import normalized_latitude_weights
 
 
-def get_climatology_ref(
-  climatology: xr.Dataset,
-  targets_sample: xr.Dataset,
-  day_of_year_dim: str = "dayofyear",
-  time_dim: str = "time",
-) -> xr.Dataset:
+def get_climatology_ref(climatology: xr.Dataset, targets_sample: xr.Dataset, time_dim: str = "time") -> xr.Dataset:
+  """The climatology of each target time, on the target times and levels: the bin of its day in a 365-day climatology
+  with time bins 0, ..., 364 (as published; February 29 takes February 28's, `climatology_index`). The targets need
+  absolute times."""
   variables = list(targets_sample.keys())
   climatology_chunk = climatology[variables]
   if "level" in targets_sample.dims:
     climatology_chunk = climatology_chunk.sel(level=targets_sample.level)
-  time_selection = {day_of_year_dim: targets_sample[time_dim].dt.dayofyear}
-  climatology_chunk = climatology_chunk.sel(time_selection)
-  climatology_chunk = climatology_chunk.assign_coords({time_dim: targets_sample[time_dim]})
-  climatology_chunk = climatology_chunk.drop_vars(day_of_year_dim)
-  return climatology_chunk
+  bins = climatology_index(targets_sample[time_dim])
+  return climatology_chunk.isel({time_dim: bins}).assign_coords({time_dim: targets_sample[time_dim]})
 
 
 def spatial_average(

@@ -118,11 +118,6 @@ class DownloadConfig(BaseModel):
     description="Values within this many float32 epsilons (relative to the larger magnitude) of the climatology "
     "have a z-score of 0, whatever the anomaly_std",
   )
-  reference_period: tuple[datetime.date, datetime.date] | None = Field(
-    default=None,
-    description="Period of the climatology and anomaly_std (inclusive): outside it, z-scores are capped at the largest "
-    "absolute value inside it (per variable and level). None: all timesteps are inside",
-  )
 
   @model_validator(mode="after")
   def check_masks(self):
@@ -138,13 +133,8 @@ class DownloadConfig(BaseModel):
       raise ValueError("hurdle: at most one variable (the statistics have one wet-day probability)")
     if both := sorted(set(self.hurdle) & ({*self.unnormalized, *self.zero_below_climatology})):
       raise ValueError(f"hurdle variables are neither unnormalized nor in zero_below_climatology: {both}")
-    if self.reference_period is not None and self.reference_period[0] > self.reference_period[1]:
-      raise ValueError("reference_period must start before it ends")
     if self.period is not None and self.period[0] > self.period[1]:
       raise ValueError("period must start before it ends")
-    if self.period is not None and self.reference_period is not None:
-      # The cap would be taken over the days of the period only.
-      raise ValueError("period and reference_period cannot both be set")
     return self
 
 
@@ -154,12 +144,23 @@ class TendencyStdConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   variables: list[str] | None = Field(default=None, description="Time-dependent variables; all of them if omitted")
+  period: tuple[datetime.date, datetime.date] | None = Field(
+    default=None,
+    description="Days whose one-step differences are used (inclusive; e.g. the training years, so that the held-out "
+    "days do not enter the residual scales). None: the whole store",
+  )
   time_chunk: PositiveInt = Field(default=256, description="Timesteps per Dask chunk (of one depth level)")
   compressor: CompressorConfig = Field(default_factory=CompressorConfig)
   zarr_format: Literal[2, 3] = 2
   num_workers: PositiveInt = Field(default=8, description="Dask threads")
   io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O, S3 requests, decoding")
   attrs: dict[str, str] = Field(default_factory=dict, description="Global attributes of the output")
+
+  @model_validator(mode="after")
+  def check_period(self):
+    if self.period is not None and self.period[0] > self.period[1]:
+      raise ValueError("period must start before it ends")
+    return self
 
 
 class MaskDownloadConfig(BaseModel):
@@ -245,6 +246,17 @@ class GrainDatasetConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   target_lead_times: Duration
-  split_date: str
+  train_end: datetime.date = Field(description="Last day of the training windows (inclusive)")
+  validation_end: datetime.date | None = Field(
+    default=None,
+    description="Last day of the validation windows, which start after train_end (inclusive); the days after it are "
+    "held out for testing. None: validation runs to the end of the store",
+  )
   local_batch_size: PositiveInt = Field(default=1, description="Samples per local device")
   pick_performance_config: PerformanceConfig | None = None
+
+  @model_validator(mode="after")
+  def check_split(self):
+    if self.validation_end is not None and self.validation_end <= self.train_end:
+      raise ValueError("validation_end must be after train_end")
+    return self

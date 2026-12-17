@@ -104,7 +104,10 @@ io_threads = 16
 
 [grain_dataset]
 target_lead_times = "1D"
-split_date = "2019-06-30T00:00:00"
+# Training windows up to train_end, validation windows after it up to validation_end; the days after validation_end
+# (2024-01 to 2026-06) are a test period, read by neither.
+train_end = 2019-06-30
+validation_end = 2023-12-31
 local_batch_size = 1
 
 # Grain reader and multiprocessing options are read from MOBYDICK_GRAIN_* environment variables, see
@@ -159,7 +162,7 @@ save_interval_steps = 500
 keep_latest = 1
 keep_best = 1
 
-# Validation loss on held-out windows after grain_dataset.split_date, the same windows in every run.
+# Validation loss on windows between grain_dataset.train_end and validation_end, the same windows in every run.
 [validation]
 interval_steps = 250
 num_samples = 128

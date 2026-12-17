@@ -390,7 +390,8 @@ def training_configs(standardized_path) -> "TrainingConfig":
     # Zero-based depth positions in a non-sorted order, to check that the order is kept.
     levels=[2, 0],
   )
-  configs["grain_dataset"]["split_date"] = "2020-03-01"
+  configs["grain_dataset"]["train_end"] = "2020-03-01"
+  configs["grain_dataset"].pop("validation_end")
   return TrainingConfig.model_validate(configs)
 
 
