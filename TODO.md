@@ -38,11 +38,15 @@ starting with the date it was finished, followed by what was done and, when know
     README.
   * Ask seamsh's maintainer to fix its license statements (LGPL headers, GPL README and COPYING; `polymesh.c` from
     gmsh makes the library GPL).
-* Connect the enclosed seas to the ocean. Since the mesh configs of 16 Dec 2026 (20 km coastline, seeds), the
-  Mediterranean, Baltic, Black Sea, Sea of Azov and Sea of Marmara are separate pieces of the uniform meshes: their
-  points have mesh vertices, but no message passes between them and the ocean (before, the Black Sea was 28–30 steps
-  from the Aegean through the 3 km elements of the refined straits). Options: long-range edges across the straits, or
-  the hierarchy of the next item. **HIGH PRIORITY**
+* Ocean points and seas the meshes leave out (CLAUDE.md, Meshes). **HIGH PRIORITY**
+  * Connect the enclosed seas to the ocean. Since the mesh configs of 16 Dec 2026 (20 km coastline, seeds), the
+    Mediterranean, Baltic, Black Sea, Sea of Azov and Sea of Marmara are separate pieces of the uniform meshes: their
+    points have mesh vertices, but no message passes between them and the ocean (before, the Black Sea was 28–30 steps
+    from the Aegean through the 3 km elements of the refined straits). Options: long-range edges across the straits,
+    or the hierarchy of the next item.
+  * Grid points too far from the mesh to be decoded (5,100–6,200 per uniform mesh: coastal channels, fjords, ice-shelf
+    fronts; left out of the loss and predicted as their input since #22): bring them into the mesh domain or take them
+    out of the training mask.
 * Hierarchical processor (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass messages over
   long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over 50 km × 16 (8 Nov
   2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs and the graphs
@@ -131,11 +135,9 @@ starting with the date it was finished, followed by what was done and, when know
 
 * 17 Dec 2026: saved models hold the model's settings and parameters (#25; Zarr v3 since #26); the graphs stay in
   their graph store and the residual scales in tendency_std (decided).
-* 16 Dec 2026: the code is in subpackages, with the registry `mobydick.models` and the model in `mobydick.leviathan`
-  (#23).
-* 15 Dec 2026: hierarchy configs with each level's own coastline coarsening and seeds (#19; since 16 Dec 2026 one
-  coastline per config, #21), after seamsh v0.6.0+fork's seeds, lost-seed warnings and `optimize` (27 Nov 2026);
-  nodes in no triangle need no removal: there is no `.msh` reader, and `make-ocean-mesh` writes only the nodes of the
+* 27 Nov 2026: seamsh v0.6.0+fork's features adopted: seeds, lost-seed warnings, `optimize`, and hierarchy configs
+  with each level's own coastline coarsening and seeds (#14; since 16 Dec 2026 one coastline per config, #21); nodes in
+  no triangle need no removal: there is no `.msh` reader, and `make-ocean-mesh` writes only the nodes of the
   triangles.
 * 27 Nov 2026: GPL code is out of training: gmsh and seamsh are the `mesh` extra, imported only by `make-ocean-mesh`.
 * 11 Nov 2026: one-way coastline edges in the processor: `faces_to_edges` now appends the reverses of boundary edges;
@@ -146,6 +148,8 @@ starting with the date it was finished, followed by what was done and, when know
 * 8 Nov 2026: icosahedral multi-mesh trained against the ocean meshes: 9.8 % worse than 50 km × 16 at 16 steps,
   better only for `zos` (`docs/jupiter-hackathon/results/ico_vs_ocean-2026-11-08`); since 6 Nov 2026
   `make-icosahedral-mesh` writes it on the WGS84 ellipsoid, usable as the graphs of a training config.
+* 8 Nov 2026: a model-specific package and a registry of models: Leviathan in `mobydick.leviathan`, `mobydick.models`
+  (b345dec, 104cde9; the rest of the code in subpackages since 16 Dec 2026, #23).
 * 8 Nov 2026: README rewritten with the current status (kept up to date by each PR since).
 * 8 Nov 2026: CI on GitHub Actions; the tests inherited from GraphCast ported to pytest (Nov 2026), which the image
   has since 27 Oct 2026.
