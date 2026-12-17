@@ -2163,3 +2163,7 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   `NOTICE`. The `train` command's OUTPUT is now a directory (the end-to-end test caught `dir_okay=False` refusing an
   existing model with `--overwrite`). Checked with Orbax 0.12.9 (laptop), 0.12.4 (the image) and 0.11.30 (the
   minimum in `pyproject.toml`).
+- Review (`/code-review high`): with `--overwrite`, Orbax deletes the output directory and everything in it, so a
+  mistyped OUTPUT (the checkpoint directory, or a folder containing it) would have been wiped after training. Before
+  training, `check_writable_paths` now refuses an output that is or contains the checkpoint or TensorBoard directory,
+  and replaces only an existing saved model (`saved_model.is_saved_model`).

@@ -60,6 +60,11 @@ class SavedModel:
   params: Params
 
 
+def is_saved_model(path: pathlib.Path) -> bool:
+  """Whether path is a directory written by save_model (it has the settings item)."""
+  return (path / SETTINGS_ITEM / "metadata").is_file()
+
+
 def _checkpointer() -> ocp.Checkpointer:
   return ocp.Checkpointer(
     ocp.CompositeCheckpointHandler(params=ocp.PyTreeCheckpointHandler(), settings=ocp.JsonCheckpointHandler())

@@ -28,7 +28,7 @@ from mobydick.models import MODELS
 from mobydick.training import checkpoints as orbax_utils
 from mobydick.training.commands import train
 from mobydick.training.config import CheckpointConfig, TrainingConfig
-from mobydick.training.loop import first_step
+from mobydick.training.loop import check_writable_paths, first_step
 
 PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
 
@@ -50,6 +50,27 @@ def test_output_path_may_be_an_existing_directory(tmp_path):
   assert context.params["output_path"] == model
   with pytest.raises(Exception, match="is a file"):
     train.make_context("train", [str(PRODUCTION_CONFIG), str(PRODUCTION_CONFIG), str(train_dir)])
+
+
+def test_only_a_saved_model_is_replaced(tmp_path):
+  """With --overwrite, saving the model deletes the output directory and everything in it, so before training starts
+  an existing output must be a saved model, and the output must not be or contain the checkpoint or TensorBoard
+  directory: a mistyped argument would otherwise delete the checkpoints or other files after hours of training."""
+  train_dir, tensorboard_dir = tmp_path / "runs" / "train", tmp_path / "runs" / "tb"
+  for output in (tmp_path / "runs", train_dir, tensorboard_dir):
+    with pytest.raises(ValueError, match="must not be or contain"):
+      check_writable_paths(output, train_dir, tensorboard_dir, overwrite=True)
+  other = tmp_path / "results"
+  (other / "notes").mkdir(parents=True)
+  with pytest.raises(FileExistsError, match="not a saved model"):
+    check_writable_paths(other, train_dir, tensorboard_dir, overwrite=True)
+  assert (other / "notes").is_dir()
+  model = tmp_path / "model"
+  (model / "settings").mkdir(parents=True)
+  (model / "settings" / "metadata").write_text("{}")
+  check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
+  with pytest.raises(FileExistsError, match="already exists"):
+    check_writable_paths(model, train_dir, tensorboard_dir)
 
 
 def _save(ckpt_mngr: ocp.CheckpointManager, step: int, valid_loss: float | None) -> None:

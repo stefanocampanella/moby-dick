@@ -48,7 +48,7 @@ from mobydick.training.predictor import (
   get_policy,
   get_predictor,
 )
-from mobydick.training.saved_model import save_model
+from mobydick.training.saved_model import is_saved_model, save_model
 from mobydick.training.tensorboard import TensorboardLogger
 from mobydick.xarray_utils import xarray_jax
 
@@ -78,10 +78,14 @@ def check_writable_paths(
   start_fresh: bool = False,
   overwrite: bool = False,
 ) -> None:
-  """Check that the model file, the checkpoint directory and the TensorBoard directory can be written.
+  """Check that the model directory, the checkpoint directory and the TensorBoard directory can be written.
 
   Creates missing directories, and empties the checkpoint directory if start_fresh.
   """
+  # Saving the model with overwrite deletes output_path and everything in it.
+  for directory in (checkpoint_dir, tensorboard_dir):
+    if directory is not None and output_path.resolve() in (directory.resolve(), *directory.resolve().parents):
+      raise ValueError(f"The model directory {output_path} must not be or contain {directory}.")
 
   def ensure_directory_exists(directory: pathlib.Path):
     if jax.process_index() == 0 and not directory.exists():
@@ -96,11 +100,14 @@ def check_writable_paths(
       directory.mkdir(parents=True, exist_ok=True)
     sync_global_devices(f"empty_{directory}")
 
-  # The final model is written to output_path. Its parent directory is created if missing. With overwrite, an
-  # existing model must be writable, otherwise the parent directory must be; without overwrite, it must not exist.
+  # The final model is written to the directory output_path. Its parent directory is created if missing. With
+  # overwrite, an existing output_path must be a saved model, which is replaced, and writable, otherwise the parent
+  # directory must be; without overwrite, it must not exist.
   ensure_directory_exists(output_path.parent)
   if overwrite:
     if output_path.exists():
+      if not is_saved_model(output_path):
+        raise FileExistsError(f"{output_path} exists and is not a saved model: it is not replaced.")
       if not os.access(output_path, os.W_OK):
         raise PermissionError(f"{output_path} is not writable.")
     elif not os.access(output_path.parent, os.W_OK):
