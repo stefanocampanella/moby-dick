@@ -18,7 +18,7 @@ description = """
   https://doi.org/10.1007/s10236-008-0148-3. \
   The coastline is taken from the Natural Earth \
   physical vector 1:10m coastline files \
-  (version 4.1.0, accessed on 21/01/2026).
+  (file version 5.0.0-pre9, the same in releases 5.0.0 to 5.1.2; accessed on 21/01/2026).
   """
 license = """
   The mesh is licensed under the Creative Commons \

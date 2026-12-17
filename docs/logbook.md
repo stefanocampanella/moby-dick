@@ -2023,3 +2023,20 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   model, whose geometry points (B-spline control points of the coastline, off the mesh) gmsh drew.
 - Results (laptop): 50 km 235,505 / 52,441 / 11,014 vertices; 20 km 1,249,314 / 103,791 / 10,641; 50 km coast10
   374,815 / 230,389 / 205,822; 20 km coast10 1,249,314 / 265,183 / 204,745. Details in CLAUDE.md.
+
+
+## 2026-12-16 11:45: encoder edges across land (parked), coastline version (`docs/coastline-version`)
+
+- Request: study, before any code, dropping encoder edges that cross coastlines (an isthmus or a peninsula between the
+  ends should hide one from the other): concepts, code complexity, performance. Variants discussed and prototyped in
+  scratch: grid-mask sampling; Natural Earth coastline lines with 3D arc intersections and land runs; shapely in the
+  north-polar stereographic plane (needs stitching: coastline pieces, 100 m gaps at the antimeridian, Antarctica a ring
+  around the land; seamsh avoids this by flooding a Delaunay triangulation of points); gnomonic cube faces for exact
+  great-circle crossings; finally `ne_10m_land` (downloaded to `data/geometry/ne_10m_land`) in the south-polar plane,
+  where every land mass is a bounded polygon.
+- Result on `hierarchy_50km` (36 s, 1.5 GB): 0.23 % / 1.58 % / 3.20 % of the three encoders' edges cross any land, the
+  median land crossed 3–9 km; land at least 20 km wide: 17 grid → mesh0 edges, 0.08 % and 0.80 % of the mesh-to-mesh
+  ones. Decided: parked (TODO.md; method and numbers in CLAUDE.md).
+- Request: is the coastline file the latest, and does it match the documented version? It is the latest (file version
+  5.0.0-pre9, the same from release 5.0.0 to 5.1.2 and on `master`); the configs said 4.1.0, the newest entry of the
+  bundled README's version history. Fixed in the 20 tracked mesh configs; the JUPITER copy is still to be checked.
