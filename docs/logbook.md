@@ -2365,3 +2365,26 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   - 1° store: sea surface 3.62e14 m², 37.5 % of the 45,328 sea cells partly sea; thickness 1.0 m to 448 m.
   - Tests: 798 passed, every hook.
 
+## 2026-12-17 21:37: PR F of the ARCO-OCEAN v2 stack, documentation
+
+- PR E published as #34 (stacked on #33); its review found nothing.
+- PR F, `docs/arco-ocean-v2` (stacked on PR E), the last of the stack:
+  - TODO.md: the move to v2 done (code), with an open item to regenerate the data, check the first stores and run
+    the baselines; a tendency_std floor to decide; the deferred items of the plan (drift, a clearness-index score for
+    `ssrd`, the rivers of v2.1, sea ice); the reduced-resolution item done upstream, the sea-ice loss dropped.
+  - `docs/arco-ocean-findings.md`: a column with the status of each finding in v2.
+  - README: the data attributions (Copernicus Marine GLORYS12, C3S ERA5).
+  - `clusters/jupiter/.env` and JUBE's `training.xml`: the v2 stores in `anomalies_v2/` (to be written).
+  - `notebooks/dataset_preparation.ipynb` marked stale.
+- Next: the 1° smoke test on bjoe (mask, 200 km graph store, a month of data, tendency_std, a few CPU training steps).
+
+## 2026-12-17 21:58: the 1° smoke test of the ARCO-OCEAN v2 stack
+
+- PR F published as #35; CI green on #30–#35.
+- Smoke test on bjoe with the code of #35: 1° mask, `uniform_200km` graph store, January 2020 standardized with the
+  shipped config, tendency_std, 30 CPU training steps (validation loss 0.159 → 0.149), saved model loaded. Training
+  outside Slurm needs one local `jax.distributed` process first (as the tests do).
+- z in 5 days of January 2025 (test period, uncapped): atmosphere, `zos` and `tp` in range; the ocean's 3D variables
+  shifted at every depth, more with depth (|z| > 3 for 1–9 % of the values against 0.3–0.6 % in January 2020, max |z|
+  82 for `so`). Numbers in CLAUDE.md; caps or a trend correction to decide on the whole record.
+

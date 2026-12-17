@@ -4,17 +4,21 @@ Open items by area, with their priority. A finished item moves to **Done** at th
 starting with the date it was finished, followed by what was done and, when known, the PR or the report.
 
 ## Core
-* Move to ARCO-OCEAN v2: a refactoring of the data pipeline larger than a rename (review of 14 Dec 2026).
-  **EXTREME PRIORITY**
-  * The inputs are Icechunk repositories (`s3://ogs-arco-ocean/historical/res=0p25`, statistics in their own
-    repository), which TensorStore cannot read: the downloader reads them with zarr-python and Icechunk, with the
-    snapshots it read recorded in its outputs.
-  * Variables renamed or dropped (e.g. `msl` to `mslp`, the sea-ice variables), the masks replaced by `seafrac`, a
-    per-level sea fraction; 49 levels instead of 50.
-  * `tp` and the sea-ice variables have conditional statistics (NaN where the event never occurs): the standardization
-    of zero-inflated variables needs a decision.
-  * The data run to 2026-06-30, beyond the 1993–2023 reference period of the statistics: periods, splits and caps.
-  * Then regenerate the stores, the mask, tendency_std and the graph stores, and retrain.
+* Regenerate the data from ARCO-OCEAN v2 and retrain (the code moved with #30–#35): the standardized store, the mask,
+  tendency_std and the graph stores at 1° first, then at 0.25°; checks on the first stores: the largest |z| per
+  variable and level in 2024–2026 against 1993–2023 (z is no longer capped: fixed caps return if the test years go far
+  beyond: in the 1° smoke test, 5 days of January 2025 put 1–9 % of the deep ocean values beyond |z| = 3, max 82;
+  CLAUDE.md), the largest `tp` score against the other forcings' tails, |z| > 10 in partial cells with small `seafrac`;
+  then the baselines (`demo_5000`, `production_run`) with scores per year and for the polar caps, and retire the v1
+  stores and their tendency_std. Rebuild the image first (icechunk). **EXTREME PRIORITY**
+* Decide on a tendency_std floor from the 1° and 0.25° numbers (deep `thetao`/`so` reach 3–8e-4; CLAUDE.md,
+  "Periods and splits"). (Medium priority)
+* Deferred until the baselines' per-year scores exist (ARCO-OCEAN v2 plan):
+  * drift beyond the 1993–2023 normal (`zos` +1.0 in 2024–2026): subtract the daily global mean of `zos`, a per-cell
+    linear trend fitted on the training years, or a trend-aware normal in ARCO-OCEAN;
+  * a clearness-index score for `ssrd` (`ssrd` / TOA) instead of the night rule;
+  * the rivers of ARCO-OCEAN v2.1;
+  * sea ice back among the targets (in v2 as `siconc`, `sivol`, `usic`, `vsic`; a zero-inflated encoding, as for `tp`).
 * Hierarchical processor on multiple meshes (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass
   messages over long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over
   50 km × 16 (8 Nov 2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs
@@ -36,6 +40,8 @@ starting with the date it was finished, followed by what was done and, when know
   * `forward.ipynb` needs a total rewrite: besides the configs (now `read_configs` with `TrainingConfig`), it uses
     removed APIs (`ocean_mesh_utils`, `normalization.InputsAndResiduals`, `dataloader.ARCOTimeseriesSource`,
     `training_utils.get_surface_mask` and `get_artifacts`) and Leonardo paths.
+  * `dataset_preparation.ipynb` prepares ARCO-OCEAN v1 data: marked stale (17 Dec 2026); rewrite it for v2's Icechunk
+    inputs or drop it.
   * `spilhaus.ipynb` reads the mesh config with `read_configs` and `MeshGenerationConfig` (Nov 2026, not re-run).
   * Finish the notebook with technical notes on data download and post-processing; integrate and revise the notebooks
     that explain mesh generation.
@@ -82,8 +88,6 @@ starting with the date it was finished, followed by what was done and, when know
   from coastline alignment. (Medium priority)
 * Ablate the edge-direction fix (`0473751`): the baselines improved by ~8 % between the mesh study (Oct 2026) and
   8 Nov 2026 with the same config. (Medium priority)
-* Implement sea-ice loss term accounting for zero-inflated variables (change the loss, inject noise, train a deeper
-  network, or for longer). (Medium priority)
 * Solve protobuf gencode warnings (`clusters/jupiter/.env` has a commented-out `PYTHONWARNINGS` that hides them).
   (Medium priority)
 * Simplify `xarray_jax.py` with the Python array API standard: JAX arrays implement it, so xarray can hold them
@@ -115,7 +119,6 @@ starting with the date it was finished, followed by what was done and, when know
 * Add a proof that geodetic polyhedra are optimal (i.e., they maximize the volume-length metric, which
   `graph-statistics` no longer computes since 15 Dec 2026). (Low priority)
 * Add a proof of the algorithm sketched in `graphs/pruning.py`. (Low priority)
-* Download a reduced-resolution version of the ARCO-OCEAN and update to AWS. (Medium priority)
 * Add animation and plot routines to `plotting.py`. (Low priority)
 * Merge into main branch. (Low priority)
 
@@ -142,6 +145,11 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 17 Dec 2026: the data pipeline on ARCO-OCEAN v2 (#30–#35): Icechunk inputs with their snapshots recorded, v2
+  variables and `seafrac` masks, sea ice left out, one store layout, `tp` as a hurdle, `ssrd` 0 at night, TOA in the store,
+  a test period (2024-01 → 2026-06), tendency_std over the training years, no cap on z, sea-area loss weights.
+* 17 Dec 2026: dropped: a sea-ice loss for zero-inflated variables (moby-dick no longer trains on sea ice; v2 keeps it).
+* 17 Dec 2026: reduced-resolution ARCO-OCEAN exists upstream (v2 at 0.5° and 1°, `res=0p5`, `res=1p0`).
 * 17 Dec 2026: saved models hold the model's settings and parameters (#25; Zarr v3 since #26); the graphs stay in
   their graph store and the residual scales in tendency_std (decided).
 * 30 Nov 2026: accumulated variables consistent in ARCO-OCEAN v2 (the ERA5 accumulation offset of v1 is gone): in

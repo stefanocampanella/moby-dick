@@ -125,7 +125,10 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
   (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
   store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
-  14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands).
+  14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands). Since 17 Dec 2026 `.env` and JUBE's
+  `training.xml` point at the ARCO-OCEAN v2 stores in `$FSCRATCH/graphcast/data/anomalies_v2/` (`zarr_v3_lexi`,
+  `seafrac_mask`, `tendency_std`), which are still to be written with the shipped download configs; the v1 stores stay
+  in `anomalies/` until the v2 baselines exist.
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
@@ -410,6 +413,21 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     is; the anomaly_std floor stays (it keeps z finite where σ = 0). The tails are to be checked on the first stores.
   - `training.validation.get_climatology_ref` (used only by its tests) looks the climatology up by
     `climatology_index` in time bins 0–364, as published (before, by a `dayofyear` dimension 1–366).
+- **1° smoke test of the v2 stack** (17 Dec 2026, bjoe, the code of #35; scripts and logs in
+  `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/smoke/`, data in `data/arco_ocean_v2/smoke/`): the mask
+  (3.5 s), `uniform_200km` with it (53 s; 76,533 vertices; 2,010 of the 45,328 1° grid points, 4.4 %, too far from
+  the mesh to be decoded), January 2020 with the shipped download config (7.4 min, 6.6 GB peak, 1.0 GB), tendency_std
+  over 2020-01-01 → 01-24 (5 s), and 30 CPU training steps of a `demo_5000` derivative (latent 32, 2 steps, 1.2 s per
+  step, 7.6 GB peak; validation loss 0.159 → 0.149 → 0.149 at steps 9, 19, 29; the saved model loads). Training
+  outside Slurm needs a runner that initializes `jax.distributed` with one local process first, as
+  `tests/test_training_run.py` does (`smoke/train_local.py`).
+  **z after 2023 (5 days of January 2025 against January 2020, uncapped):** the atmosphere, `zos` and `tp` stay in
+  range (max |z| ≤ 7.4); the ocean's 3D variables shift at every depth, more with depth: the share of |z| > 3 goes
+  from 0.3–0.6 % to 1–9 % (`thetao` 9 % at 2,900 m), mean |z| +15–50 %, max |z| 82 (`so`), 43 (`uo`), 37 (`thetao`,
+  `vo`), 2,300 / 560 / 1,400 / 1,600 values above 10 (5 / 0 / 18 / 6 in all of January 2020), 196 of the `so` ones in
+  cells with `seafrac` < 0.1. Drift beyond the 1993–2023 normal (and maybe GLORYS's interim production): the test
+  period's inputs are out of distribution at depth; to be measured over the whole record before deciding on caps or
+  a trend correction (TODO.md).
 - **Residual connection was disabled from 27 Mar to 28 Oct 2026** (commit 21edee5): `normalization.InputsAndResiduals`
   (since split into `InputNormalization` and `OutputNormalization`) took its residual branch only
   `if self._residual_locations is not None`, always `None`, so training predicted the standardized targets directly and `tendency_std` was loaded but unused; models trained in that period are direct
