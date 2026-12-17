@@ -123,6 +123,14 @@ def input_paths(inputs, tmp_path_factory) -> tuple[str, ...]:
 
 
 @pytest.fixture
+def data_dir(tmp_path, monkeypatch) -> pathlib.Path:
+  """The data directory of the settings' paths, for settings read without the moby-dick group (MOBYDICK_DATA_DIR)."""
+  directory = tmp_path / "data"
+  monkeypatch.setenv("MOBYDICK_DATA_DIR", str(directory))
+  return directory
+
+
+@pytest.fixture
 def output_path(tmp_path) -> pathlib.Path:
   return tmp_path / "standardized.zarr"
 

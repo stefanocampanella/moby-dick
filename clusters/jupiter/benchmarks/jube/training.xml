@@ -159,7 +159,7 @@
             <iofile in="production_run.toml" out="bench.toml"/>
             <sub source="(?m)^training_steps = [\d_]+" dest="training_steps = $steps" mode="regex"/>
             <sub source="(?m)^seed = \d+" dest="seed = $seed" mode="regex"/>
-            <sub source='(?m)^path = "/data/geometry/[^"]*"' dest='path = "/data/geometry/$mesh_file"' mode="regex"/>
+            <sub source='(?m)^path = "geometry/[^"]*"' dest='path = "geometry/$mesh_file"' mode="regex"/>
             <sub source="(?m)^gnn_msg_steps = \d+" dest="gnn_msg_steps = $msg_steps" mode="regex"/>
             <sub source="(?m)^save_interval_steps = [\d_]+" dest="save_interval_steps = $ckpt_interval" mode="regex"/>
             <sub source="(?m)^io_threads = \d+" dest="io_threads = $io_threads" mode="regex"/>

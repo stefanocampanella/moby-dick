@@ -29,6 +29,7 @@ from pydantic import (
   model_validator,
 )
 
+from mobydick.config import DataPath
 from mobydick.graphs.config import GraphConfig
 
 CurveType = Literal["polyline", "strictpolyline", "spline", "bspline"]
@@ -61,12 +62,12 @@ class MesherConfig(BaseModel):
 
 
 class DomainConfig(BaseModel):
-  """Coastline shapefile bounding the ocean, its curve names and type. Paths, here and in the fields, are used as they
-  are: absolute paths where the data are mounted, as in the training configs."""
+  """Coastline shapefile bounding the ocean, its curve names and type. Paths, here and in the fields, are relative to
+  the data directory (moby-dick --data-dir) unless absolute."""
 
   model_config = ConfigDict(extra="forbid")
 
-  filepath: str
+  filepath: DataPath
   physical_name_field: str = "featurecla"
   curve_type: CurveType = "bspline"
 
@@ -119,7 +120,7 @@ class ShoreProximityFieldConfig(_BoundedFieldConfig):
 class _RasterFieldConfig(_BoundedFieldConfig):
   """A field from a gridded variable, between its q_low and q_high quantiles."""
 
-  filepath: str
+  filepath: DataPath
   var_name: str
   q_low: float = Field(default=0.0, ge=0, le=1)
   q_high: float = Field(default=1.0, ge=0, le=1)

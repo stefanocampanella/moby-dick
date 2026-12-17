@@ -21,6 +21,7 @@ import pyproj
 import pytest
 from click.testing import CliRunner
 
+from mobydick.cli import cli
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral
 from mobydick.graphs.commands import make_icosahedral_mesh
@@ -70,6 +71,18 @@ def test_make_icosahedral_mesh(tmp_path, mask_path):
   assert mesh_data.description == ["A test mesh"] and mesh_data.license == ["A test license"]
   np.testing.assert_array_equal(graphs.grid.mask, get_grid(mask_path).mask)
   assert graphs.num_levels == 1 and len(graphs.encoders[0].senders) > 0
+
+
+def test_settings_paths_are_relative_to_the_data_directory(tmp_path, mask_path, monkeypatch):
+  """Through the moby-dick group, the mask of the settings is found in --data-dir, which wins over MOBYDICK_DATA_DIR:
+  settings name their inputs relative to one data directory, wherever the data are."""
+  mask = pathlib.Path(mask_path)
+  monkeypatch.setenv("MOBYDICK_DATA_DIR", str(tmp_path / "elsewhere"))
+  output = tmp_path / "icosahedral.nc"
+  arguments = ["--data-dir", str(mask.parent), "make-icosahedral-mesh", str(_write_config(tmp_path, mask.name))]
+  result = CliRunner(env={"MOBYDICK_NO_BANNER": "1"}).invoke(cli, [*arguments, str(output), "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  np.testing.assert_array_equal(read_graph_file(output).grid.mask, get_grid(mask_path).mask)
 
 
 def test_make_icosahedral_mesh_refuses_existing_output(tmp_path, mask_path):

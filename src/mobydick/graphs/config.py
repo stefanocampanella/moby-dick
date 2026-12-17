@@ -17,6 +17,8 @@ configs), the settings of moby-dick make-icosahedral-mesh, and the graph file a 
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat
 
+from mobydick.config import DataPath
+
 
 class GraphConfig(BaseModel):
   """The grid of the model and its graphs to and from the meshes, written to the graph file with them
@@ -24,9 +26,9 @@ class GraphConfig(BaseModel):
 
   model_config = ConfigDict(extra="forbid")
 
-  mask: str = Field(
+  mask: DataPath = Field(
     description="Boolean (lat, lon) mask written by moby-dick download-mask: its unmasked points are the grid nodes. "
-    "Used as it is: an absolute path where the data are mounted, as in the training configs"
+    "Relative to the data directory (moby-dick --data-dir) unless absolute"
   )
   radius_query_fraction_edge_length: PositiveFloat = Field(
     description="Encoder radius at each mesh vertex, as a fraction of the longest triangle edge at it "
@@ -58,6 +60,7 @@ class IcosahedralMeshConfig(BaseModel):
 class GraphFileConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  path: str = Field(
-    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs"
+  path: DataPath = Field(
+    description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, mask, mesh and graphs. Relative to the data "
+    "directory (moby-dick --data-dir) unless absolute"
   )

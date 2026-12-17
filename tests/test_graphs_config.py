@@ -25,10 +25,11 @@ MESH_CONFIGS = pathlib.Path(__file__).parents[1] / "configs" / "mesh"
 
 
 @pytest.mark.parametrize("path", sorted(MESH_CONFIGS.glob("icosahedral_*.toml")), ids=lambda path: path.name)
-def test_shipped_icosahedral_configs_are_valid(path):
-  """Every shipped icosahedral mesh config validates, and its name and description give its number of refinements."""
+def test_shipped_icosahedral_configs_are_valid(path, data_dir):
+  """Every shipped icosahedral mesh config validates, and its name and description give its number of refinements;
+  the mask is in the data directory."""
   configs = read_configs(path, schema=IcosahedralMeshConfig)
   assert configs.splits == int(path.stem.removeprefix("icosahedral_"))
   assert f"refined {configs.splits} times" in " ".join(configs.description.split())
   assert configs.license
-  assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
+  assert configs.graph.mask == str(data_dir / "mask") and configs.graph.radius_query_fraction_edge_length == 0.6

@@ -253,5 +253,6 @@ if $CONTINUE; then
 fi
 # python -m runs the package found first on the path (the sources of PYTHONPATH, if set), not the moby-dick command
 # installed in the image, which an image built from older sources would break.
-exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" python -m mobydick train \
+# The paths in the training config are relative to the container data destination.
+exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" python -m mobydick --data-dir "$DATA_DIR" train \
     "${TRAIN_ARGS[@]}" -- "$CONFIG_PATH" "$OUTPUT_PATH" "$TRAIN_PATH"

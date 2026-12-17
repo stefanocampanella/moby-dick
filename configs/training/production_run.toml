@@ -101,7 +101,7 @@ vo = 1.0
 
 # Graph file written by moby-dick make-ocean-mesh: the grid and its mask, the mesh and the graphs of the model.
 [graph]
-path = "/data/geometry/uniform_50km.nc"
+path = "geometry/uniform_50km.nc"
 
 # Value of the points outside the loss masks (the mask of the graph file and tendency_std > 0).
 [mask]
@@ -110,7 +110,7 @@ fill_value = 0.0
 # Standardized anomaly store written by moby-dick download, read with TensorStore; task.levels are selected here and
 # in tendency_std.
 [dataset]
-path = "/data/dataset"
+path = "dataset"
 # TensorStore concurrency of file I/O and decoding, per process (each Grain worker has its own).
 io_threads = 16
 
@@ -141,7 +141,7 @@ edge_chunk_size = 0
 # Standard deviation of the one-step tendencies (residual normalization), read with xarray.open_dataset (read table:
 # its options; training requires chunks=None, the default when chunks is omitted).
 [tendency_std]
-path = '/data/tendency_std'
+path = 'tendency_std'
 
 [tendency_std.read]
 engine = "zarr"

@@ -21,7 +21,6 @@ import json
 import os
 import pathlib
 import sys
-import tomllib
 from typing import Any
 
 import click
@@ -35,6 +34,7 @@ import xarray as xr
 from click.testing import CliRunner
 from rich.console import Console
 
+from mobydick.config import read_configs
 from mobydick.geometry.gis import lat_lon_to_cartesian
 from mobydick.geometry.grid import Grid, get_grid
 from mobydick.graph_statistics import (
@@ -61,6 +61,7 @@ from mobydick.graphs.mesh import (
   small_components,
 )
 from mobydick.leviathan.model import Leviathan, ModelConfig, TaskConfig
+from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
 
 
@@ -813,7 +814,7 @@ def test_regions_across_the_antimeridian():
     config.RegionConfig.model_validate({"name": "a", "polygons": [[(350.0, 0.0), (361.0, 0.0), (355.0, 5.0)]]})
 
 
-def test_shipped_settings_describe_the_production_model():
+def test_shipped_settings_describe_the_production_model(data_dir):
   """configs/analysis/graph_statistics.toml describes the model of configs/training/production_run.toml: same graph
   file and message passing steps, so its statistics are those of the graphs that model trains on (the values are
   repeated in the two files, and this test keeps them equal)."""
@@ -821,10 +822,9 @@ def test_shipped_settings_describe_the_production_model():
   settings, _ = commands.read_settings(
     configs / "analysis" / "graph_statistics.toml", configs / "analysis" / "ocean_regions.toml"
   )
-  with (configs / "training" / "production_run.toml").open("rb") as file:
-    training = tomllib.load(file)
-  assert str(settings.graph) == training["graph"]["path"]
-  assert settings.message_passing_steps == [training["model"]["gnn_msg_steps"]]
+  training = read_configs(configs / "training" / "production_run.toml", schema=TrainingConfig)
+  assert settings.graph == training.graph.path
+  assert settings.message_passing_steps == [training.model.gnn_msg_steps]
 
 
 def test_graph_statistics_is_imported_only_when_it_runs():
@@ -854,17 +854,11 @@ def test_unknown_settings_are_rejected():
     _config([1], num_source=3)
 
 
-def test_input_paths_must_be_absolute():
-  """The graph file's path is absolute (a container path, as in the training configs): a relative path would depend on
-  the directory the command runs from."""
-  with pytest.raises(ValueError, match="not an absolute path"):
-    config.GraphStatisticsConfig.model_validate({"graph": "g.nc", "message_passing_steps": [1]})
-
-
-def test_shipped_settings_are_valid():
+def test_shipped_settings_are_valid(data_dir):
   """configs/analysis/graph_statistics.toml and ocean_regions.toml validate together: the settings' top-level keys come
-  before the tables (keys after a table header belong to the table), and every connection's regions exist."""
+  before the tables (keys after a table header belong to the table), and every connection's regions exist. The graph
+  file is in the data directory."""
   directory = pathlib.Path(__file__).parents[1] / "configs" / "analysis"
   settings, regions_read = commands.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
-  assert settings.message_passing_steps == [16] and str(settings.graph) == "/data/geometry/uniform_50km.nc"
+  assert settings.message_passing_steps == [16] and settings.graph == str(data_dir / "geometry/uniform_50km.nc")
   assert len(settings.basin_connections) == 11 and len(regions_read.regions) == 18

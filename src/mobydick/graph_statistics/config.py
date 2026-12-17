@@ -12,11 +12,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Settings of moby-dick graph-statistics: the input (a graph file, an absolute path as in the training configs) and
+"""Settings of moby-dick graph-statistics: the input (a graph file, relative to the data directory unless absolute) and
 the settings of the statistics (`GraphStatisticsConfig`), and the ocean regions of the basin connectivity
 (`RegionsConfig`, a file of its own: regions may be derived from data under other licenses)."""
 
-import pathlib
 from typing import Annotated, Self
 
 from pydantic import (
@@ -29,11 +28,7 @@ from pydantic import (
   model_validator,
 )
 
-
-def _absolute(path: pathlib.Path) -> pathlib.Path:
-  if not path.is_absolute():
-    raise ValueError(f"{path} is not an absolute path")
-  return path
+from mobydick.config import DataPath
 
 
 class SquashedGraphConfig(BaseModel):
@@ -135,7 +130,7 @@ class GraphStatisticsConfig(BaseModel):
 
   model_config = ConfigDict(extra="forbid")
 
-  graph: pathlib.Path = Field(
+  graph: DataPath = Field(
     description="Graph file of the model (make-ocean-mesh, make-icosahedral-mesh): its grid, meshes and graphs"
   )
   message_passing_steps: list[NonNegativeInt] = Field(
@@ -165,5 +160,3 @@ class GraphStatisticsConfig(BaseModel):
     description="Pairs of a basin and its nearby ocean whose connectivity in the squashed graph is measured, by the "
     "names of regions of the regions file",
   )
-
-  _graph_is_absolute = field_validator("graph")(_absolute)

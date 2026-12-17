@@ -37,12 +37,12 @@ smoothness = 0.3
 # The grid of the model (the mask written by moby-dick download-mask), the encoder radius and the decoder cutoff of its
 # graphs: the graph file holds them with the mesh.
 [graph]
-mask = "/data/mask"
+mask = "mask"
 radius_query_fraction_edge_length = 0.6
 decoder_circumradius_factor = 1.5
 
 [domain]
-filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
+filepath = "geometry/ne_10m_coastline/ne_10m_coastline.shp"
 physical_name_field = "featurecla"
 curve_type = "bspline"
 
@@ -92,7 +92,7 @@ size_max = 26_000.0
 # uniform ones whatever size_max.
 [[fields]]
 name = "bathymetry"
-filepath = "/data/bathymetry/glorys12_static_res-0p0625_levels-10"
+filepath = "bathymetry/glorys12_static_res-0p0625_levels-10"
 var_name = "deptho"
 q_low = 0.0
 q_high = 0.9
