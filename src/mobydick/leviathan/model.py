@@ -390,7 +390,6 @@ class Leviathan(hk.Module, predictor_base.Predictor):
     # The `_init_*_properties` methods initialize remaining properties, that is:
     # within `_init_mesh_properties`
     #   self._mesh_graph # MeshGraph
-    #   self._boundary_nodes
     #   self._num_mesh_nodes (used also in `__call__`)
     #   self._mesh_nodes # [num_mesh_nodes, 3]
     #   self._mesh_nodes_lat # [num_mesh_nodes]
@@ -414,7 +413,6 @@ class Leviathan(hk.Module, predictor_base.Predictor):
   def _init_mesh_properties(self):
     """Initializes static properties that have to do with mesh nodes."""
     self._mesh_graph = self._mesh_data.mesh_graph
-    self._boundary_nodes_mask = self._mesh_graph.boundary
     self._num_mesh_nodes = self._mesh_graph.vertices.shape[0]
 
     mesh_nodes_lat, mesh_nodes_lon = cartesian_to_lat_lon(self._mesh_graph.vertices)

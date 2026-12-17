@@ -69,7 +69,7 @@ def get_multi_mesh_graph(splits: int, crs: CoordinateReferenceSystem = cartesian
   The hierarchy is merged (vertices and faces of the finest mesh, edges of the faces of all levels), then the vertices
   are projected from the unit sphere to `crs`: their spherical latitude and longitude are taken as coordinates of the
   `crs` datum, so with the default (Earth-centred, Earth-fixed WGS84, in metres) the vertices lie on the ellipsoid.
-  The mesh has no boundary and no seamsh node tags.
+  The mesh has no seamsh node tags.
 
   Args:
      splits: How many times to split each triangle of the icosahedron.
@@ -83,7 +83,6 @@ def get_multi_mesh_graph(splits: int, crs: CoordinateReferenceSystem = cartesian
     vertices=vertices,
     faces=multi_mesh.faces,
     edges=multi_mesh.edges,
-    boundary=None,
     spatial_reference_system=crs.to_wkt(),
     node_tags=None,
   )

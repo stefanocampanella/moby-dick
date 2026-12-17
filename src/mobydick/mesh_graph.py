@@ -76,14 +76,12 @@ class TriangleMesh:
         [num_vertices, num_dims].
     faces: triangular faces of the mesh of shape [num_faces, 3]. Contains
         integer indices into `vertices`.
-    boundary: (optional) mask telling which vertices belong to 1D boundary elements of the mesh of shape [num_vertices].
     spatial_reference_system: reference system of coordinates of the vertices.
     node_tags: (optional) integer array of shape [num_vertices] with tags for interoperability with seamsh.
   """
 
   vertices: np.ndarray
   faces: np.ndarray
-  boundary: np.ndarray | None = None
   spatial_reference_system: str = _cartesian_wkt
   node_tags: np.ndarray | None = None
 
@@ -96,7 +94,6 @@ class MeshGraph:
     vertices: same as TriangleMesh.vertices.
     faces: same as TriangleMesh.faces.
     edges: cumulated edges of all the triangular meshes used in building the multi-mesh graph.
-    boundary: (optional) mask telling which vertices belong to 1D boundary elements of the mesh of shape [num_vertices].
     spatial_reference_system: reference system of coordinates of the vertices.
     node_tags: (optional) integer array of shape [num_vertices] with tags for interoperability with seamsh.
   """
@@ -104,7 +101,6 @@ class MeshGraph:
   vertices: np.ndarray
   faces: np.ndarray
   edges: tuple[np.ndarray, np.ndarray]
-  boundary: np.ndarray | None = None
   spatial_reference_system: str = _cartesian_wkt
   node_tags: np.ndarray | None = None
 
@@ -251,8 +247,7 @@ def longest_incident_edges(vertices: np.ndarray, faces: np.ndarray) -> np.ndarra
 
 def boundary_vertices(faces: np.ndarray, num_vertices: int) -> np.ndarray:
   """Whether each vertex is on the boundary of the triangulation: an endpoint of an edge that belongs to one face only
-  (the coastline of an ocean mesh; none on a closed mesh). Computed from the faces, so it does not depend on the
-  boundary lines a mesh file stores."""
+  (the coastline of an ocean mesh; none on a closed mesh)."""
   faces = np.asarray(faces)
   edges = np.sort(np.stack([faces.reshape(-1), np.roll(faces, -1, axis=1).reshape(-1)], axis=1), axis=1)
   unique, counts = np.unique(edges, axis=0, return_counts=True)

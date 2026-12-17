@@ -30,10 +30,11 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from mobydick import checkpoint, icosahedral_mesh
+from mobydick import checkpoint, icosahedral_mesh, model_graphs
+from mobydick.dataloader_utils import get_grid
 from mobydick.downloader import compute_tendency_std
+from mobydick.graph_file import write_graph_file
 from mobydick.leviathan.model import CheckPoint
-from mobydick.ugrid import write_mesh_file
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
 PRODUCTION_CONFIG = REPOSITORY / "configs" / "training" / "production_run.toml"
@@ -74,7 +75,7 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(tendency_std), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   mesh = root / "mesh.nc"
-  write_mesh_file(mesh, [icosahedral_mesh.get_multi_mesh_data(1)])
+  write_graph_file(mesh, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], get_grid(mask_path), 0.6))
 
   text = PRODUCTION_CONFIG.read_text()
   for pattern, replacement in (

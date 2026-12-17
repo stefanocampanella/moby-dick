@@ -1934,3 +1934,29 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Result:** QGIS opens every level of the hierarchy with its fields; ParaView opens files of one mesh, not
   hierarchies (its reader takes the first mesh and reads the node fields of every level as the first's).
 - Mesh files of 27 Nov must be regenerated.
+
+## 2026-12-14: graph construction leaves the training code (PR A, `feature/graph-file`)
+
+- **Request:** decouple building the graphs (encoders, processors, decoders) from training and, later, inference:
+  build them once and store them in one file. Discussed first, then planned. Decisions:
+  - new PRs stacked on #14, merged with the stack;
+  - QGIS/ParaView compatibility of the mesh files is dropped (fruitless): the simplest NetCDF-4, groups through
+    `xr.DataTree`; `mobydick/ugrid.py` becomes `mobydick/graph_file.py`;
+  - links one-way: encoders finer → coarser (grid → mesh 0, mesh l-1 → mesh l) by radius query, decoders back by
+    closest face with barycentric weights; no distance, no `inside` flag (no code used them);
+  - no separate step: `make-ocean-mesh` and `make-icosahedral-mesh` write the graphs; `combine-meshes` (never used)
+    and `compute-grid-basis` removed;
+  - the mask path and one `radius_query_fraction_edge_length` move into the mesh configs (`[graph]`);
+  - grid nodes are always the unmasked points (`connected_grid_nodes` goes in PR B);
+  - the graph file is training's only source of the grid and mask (PR B); Leviathan refuses hierarchies;
+  - the saved model holds no graph data and no reference to it until its redesign; no compatibility with old models.
+- **PR A:** `mobydick.model_graphs` (`ModelGraphs`, `Bipartite`, `build`) builds every graph; `graph_file` writes and
+  reads them; the mesh commands read the mask first and write graph files; graph-statistics reads a graph file
+  (`graph`, `message_passing_steps`) instead of a mask, meshes and a radius. Removed: `ugrid.py`, `basis.py`,
+  `combine-meshes`, `basis_utils.compute_basis`/`compute_grid_basis`/`within_mesh`, `MeshGraph.boundary`,
+  `mesh_connectivity.get_masking_indices_fns`/`get_dummy_xscaling_graph`, the direct `h5py` dependency. Training
+  still builds its own edges, from the graph file's mesh (PR B changes that).
+- **Verification:** 546 tests pass; on `uniform_120km` and the three levels of `hierarchy_50_120_300km`, regenerated
+  locally with a GLORYS surface mask, every encoder and decoder equals the old construction edge for edge, in order
+  (`equivalence.py` in the session directory). Times and sizes in CLAUDE.md.
+

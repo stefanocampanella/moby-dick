@@ -9,7 +9,7 @@
 # weights and the order of the training samples.
 # Usage: clusters/jupiter/slurm/mesh_study.sh [--account A] STUDY_NAME SEEDS MESH:MSG_STEPS[:EDGE_CHUNK_SIZE[:TIME]] ...
 #   e.g. clusters/jupiter/slurm/mesh_study.sh mesh_msg 42,43 120km:8 50km:16::03:00:00 40km:16:262144:06:00:00
-# MESH is a uniform mesh's size (GEOMETRY_DIR/uniform_MESH.nc) or the name of another mesh file
+# MESH is a uniform mesh's size (GEOMETRY_DIR/uniform_MESH.nc) or the name of another graph file
 # (GEOMETRY_DIR/MESH.nc, e.g. icosahedral_6 from moby-dick make-icosahedral-mesh).
 # Configs: runs/STUDY_NAME/configs/demo_5000_MESH_msgN_seedS.toml; TensorBoard: DATA_ROOT/tensorboard/STUDY_NAME/<case>.
 set -euo pipefail

@@ -232,6 +232,22 @@ class CoarsenBoundariesConfig(ApplicationConfig):
     return list(self.x0)
 
 
+class GraphConfig(ApplicationConfig):
+  """The grid of the model and its graphs to and from the meshes, written to the graph file with them
+  (`mobydick.model_graphs`)."""
+
+  mask: str = Field(
+    description="Boolean (lat, lon) mask written by moby-dick download-mask: its unmasked points are the grid nodes. "
+    "Used as it is: an absolute path where the data are mounted, as in the training configs"
+  )
+  radius_query_fraction_edge_length: PositiveFloat = Field(
+    description="Encoder radius at each mesh vertex, as a fraction of the longest triangle edge at it "
+    "(mesh_graph.longest_incident_edges; GraphCast used the longest edge of the whole finest mesh), for the encoder "
+    "from the grid and from each mesh to the next coarser one. 0.6 already connects every grid point inside a "
+    "triangle; GraphCast found that 1 gives better predictions, but it triples the encoder edges of the ocean meshes"
+  )
+
+
 class LevelConfig(ApplicationConfig):
   """One mesh of a hierarchy: its coastline coarsening (with its own seeds) and its size fields."""
 
@@ -247,12 +263,13 @@ class LevelConfig(ApplicationConfig):
 
 class MeshGenerationConfig(ApplicationConfig):
   """Settings of moby-dick make-ocean-mesh: one mesh (`coarsen_boundaries` and `fields`) or a hierarchy (`levels`,
-  finest first, each with its own coarsening and fields), meshed from one coastline and written to one mesh file. The
-  target mesh size of a mesh is the minimum of its fields."""
+  finest first, each with its own coarsening and fields), meshed from one coastline and written, with the grid and
+  the graphs of `graph`, to one graph file. The target mesh size of a mesh is the minimum of its fields."""
 
   description: str = ""
   license: str = ""
   model_name: str = Field(default="OceanMesh", description="Name of the gmsh model (in the .msh file of --msh)")
+  graph: GraphConfig
   gmsh: GmshConfig = Field(default_factory=GmshConfig)
   mesh: MesherConfig = Field(default_factory=MesherConfig)
   domain: DomainConfig
@@ -286,11 +303,13 @@ class MeshGenerationConfig(ApplicationConfig):
 
 
 class IcosahedralMeshConfig(ApplicationConfig):
-  """Settings of moby-dick make-icosahedral-mesh: the icosahedral multi-mesh refined `splits` times."""
+  """Settings of moby-dick make-icosahedral-mesh: the icosahedral multi-mesh refined `splits` times, written with the
+  grid and the graphs of `graph` to a graph file."""
 
   description: str = ""
   license: str = ""
   splits: NonNegativeInt
+  graph: GraphConfig
 
 
 def field_arguments(field: BaseModel) -> dict[str, Any]:

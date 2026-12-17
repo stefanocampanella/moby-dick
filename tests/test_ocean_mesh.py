@@ -18,6 +18,7 @@ extra."""
 
 import itertools
 import pathlib
+import shutil
 
 import networkx as nx
 import numpy as np
@@ -28,6 +29,7 @@ from osgeo import ogr, osr
 pytest.importorskip("seamsh", reason="mesh generation needs the mesh extra")
 pytest.importorskip("gmsh", reason="mesh generation needs the mesh extra")
 
+from mobydick.dataloader_utils import get_grid
 from mobydick.gis_utils import (
   cartesian_crs,
   cartesian_to_lat_lon,
@@ -35,18 +37,28 @@ from mobydick.gis_utils import (
   lat_lon_to_cartesian,
   stereographic_crs,
 )
-from mobydick.mesh_graph import face_components, faces_to_edges
+from mobydick.graph_file import read_graph_file, read_size_fields
+from mobydick.mesh_graph import MeshData, boundary_vertices, face_components, faces_to_edges
 from mobydick.meshing.geospatial_mesh import make_ocean_mesh
 from mobydick.meshing.geospatial_mesh_utils import PointRefinementField
-from mobydick.ugrid import num_levels, read_links, read_mesh_file, read_size_fields
 
 COAST_LATITUDE = -70.0
 
 
+def _graph_table(directory: pathlib.Path) -> str:
+  """The [graph] settings of the test configs: the mask the coastline fixtures copy into their directory."""
+  return f'[graph]\nmask = "{directory / "mask"}"\nradius_query_fraction_edge_length = 0.6\n'
+
+
+def read_mesh(path: pathlib.Path, level: int = 0) -> MeshData:
+  return read_graph_file(path).meshes[level]
+
+
 @pytest.fixture
-def coastline(tmp_path) -> pathlib.Path:
+def coastline(tmp_path, mask_path) -> pathlib.Path:
   """A shapefile with one closed coastline, a ring at 70°S: the ocean is north of it, including the North Pole (the
-  origin of the stereographic plane, where boundary coarsening starts)."""
+  origin of the stereographic plane, where boundary coarsening starts); and a copy of the synthetic mask."""
+  shutil.copytree(mask_path, tmp_path / "mask")
   srs = osr.SpatialReference()
   srs.ImportFromEPSG(4326)
   srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -70,18 +82,20 @@ def _write_config(path: pathlib.Path, extra: str = "") -> pathlib.Path:
     "[gmsh]\nverbosity = 0\n"
     f'[domain]\nfilepath = "{path.parent / "coast.shp"}"\ncurve_type = "polyline"\n'
     '[[coarsen_boundaries.fields]]\nname = "uniform"\nvalue = 200_000.0\n'
-    '[[fields]]\nname = "uniform"\nvalue = 1_000_000.0\n' + extra
+    '[[fields]]\nname = "uniform"\nvalue = 1_000_000.0\n' + _graph_table(path.parent) + extra
   )
   return path
 
 
 def test_make_ocean_mesh(coastline):
-  """The CLI meshes the ocean north of the coastline and stores the description and the mesh size at every node."""
+  """The CLI meshes the ocean north of the coastline and stores the description and the mesh size at every node, with
+  the grid of the mask and the graphs between them."""
   config = _write_config(coastline / "mesh.toml")
   output = coastline / "out" / "mesh.nc"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  mesh_data = read_mesh_file(output)
+  graphs = read_graph_file(output)
+  mesh_data = graphs.meshes[0]
   vertices = mesh_data.mesh_graph.vertices
   latitudes = np.degrees(np.arcsin(vertices[:, 2] / np.linalg.norm(vertices, axis=1)))
   assert len(vertices) > 100
@@ -93,12 +107,19 @@ def test_make_ocean_mesh(coastline):
   assert " ".join(mesh_data.description) == "A test mesh" and " ".join(mesh_data.license) == "A test license"
   # The boundary is the coastline, every node is in a triangle, and the edges are those of the triangles.
   graph = mesh_data.mesh_graph
-  assert graph.boundary is not None and graph.boundary.any() and not graph.boundary.all()
-  assert latitudes[graph.boundary].max() < COAST_LATITUDE + 0.5
+  boundary = boundary_vertices(graph.faces, len(vertices))
+  assert boundary.any() and not boundary.all()
+  assert latitudes[boundary].max() < COAST_LATITUDE + 0.5
   assert np.isin(np.arange(len(vertices)), graph.faces).all()
   senders, receivers = faces_to_edges(graph.faces)
   np.testing.assert_array_equal(graph.edges[0], senders)
   np.testing.assert_array_equal(graph.edges[1], receivers)
+  # The grid is the mask's, with an encoder to the mesh and a decoder from it to every grid node.
+  grid = get_grid(coastline / "mask")
+  for got, want in zip(graphs.grid, grid, strict=True):
+    np.testing.assert_array_equal(got, want)
+  assert graphs.radius_query_fraction_edge_length == 0.6 and len(graphs.encoders[0].senders) > 0
+  np.testing.assert_array_equal(graphs.decoders[0].receivers, np.repeat(np.arange(grid.mask.sum()), 3))
 
 
 def test_point_refinement_field():
@@ -115,10 +136,11 @@ def test_point_refinement_field():
 
 
 @pytest.fixture
-def channel_coastline(tmp_path) -> pathlib.Path:
+def channel_coastline(tmp_path, mask_path) -> pathlib.Path:
   """The 70°S ring (the ocean's outer boundary in the North Pole stereographic plane) and a continent at the equator
   (lon 0-40, lat ±20) holding an inland sea (lon 15-25, lat ±5) joined to the ocean by a channel 0.2° (22 km) wide
-  along the equator from lon 25 to 40, all as Natural Earth-like coastline lines."""
+  along the equator from lon 25 to 40, all as Natural Earth-like coastline lines; and a copy of the synthetic mask."""
+  shutil.copytree(mask_path, tmp_path / "mask")
   srs = osr.SpatialReference()
   srs.ImportFromEPSG(4326)
   srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -167,11 +189,12 @@ def test_a_narrow_channel_needs_refinement_to_keep_the_sea_behind_it(channel_coa
       if refined
       else ""
     )
+    + _graph_table(channel_coastline)
   )
   output = channel_coastline / "mesh.nc"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
-  graph = read_mesh_file(output).mesh_graph
+  graph = read_mesh(output).mesh_graph
   lat, lon = cartesian_to_lat_lon(graph.vertices)
   in_sea = (np.abs(lat) < 4.5) & (lon > 15.5) & (lon < 24.5)
   assert in_sea.any() == refined
@@ -217,9 +240,9 @@ def _mesh(coastline: pathlib.Path, name: str, extra: str = "") -> pathlib.Path:
 
 
 def test_the_size_fields_are_written_at_every_node(coastline):
-  """With two fields, the mesh file holds each at every node of the triangles, and the mesh size is their minimum."""
+  """With two fields, the graph file holds each at every node of the triangles, and the mesh size is their minimum."""
   output = _mesh(coastline, "two_fields", extra=SHORE_FIELD)
-  mesh_data = read_mesh_file(output)
+  mesh_data = read_mesh(output)
   sizes = read_size_fields(output)
   assert set(sizes) == {"uniform", "shore_proximity"} and mesh_data.mesh_size is not None
   for values in (*sizes.values(), mesh_data.mesh_size):
@@ -250,7 +273,7 @@ def _mesh_channel(coastline: pathlib.Path, seeds: str, coarsening: float, size: 
     f'[domain]\nfilepath = "{coastline / "coast.shp"}"\ncurve_type = "polyline"\n'
     f'[coarsen_boundaries]\nx0 = {seeds}\nx0_projection = "equirectangular"\n'
     f'fields = [{{name = "uniform", value = {coarsening}}}]\n'
-    f'[[fields]]\nname = "uniform"\nvalue = {size}\n'
+    f'[[fields]]\nname = "uniform"\nvalue = {size}\n' + _graph_table(coastline)
   )
   output = coastline / "seeds.nc"
   result = CliRunner().invoke(make_ocean_mesh, [str(config), str(output), "--overwrite", "--log-level", "info"])
@@ -263,7 +286,7 @@ def test_a_seed_in_an_enclosed_sea_meshes_it_as_a_piece_of_its_own(channel_coast
   connected component instead of being lost, and the log lists both pieces; seeds are given as (latitude,
   longitude)."""
   output, log = _mesh_channel(channel_coastline, "[[90.0, 0.0], [0.0, 20.0]]", 200_000.0, 300_000.0)
-  graph = read_mesh_file(output).mesh_graph
+  graph = read_mesh(output).mesh_graph
   count, labels = face_components(graph.faces, len(graph.vertices))
   lat, lon = cartesian_to_lat_lon(graph.vertices)
   in_sea = (np.abs(lat) < 4.5) & (lon > 15.5) & (lon < 24.5)
@@ -277,7 +300,7 @@ def test_a_sea_smaller_than_the_mesh_size_is_one_triangle_with_a_warning(channel
   """A seeded sea smaller than the mesh size is kept by seamsh as a single triangle (no interior node), which models
   may not support later: make-ocean-mesh logs a warning that gives its position."""
   output, log = _mesh_channel(channel_coastline, "[[90.0, 0.0], [0.0, 20.0]]", 200_000.0, 3_000_000.0)
-  graph = read_mesh_file(output).mesh_graph
+  graph = read_mesh(output).mesh_graph
   _, labels = face_components(graph.faces, len(graph.vertices))
   faces_per_component = np.bincount(labels[graph.faces[:, 0]])
   assert faces_per_component[faces_per_component > 0].min() == 1
@@ -289,7 +312,7 @@ def test_a_seed_whose_sea_the_coarsening_loses_gives_a_warning(channel_coastline
   coarsened domain, and the ocean alone is meshed."""
   output, log = _mesh_channel(channel_coastline, "[[90.0, 0.0], [0.0, 20.0]]", 1_500_000.0, 3_000_000.0)
   assert "of x0 is not in the coarsened domain" in log
-  graph = read_mesh_file(output).mesh_graph
+  graph = read_mesh(output).mesh_graph
   assert face_components(graph.faces, len(graph.vertices))[0] == 1
 
 
@@ -313,6 +336,7 @@ def test_the_optimize_setting_reaches_seamsh(coastline, monkeypatch, optimize):
 def _hierarchy_config(coastline: pathlib.Path, levels: list[tuple[str, float, float, str]]) -> pathlib.Path:
   """A hierarchy config on the channel coastline: per level, its name, coarsening and mesh size, and seeds (TOML)."""
   text = f'[gmsh]\nverbosity = 0\n[domain]\nfilepath = "{coastline / "coast.shp"}"\ncurve_type = "polyline"\n'
+  text += _graph_table(coastline)
   channel = '{name = "point_refinement", points = [[0.0, 32.5]], size = 5_000.0, growth = 0.01}'
   for name, coarsening, size, seeds in levels:
     refined = name == "fine"
@@ -339,13 +363,17 @@ def test_one_config_makes_a_hierarchy(channel_coastline):
   arguments = [str(config), str(output), "--msh", str(msh), "--log-level", "warning"]
   result = CliRunner().invoke(make_ocean_mesh, arguments)
   assert result.exit_code == 0, result.output
-  assert num_levels(output) == 2
-  fine, coarse = (read_mesh_file(output, level).mesh_graph for level in (0, 1))
+  graphs = read_graph_file(output)
+  assert graphs.num_levels == 2
+  fine, coarse = (mesh.mesh_graph for mesh in graphs.meshes)
   assert face_components(fine.faces, len(fine.vertices))[0] == 1
   assert face_components(coarse.faces, len(coarse.vertices))[0] == 2
   assert len(fine.vertices) > len(coarse.vertices)
-  face, weights, _, _ = read_links(output, 0, 1)
-  assert face.shape == (len(fine.vertices),) and np.allclose(weights.sum(axis=1), 1.0)
+  # The coarse mesh decodes to every fine vertex, 3 edges each, with weights summing to 1.
+  decoder = graphs.decoders[1]
+  assert decoder.weights is not None and np.allclose(decoder.weights.reshape(-1, 3).sum(axis=1), 1.0)
+  np.testing.assert_array_equal(decoder.receivers, np.repeat(np.arange(len(fine.vertices)), 3))
+  assert decoder.senders.max() < len(coarse.vertices)
   assert sorted(path.name for path in channel_coastline.glob("hierarchy_level*.msh")) == [
     "hierarchy_level0.msh",
     "hierarchy_level1.msh",
@@ -357,7 +385,7 @@ def test_one_config_makes_a_hierarchy(channel_coastline):
 
 def test_the_levels_of_a_hierarchy_must_be_finest_first(channel_coastline):
   """Levels given coarsest first are refused after meshing, with the median edges, and nothing is written (neither the
-  mesh file nor the gmsh files of --msh, so that a corrected run needs no --overwrite)."""
+  graph file nor the gmsh files of --msh, so that a corrected run needs no --overwrite)."""
   config = _hierarchy_config(
     channel_coastline,
     [("coarse", 400_000.0, 800_000.0, "[[90.0, 0.0]]"), ("fine", 200_000.0, 300_000.0, "[[90.0, 0.0]]")],

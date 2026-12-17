@@ -30,9 +30,9 @@ CORE_MODULES = (
   "mobydick.training",
   "mobydick.training_utils",
   "mobydick.graph_statistics.cli",
-  "mobydick.basis",
   "mobydick.mesh_commands",
-  "mobydick.ugrid",
+  "mobydick.model_graphs",
+  "mobydick.graph_file",
   "mobydick.downloader",
   "mobydick.leviathan.model",
 )
@@ -86,7 +86,7 @@ assert failed.exit_code == 1 and "libGLU" in failed.output, failed.output
 
 
 def test_with_the_extra_make_ocean_mesh_is_the_command():
-  """With the extra installed, make-ocean-mesh is the real command (its help names the mesh file it writes)."""
+  """With the extra installed, make-ocean-mesh is the real command (its help names the gmsh file it can write)."""
   import pytest
 
   pytest.importorskip("seamsh", reason="needs the mesh extra")

@@ -16,6 +16,6 @@
 
 This subpackage needs the `mesh` extra (`pip install "moby-dick[mesh]"`): gmsh (GPL-2.0-or-later) and seamsh (GPL-3.0).
 No module outside it imports it, and the CLI imports it only when `make-ocean-mesh` runs, so that training and the
-other commands never load GPL code (a test and the CI job `core` check it). Its output, the mesh files, is read with
-`mobydick.ugrid`.
+other commands never load GPL code (a test and the CI job `core` check it). Its output, the graph files, is read with
+`mobydick.graph_file`.
 """

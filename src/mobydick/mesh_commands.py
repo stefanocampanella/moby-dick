@@ -15,17 +15,18 @@
 """The mesh commands that need no mesh generator (no gmsh or seamsh): the icosahedral multi-mesh and the hierarchy
 files. `moby-dick make-ocean-mesh` is in `mobydick.meshing` (the `mesh` extra)."""
 
-import itertools
 import logging
 import pathlib
+from collections.abc import Mapping, Sequence
 
 import click
 import numpy as np
 
-from mobydick import cli_utils, icosahedral_mesh
-from mobydick.mesh_config import IcosahedralMeshConfig
-from mobydick.mesh_graph import MeshGraph
-from mobydick.ugrid import num_levels, read_mesh_file, read_size_fields, write_mesh_file
+from mobydick import cli_utils, icosahedral_mesh, model_graphs
+from mobydick.dataloader_utils import Grid, get_grid
+from mobydick.graph_file import write_graph_file
+from mobydick.mesh_config import GraphConfig, IcosahedralMeshConfig
+from mobydick.mesh_graph import MeshData, MeshGraph
 
 logger = logging.getLogger(__name__)
 
@@ -54,25 +55,43 @@ def make_icosahedral_mesh(
   overwrite: bool = False,
   log_level: str = "info",
 ):
-  """Write the icosahedral multi-mesh of CONFIG_PATH (experimental), on the WGS84 ellipsoid, to OUTPUT_PATH, a mesh
-  file (UGRID, NetCDF-4, e.g. .nc).
+  """Write the icosahedral multi-mesh of CONFIG_PATH (experimental), on the WGS84 ellipsoid, with the grid of its mask
+  and the graphs between them, to OUTPUT_PATH, a graph file (NetCDF-4, e.g. .nc).
 
-  The file holds the finest triangles, the edges of all levels and the mesh size (the longest edge of the finest mesh),
-  and can be used as the mesh of a training configuration.
+  The mesh has the finest triangles, the edges of all levels as the processor's edges and the mesh size (the longest
+  edge of the finest mesh); the file can be used as the graphs of a training configuration.
   """
   cli_utils.configure_logging(log_level)
   configs = cli_utils.read_configs(config_path, schema=IcosahedralMeshConfig)
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {configs!r}")
+  grid = read_grid(configs.graph)
   mesh_data = icosahedral_mesh.get_multi_mesh_data(
     configs.splits,
     description=[configs.description] if configs.description else None,
     license=[configs.license] if configs.license else None,
   )
-  logger.info(f"Writing {len(mesh_data.mesh_graph.vertices)} vertices and {len(mesh_data.mesh_graph.edges[0])} edges")
-  output_path.parent.mkdir(parents=True, exist_ok=True)
-  write_mesh_file(output_path, [mesh_data])
+  write_graphs(output_path, [mesh_data], grid, configs.graph)
+
+
+def read_grid(configs: GraphConfig) -> Grid:
+  """The grid of the mask of the graph settings (read before meshing: a missing mask fails early)."""
+  logger.info(f"Reading the mask {configs.mask}")
+  return get_grid(configs.mask)
+
+
+def write_graphs(
+  output_path: pathlib.Path,
+  meshes: Sequence[MeshData],
+  grid: Grid,
+  configs: GraphConfig,
+  size_fields: Sequence[Mapping[str, np.ndarray] | None] | None = None,
+) -> None:
+  """Build the graphs of a model on `grid` and `meshes` (finest first) and write them, with the meshes' size fields,
+  to the graph file `output_path`."""
+  graphs = model_graphs.build(meshes, grid, configs.radius_query_fraction_edge_length)
+  write_graph_file(output_path, graphs, size_fields)
 
 
 def median_edge_length(mesh: MeshGraph) -> float:
@@ -81,31 +100,3 @@ def median_edge_length(mesh: MeshGraph) -> float:
   vertices = np.asarray(mesh.vertices, np.float64)
   lengths = np.linalg.norm(vertices[faces] - vertices[np.roll(faces, -1, axis=1)], axis=-1)
   return float(np.median(lengths)) if lengths.size else float("nan")
-
-
-@click.command("combine-meshes")
-@click.argument("output_path", type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True))
-@click.argument("mesh_paths", nargs=-1, required=True, type=click.Path(path_type=pathlib.Path, exists=True))
-@click.option("--overwrite/--no-overwrite", default=False, help="Whether to overwrite an existing output")
-@cli_utils.LOG_LEVEL_OPTION
-def combine_meshes(output_path: pathlib.Path, mesh_paths: tuple[pathlib.Path, ...], overwrite: bool, log_level: str):
-  """Write the meshes of MESH_PATHS (mesh files of one mesh each, finest first) to OUTPUT_PATH as one hierarchy, with
-  the links between consecutive levels (closest face and barycentric weights, both ways).
-
-  Each level is meshed on its own (its coastline coarsened for its size, its own seeds), so the levels are not nested:
-  the links are computed here.
-  """
-  cli_utils.configure_logging(log_level)
-  if output_path.exists() and not overwrite:
-    raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
-  meshes, size_fields = [], []
-  for path in mesh_paths:
-    if num_levels(path) != 1:
-      raise click.ClickException(f"{path} holds {num_levels(path)} meshes: combine files of one mesh each")
-    meshes.append(read_mesh_file(path))
-    size_fields.append(read_size_fields(path))
-  lengths = [median_edge_length(mesh.mesh_graph) for mesh in meshes]
-  if any(coarser < finer for finer, coarser in itertools.pairwise(lengths)):
-    km = ", ".join(f"{length / 1e3:.1f}" for length in lengths)
-    raise click.ClickException(f"The meshes must be given finest first; their median edges are {km} km")
-  write_mesh_file(output_path, meshes, size_fields)

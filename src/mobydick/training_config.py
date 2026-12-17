@@ -108,7 +108,7 @@ class TaskConfig(ApplicationConfig):
 
 
 class MeshConfig(ApplicationConfig):
-  path: str = Field(description="Mesh file (UGRID, NetCDF-4: make-ocean-mesh, make-icosahedral-mesh, combine-meshes)")
+  path: str = Field(description="Graph file (NetCDF-4: make-ocean-mesh, make-icosahedral-mesh)")
   level: NonNegativeInt = Field(default=0, description="Mesh of the file the processor uses (0: the finest)")
 
 

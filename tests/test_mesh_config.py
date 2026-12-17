@@ -30,7 +30,9 @@ from mobydick.mesh_config import (
 
 MESH_CONFIGS = pathlib.Path(__file__).parents[1] / "configs" / "mesh"
 UNIFORM_COARSENING = {"name": "uniform", "value": 200_000.0}
+GRAPH = {"mask": "/data/mask", "radius_query_fraction_edge_length": 0.6}
 MINIMAL = {
+  "graph": GRAPH,
   "domain": {"filepath": "coast.shp"},
   "coarsen_boundaries": {"fields": [UNIFORM_COARSENING]},
   "fields": [{"name": "uniform", "value": 1_000_000.0}],
@@ -118,8 +120,10 @@ def test_shipped_configs_are_valid(path):
     assert len(refinement.points) == 3
   (coarsening,) = [field for field in configs.mesh_levels()[0].coarsen_boundaries.fields if field.name == "uniform"]
   assert coarsening.value == 10_000.0
-  # Paths are container paths, used as they are.
+  # Paths are container paths, used as they are; every model's grid is the training mask, with the encoder radius of
+  # the production model.
   assert configs.domain.filepath.startswith("/data/")
+  assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
   assert "Black Sea" in configs.description
   # The coarser levels of a hierarchy coarsen the coastline at their own size, with seeds for the seas to keep.
   for level in configs.mesh_levels()[1:]:
@@ -135,6 +139,7 @@ def test_shipped_icosahedral_configs_are_valid(path):
   assert configs.splits == int(path.stem.removeprefix("icosahedral_"))
   assert f"refined {configs.splits} times" in " ".join(configs.description.split())
   assert configs.license
+  assert configs.graph.mask == "/data/mask" and configs.graph.radius_query_fraction_edge_length == 0.6
 
 
 @pytest.mark.parametrize(
@@ -163,6 +168,9 @@ def test_shipped_icosahedral_configs_are_valid(path):
     ),
     (_settings(coarsen_boundaries={"fields": [{**REFINEMENT, "points": []}]}), "at least 1"),
     (_settings(coarsen_boundaries={"fields": [REFINEMENT, REFINEMENT]}), "repeated"),
+    ({key: value for key, value in MINIMAL.items() if key != "graph"}, "graph"),
+    (_settings(graph={"mask": "/data/mask"}), "radius_query_fraction_edge_length"),
+    (_settings(graph={**GRAPH, "radius_query_fraction_edge_length": 0.0}), "greater than 0"),
   ],
 )
 def test_invalid_settings(settings, message):
@@ -209,15 +217,18 @@ def test_one_mesh_or_a_hierarchy():
   """A config describes one mesh (coarsen_boundaries and fields) or a hierarchy (levels, at least two), not both and
   not neither; mesh_levels() gives the meshes to make in either form."""
   level = {"coarsen_boundaries": {"fields": [UNIFORM_COARSENING]}, "fields": [{"name": "uniform", "value": 1e6}]}
-  hierarchy = {"domain": {"filepath": "coast.shp"}, "levels": [{**level, "name": "fine"}, level]}
+  hierarchy = {"graph": GRAPH, "domain": {"filepath": "coast.shp"}, "levels": [{**level, "name": "fine"}, level]}
   configs = MeshGenerationConfig.model_validate(hierarchy)
   assert [level.name for level in configs.mesh_levels()] == ["fine", ""]
   assert len(MeshGenerationConfig.model_validate(MINIMAL).mesh_levels()) == 1
   for settings, message in (
     ({**MINIMAL, "levels": hierarchy["levels"]}, "not both"),
-    ({"domain": {"filepath": "coast.shp"}}, "either"),
+    ({"graph": GRAPH, "domain": {"filepath": "coast.shp"}}, "either"),
     ({**hierarchy, "levels": [level]}, "at least 2"),
-    ({"domain": {"filepath": "coast.shp"}, "fields": MINIMAL["fields"]}, "both coarsen_boundaries and fields"),
+    (
+      {"graph": GRAPH, "domain": {"filepath": "coast.shp"}, "fields": MINIMAL["fields"]},
+      "both coarsen_boundaries and fields",
+    ),
   ):
     with pytest.raises(ValidationError, match=message):
       MeshGenerationConfig.model_validate(settings)

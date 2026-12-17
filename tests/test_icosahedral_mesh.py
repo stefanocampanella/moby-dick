@@ -97,7 +97,6 @@ def test_get_multi_mesh_graph(splits):
   np.testing.assert_array_equal(mesh.faces, merged.faces)
   np.testing.assert_array_equal(mesh.edges[0], merged.edges[0])
   np.testing.assert_array_equal(mesh.edges[1], merged.edges[1])
-  assert mesh.boundary is None
   assert mesh.node_tags is None
   assert _same_crs(mesh.spatial_reference_system, cartesian_crs)
   # On the ellipsoid: (x² + y²) / a² + z² / b² = 1.

@@ -4,10 +4,11 @@
 # Settings of moby-dick graph-statistics (mobydick.graph_statistics.GraphStatisticsConfig): the graphs of the model of
 # configs/training/production_run.toml (50 km mesh, 16 message passing steps). Paths are container paths, as in the
 # training configs.
-mask = "/data/mask"
-# Encoder radius as a fraction of the longest triangle edge at each mesh vertex: keep equal to the training config's
-# model.radius_query_fraction_edge_length.
-radius_query_fraction_edge_length = 0.6
+# The graph file of the model (moby-dick make-ocean-mesh): grid, meshes and graphs.
+graph = "/data/geometry/uniform_50km.nc"
+# Message passing steps on each mesh, finest first: one mesh, or a hierarchy (a V-cycle with these steps on each mesh
+# on the way down; each decoder adds the coarser mesh's result to the finer mesh's state on the way up).
+message_passing_steps = [16]
 # Shortest paths of the processors from this many sampled nodes per connected component (0: all nodes, exact but only
 # feasible for small graphs: one breadth-first search per node).
 num_sources = 32
@@ -17,13 +18,6 @@ quality_bins = 20
 # Processor components of at most this many faces are listed and logged as warnings (an enclosed sea meshed as one
 # triangle at a coarse resolution).
 small_component_max_faces = 3
-
-# The model's meshes, finest first: one, or a hierarchy (a V-cycle with message_passing_steps on each mesh on the way
-# down; each decoder adds the coarser mesh's result to the finer mesh's state on the way up). Repeat the table for
-# each mesh.
-[[meshes]]
-path = "/data/geometry/uniform_50km.nc"
-message_passing_steps = 16
 
 # Pass/fail targets for the triangles of every processor mesh (no target on node degrees).
 [quality_targets]
