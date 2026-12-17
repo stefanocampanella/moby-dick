@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2023 DeepMind Technologies Limited
 # SPDX-FileCopyrightText: 2026 Stefano Campanella
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -13,136 +12,81 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#
-# Ported from the absltest tests of the original GraphCast code to pytest.
-"""Check that the checkpoint serialization is reversable."""
+"""The saved model: an Orbax directory with the parameters and the settings."""
 
-import dataclasses
-import io
-from typing import Any
+import json
+import pathlib
 
+import jax
 import numpy as np
 import pytest
+from jax.sharding import NamedSharding, PartitionSpec
+from pydantic import ValidationError
 
-from mobydick.training import saved_model
+from mobydick.config import read_configs
+from mobydick.training.config import TrainingConfig
+from mobydick.training.saved_model import SETTINGS_ITEM, SavedModelSettings, load_model, save_model
 
-
-@dataclasses.dataclass
-class SubConfig:
-  a: int
-  b: str
-
-
-@dataclasses.dataclass
-class Config:
-  bt: bool
-  bf: bool
-  i: int
-  f: float
-  o1: int | None
-  o2: int | None
-  o3: int | None
-  o4: int | None
-  o5: int | None
-  o6: int | None
-  li: list[int]
-  ls: list[str]
-  ldc: list[SubConfig]
-  tf: tuple[float, ...]
-  ts: tuple[str, ...]
-  t: tuple[str, int, SubConfig]
-  tdc: tuple[SubConfig, ...]
-  dsi: dict[str, int]
-  dss: dict[str, str]
-  dis: dict[int, str]
-  dsdis: dict[str, dict[int, str]]
-  dc: SubConfig
-  dco: SubConfig | None
-  ddc: dict[str, SubConfig]
+PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
 
 
-@dataclasses.dataclass
-class Checkpoint:
-  params: dict[str, Any]
-  config: Config
+@pytest.fixture
+def configs(data_dir) -> TrainingConfig:
+  return read_configs(PRODUCTION_CONFIG, TrainingConfig)
 
 
-def test_serialize_dataclass():
-  """A dataclass of arrays and nested configs (optionals, lists, tuples, dicts, dataclasses) survives dump and load:
-  arrays and config are equal after the round trip."""
-  ckpt = Checkpoint(
-    params={
-      "layer1": {
-        "w": np.arange(10).reshape(2, 5),
-        "b": np.array([2, 6]),
-      },
-      "layer2": {
-        "w": np.arange(8).reshape(2, 4),
-        "b": np.array([2, 6]),
-      },
-      "blah": np.array([3, 9]),
+def _replicated_params() -> dict[str, dict[str, jax.Array]]:
+  """Parameters as training holds them: global arrays replicated over every device."""
+  replicated = NamedSharding(jax.make_mesh((jax.device_count(),), ("batch",)), PartitionSpec())
+  rng = np.random.default_rng(0)
+  values = {
+    "leviathan/~_networks_builder/encoder_nodes_mesh_nodes_mlp/~/linear_0": {
+      "w": rng.normal(size=(3, 4)).astype(np.float32),
+      "b": np.zeros(4, np.float32),
     },
-    config=Config(
-      bt=True,
-      bf=False,
-      i=42,
-      f=3.14,
-      o1=1,
-      o2=None,
-      o3=2,
-      o4=None,
-      o5=3,
-      o6=None,
-      li=[12, 9, 7, 15, 16, 14, 1, 6, 11, 4, 10, 5, 13, 3, 8, 2],
-      ls=list("qhjfdxtpzgemryoikwvblcaus"),
-      ldc=[SubConfig(1, "hello"), SubConfig(2, "world")],
-      tf=(1, 4, 2, 10, 5, 9, 13, 16, 15, 8, 12, 7, 11, 14, 3, 6),
-      ts=("hello", "world"),
-      t=("foo", 42, SubConfig(1, "bar")),
-      tdc=(SubConfig(1, "hello"), SubConfig(2, "world")),
-      dsi={"a": 1, "b": 2, "c": 3},
-      dss={"d": "e", "f": "g"},
-      dis={1: "a", 2: "b", 3: "c"},
-      dsdis={"a": {1: "hello", 2: "world"}, "b": {1: "world"}},
-      dc=SubConfig(1, "hello"),
-      dco=None,
-      ddc={"a": SubConfig(1, "hello"), "b": SubConfig(2, "world")},
-    ),
-  )
-
-  buffer = io.BytesIO()
-  saved_model.dump(buffer, ckpt)
-  buffer.seek(0)
-  ckpt2 = saved_model.load(buffer, Checkpoint)
-  np.testing.assert_array_equal(ckpt.params["layer1"]["w"], ckpt2.params["layer1"]["w"])
-  np.testing.assert_array_equal(ckpt.params["layer1"]["b"], ckpt2.params["layer1"]["b"])
-  np.testing.assert_array_equal(ckpt.params["layer2"]["w"], ckpt2.params["layer2"]["w"])
-  np.testing.assert_array_equal(ckpt.params["layer2"]["b"], ckpt2.params["layer2"]["b"])
-  np.testing.assert_array_equal(ckpt.params["blah"], ckpt2.params["blah"])
-  assert ckpt.config == ckpt2.config
+    "leviathan/~/mesh_gnn": {"w": rng.normal(size=(2, 4, 4)).astype(np.float32)},
+  }
+  return jax.tree.map(lambda value: jax.device_put(value, replicated), values)
 
 
-@dataclasses.dataclass
-class Empty:
-  names: list[str]
-  table: dict[str, int]
-  values: tuple[float, ...]
-  number: int
+def test_saved_models_round_trip(configs, tmp_path):
+  """A model saved from parameters replicated over the training devices loads with the same values as host numpy
+  arrays (whatever devices load it), and with its settings: the model's and the task at the levels it was trained
+  on."""
+  task = configs.task.resolve([0, 4, 8])
+  params = _replicated_params()
+  save_model(tmp_path / "model", configs, task, params)
+  loaded = load_model(tmp_path / "model")
+  assert loaded.settings.model == configs.model
+  assert loaded.settings.task == task and loaded.settings.task.levels == (0, 4, 8)
+  assert (loaded.settings.description, loaded.settings.license) == (configs.description, configs.license)
+  assert jax.tree.structure(loaded.params) == jax.tree.structure(params)
+  for saved, value in zip(jax.tree.leaves(params), jax.tree.leaves(loaded.params), strict=True):
+    assert isinstance(value, np.ndarray)
+    np.testing.assert_array_equal(value, np.asarray(saved))
 
 
-def test_empty_containers_round_trip():
-  """Empty lists, dicts and variable-length tuples are stored as no keys at all: they load back empty (a model trained
-  on a mesh without description could not be loaded: "Missing value: description")."""
-  buffer = io.BytesIO()
-  saved_model.dump(buffer, Empty(names=[], table={}, values=(), number=3))
-  buffer.seek(0)
-  assert saved_model.load(buffer, Empty) == Empty(names=[], table={}, values=(), number=3)
+def test_saved_models_are_replaced_only_with_overwrite(configs, tmp_path):
+  """An existing model is kept unless overwrite is given (the training loop's --overwrite), and then replaced."""
+  params = _replicated_params()
+  save_model(tmp_path / "model", configs, configs.task.resolve([0]), params)
+  with pytest.raises(ValueError, match="exists"):
+    save_model(tmp_path / "model", configs, configs.task.resolve([1]), params)
+  save_model(tmp_path / "model", configs, configs.task.resolve([1]), params, overwrite=True)
+  assert load_model(tmp_path / "model").settings.task.levels == (1,)
 
 
-def test_missing_scalars_are_still_errors():
-  """Fields that are not containers must be in the file."""
-  buffer = io.BytesIO()
-  saved_model.dump(buffer, SubConfig(a=1, b="x"))
-  buffer.seek(0)
-  with pytest.raises(ValueError, match="Missing value: number"):
-    saved_model.load(buffer, Empty)
+def test_saved_settings_are_validated(configs, tmp_path):
+  """The settings are JSON that loading validates: a task whose levels are a selection ("all", a slice) instead of the
+  depth positions the model was trained on, or an unknown key, is refused rather than loaded into a wrong model."""
+  with pytest.raises(ValidationError, match="depth positions"):
+    SavedModelSettings(
+      model=configs.model, task=configs.task.model_copy(update={"levels": "all"}), description="", license=""
+    )
+  save_model(tmp_path / "model", configs, configs.task.resolve([0]), _replicated_params())
+  metadata = next((tmp_path / "model" / SETTINGS_ITEM).glob("metadata"))
+  settings = json.loads(metadata.read_text())
+  assert settings["task"]["levels"] == [0]
+  metadata.write_text(json.dumps({**settings, "graph": "geometry/uniform_50km.nc"}))
+  with pytest.raises(ValidationError, match="graph"):
+    load_model(tmp_path / "model")

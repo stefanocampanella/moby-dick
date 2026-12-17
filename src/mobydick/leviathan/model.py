@@ -32,7 +32,6 @@ a 2D mesh over latitudes and longitudes.
 import dataclasses
 import logging
 from collections.abc import Callable
-from typing import Any
 
 import chex
 import haiku as hk
@@ -47,9 +46,10 @@ from mobydick.geometry.gis import (
 from mobydick.gnn import deep_typed_graph_net, typed_graph
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.leviathan import features as model_utils
+from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.features import Embedder
 from mobydick.predictors import base, losses
-from mobydick.task import TaskConfig
+from mobydick.task import Task
 from mobydick.xarray_utils import xarray_jax
 
 logger = logging.getLogger(__name__)
@@ -92,110 +92,6 @@ ALL_SURFACE_VARS = (
   "waverys_mask",
   "zos",
 )
-TARGET_VARS = (
-  "zos",
-  "mlotst",
-  "thetao",
-  "siconc",
-  "sithick",
-  "so",
-  "uo",
-  "usi",
-  "vo",
-  "vsi",
-)
-EXTERNAL_FORCING_VARS = (
-  "10u",
-  "10v",
-  "2d",
-  "2t",
-  "dis24",
-  "sp",
-  "ssrd",
-  "strd",
-  "tp",
-  "swh",
-)
-GENERATED_FORCING_VARS = (
-  "year_progress_sin",
-  "year_progress_cos",
-)
-FORCING_VARS = EXTERNAL_FORCING_VARS + GENERATED_FORCING_VARS
-STATIC_VARS = (
-  "deptho",
-  "z",
-  "glofas_mask",
-  "glorys_mask",
-  "lsm",
-  "uparea",
-  "waverys_deptho",
-  "waverys_mask",
-)
-ALL_VARS = TARGET_VARS + FORCING_VARS + STATIC_VARS
-LEVELS_10 = (0, 4, 8, 12, 16, 20, 24, 28, 32, 34)
-
-
-# GraphCast includes the forcings within the input variables, but we do not.
-# Conceptually, the distinction between inputs, forcings and targets is given by
-#
-#              +-------+-----------+
-#              | past  |  future   |
-#  +-----------+-------+-----------+
-#  | predictor | inputs | forcings |
-#  +-----------+-------+-----------+
-#  | predicted |  //   |  targets  |
-#  +-----------+-------+-----------+
-#
-# Hence, the inputs are TARGET_VARS + STATIC_VARS, and not TARGET_VARS + FORCING_VARS + STATIC_VARS as in GraphCast.
-DEFAULT_TASK = TaskConfig(
-  input_variables=TARGET_VARS + STATIC_VARS,
-  target_variables=TARGET_VARS,
-  forcing_variables=FORCING_VARS,
-  levels=LEVELS_10,
-  input_duration="2D",
-)
-
-
-# TODO: In current experiments the value of latent_size, gnn_msg_steps, etc. has been copied from ModelConfig.
-#   Are there more sensible choice of values for these quantities, given the differences from the original GraphCast implementation?
-@dataclasses.dataclass(frozen=True, eq=True, repr=True)
-class ModelConfig:
-  """Settings of the Leviathan architecture, frozen and saved with the model.
-
-  Properties:
-    gnn_msg_steps: How many Graph Network message passing steps to do.
-    latent_size: How many latent features to include in the various MLPs.
-    hidden_layers: How many hidden layers for each MLP.
-    mesh2grid_edge_normalization_factor: Allows explicitly controlling edge
-        normalization for mesh2grid edges. If None, defaults to max edge length.
-        This supports using pre-trained model weights with a different graph
-        structure to what it was trained on.
-    level_weights_coord: Coordinate along the level dimension from which the loss weights of the levels are computed
-        (losses.normalized_level_weights): linear in it, summing to 1.
-    level_weights_decreasing: Whether the level weights decrease as the coordinate grows (deeper levels weigh less).
-    architecture: Name of the model in `mobydick.models.MODELS`, saved with the model.
-  """
-
-  latent_size: int
-  gnn_msg_steps: int
-  hidden_layers: int
-  mesh2grid_edge_normalization_factor: float | None = None
-  per_variable_weights: dict | None = None
-  level_weights_coord: str = "depth"
-  level_weights_decreasing: bool = True
-  architecture: str = "leviathan"
-
-
-@dataclasses.dataclass(frozen=True, eq=True, repr=True)
-class CheckPoint:
-  """A saved model: its settings and parameters. The graphs it was trained on are in their graph file, which loading
-  the model needs as well."""
-
-  model_config: ModelConfig
-  task_config: TaskConfig
-  description: str
-  license: str
-  params: dict[str, dict[str, Any]]
 
 
 # # TODO: add parameters documentation
@@ -229,8 +125,8 @@ class Leviathan(hk.Module, base.Predictor):
 
   """
 
-  _model_config: ModelConfig
-  _task_config: TaskConfig
+  _settings: LeviathanConfig
+  _task: Task
   _graphs: ModelGraphs
   _remat: bool = False
   _policy: Callable[..., bool] | None = None
@@ -243,8 +139,8 @@ class Leviathan(hk.Module, base.Predictor):
     super().__post_init__(name=self._name or "leviathan")
     if self._graphs.num_levels != 1:
       raise ValueError(f"Leviathan runs on one mesh, not a hierarchy of {self._graphs.num_levels}")
-    self._mesh2grid_edge_normalization_factor = self._model_config.mesh2grid_edge_normalization_factor
-    self._per_variable_weights = self._model_config.per_variable_weights
+    self._mesh2grid_edge_normalization_factor = self._settings.mesh2grid_edge_normalization_factor
+    self._per_variable_weights = self._settings.per_variable_weights
     self._spatial_features_kwargs = {
       "add_node_position": False,
       "add_node_coordinates": True,
@@ -256,36 +152,23 @@ class Leviathan(hk.Module, base.Predictor):
 
     # Grid/mesh nodes and {grid2mesh,mesh,mesh2grid} edges embedder.
     self._embedder_kwargs = {
-      "mlp_hidden_dim": self._model_config.latent_size,
-      "mlp_num_hidden_layers": self._model_config.hidden_layers,
-      "output_dim": self._model_config.latent_size,
+      "mlp_hidden_dim": self._settings.latent_size,
+      "mlp_num_hidden_layers": self._settings.hidden_layers,
+      "output_dim": self._settings.latent_size,
       "remat": self._remat,
       "policy": self._policy,
       "prevent_cse": self._prevent_cse,
     }
-
-    #  Building the encoder and decoder graphs is time-consuming, as it requires a kd-tree search over the mesh or
-    #  grid nodes. As there are no Haiku modules instantiated inside the constructor, a Leviathan object can be created
-    #  outside a Haiku transform and then serialized. Notice that this requires serializing, among other things,
-    #  TypedGraph objects. In the case of graphs, current options are:
-    #    1. Extend the TypedGraph class with methods to serialize and deserialize its objects.
-    #    2. Register TypedGraph as a pytree and use Orbax.
-    #    3. Convert TypedGraph to an object that can be serialized with `mobydick.training.saved_model`
-    #    4. Use pickle or cloudpickle.
-    #  Another use of creating and saving the graphs is for fingerprinting the model (in case of multiple
-    #  experiments with different graphs).
-    #  When serializing graphs (or the whole model) to avoid repetitive time-consuming tasks, and not
-    #  for reproducibility, pickling should be enough.
 
     # Encoder, which moves data from the grid to the mesh with a single message
     # passing step. `_run_grid2mesh_gnn` takes care of embedding grid and mesh nodes, and grid2mesh edges as well.
     self._grid2mesh_gnn_kwargs = {
       "embed_nodes": False,
       "embed_edges": False,
-      "edge_latent_size": {"grid2mesh": self._model_config.latent_size},
-      "node_latent_size": {"mesh_nodes": self._model_config.latent_size, "grid_nodes": self._model_config.latent_size},
-      "mlp_hidden_size": self._model_config.latent_size,
-      "mlp_num_hidden_layers": self._model_config.hidden_layers,
+      "edge_latent_size": {"grid2mesh": self._settings.latent_size},
+      "node_latent_size": {"mesh_nodes": self._settings.latent_size, "grid_nodes": self._settings.latent_size},
+      "mlp_hidden_size": self._settings.latent_size,
+      "mlp_num_hidden_layers": self._settings.hidden_layers,
       "num_message_passing_steps": 1,
       "use_layer_norm": True,
       "use_concat_trick": True,
@@ -307,11 +190,11 @@ class Leviathan(hk.Module, base.Predictor):
     self._mesh_gnn_kwargs = {
       "embed_nodes": False,
       "embed_edges": False,
-      "node_latent_size": {"mesh_nodes": self._model_config.latent_size},
-      "edge_latent_size": {"mesh": self._model_config.latent_size},
-      "mlp_hidden_size": self._model_config.latent_size,
-      "mlp_num_hidden_layers": self._model_config.hidden_layers,
-      "num_message_passing_steps": self._model_config.gnn_msg_steps,
+      "node_latent_size": {"mesh_nodes": self._settings.latent_size},
+      "edge_latent_size": {"mesh": self._settings.latent_size},
+      "mlp_hidden_size": self._settings.latent_size,
+      "mlp_num_hidden_layers": self._settings.hidden_layers,
+      "num_message_passing_steps": self._settings.gnn_msg_steps,
       "use_layer_norm": True,
       "use_concat_trick": True,
       "include_sent_messages_in_node_update": False,
@@ -325,11 +208,11 @@ class Leviathan(hk.Module, base.Predictor):
       "name": "mesh_gnn",
     }
 
-    num_surface_vars = len(set(self._task_config.target_variables) & set(ALL_SURFACE_VARS))
-    assert num_surface_vars == len(set(self._task_config.target_variables) - set(ALL_VOLUME_VARS))
-    num_volume_vars = len(set(self._task_config.target_variables) & set(ALL_VOLUME_VARS))
-    assert num_volume_vars == len(set(self._task_config.target_variables) - set(ALL_SURFACE_VARS))
-    num_outputs = num_surface_vars + len(self._task_config.levels) * num_volume_vars
+    num_surface_vars = len(set(self._task.target_variables) & set(ALL_SURFACE_VARS))
+    assert num_surface_vars == len(set(self._task.target_variables) - set(ALL_VOLUME_VARS))
+    num_volume_vars = len(set(self._task.target_variables) & set(ALL_VOLUME_VARS))
+    assert num_volume_vars == len(set(self._task.target_variables) - set(ALL_SURFACE_VARS))
+    num_outputs = num_surface_vars + len(self._task.resolved_levels) * num_volume_vars
 
     # Decoder, which moves data from the mesh back into the grid with a single
     # message passing step.
@@ -340,10 +223,10 @@ class Leviathan(hk.Module, base.Predictor):
       "node_output_size": {"grid_nodes": num_outputs},
       "embed_nodes": False,
       "embed_edges": False,
-      "edge_latent_size": {"mesh2grid": self._model_config.latent_size},
-      "node_latent_size": {"mesh_nodes": self._model_config.latent_size, "grid_nodes": self._model_config.latent_size},
-      "mlp_hidden_size": self._model_config.latent_size,
-      "mlp_num_hidden_layers": self._model_config.hidden_layers,
+      "edge_latent_size": {"mesh2grid": self._settings.latent_size},
+      "node_latent_size": {"mesh_nodes": self._settings.latent_size, "grid_nodes": self._settings.latent_size},
+      "mlp_hidden_size": self._settings.latent_size,
+      "mlp_num_hidden_layers": self._settings.hidden_layers,
       "num_message_passing_steps": 1,
       "use_layer_norm": True,
       "use_concat_trick": True,
@@ -450,7 +333,7 @@ class Leviathan(hk.Module, base.Predictor):
     forcings: xarray.Dataset,
     is_training: bool = False,
   ) -> xarray.Dataset:
-    _check_rollout_inputs(inputs, self._task_config)
+    _check_rollout_inputs(inputs, self._task)
     # Convert all input data into flat vectors for each of the grid nodes.
     # xarray (batch, time, lat, lon, level, multiple vars, forcings)
     # -> [num_grid_nodes, batch, num_channels]
@@ -487,8 +370,8 @@ class Leviathan(hk.Module, base.Predictor):
       predictions,
       targets,
       per_variable_weights=self._per_variable_weights,
-      levels_normalization_coord=self._model_config.level_weights_coord,
-      weights_decreasing_with_level=self._model_config.level_weights_decreasing,
+      levels_normalization_coord=self._settings.level_weights_coord,
+      weights_decreasing_with_level=self._settings.level_weights_decreasing,
       **kwargs,
     )
     return loss, predictions  # pytype: disable=bad-return-type  # jax-ndarray
@@ -696,7 +579,7 @@ def _add_batch_second_axis(data, batch_size):
   return data[:, None] * ones  # [leading_dim, batch, trailing_dim]
 
 
-def _check_rollout_inputs(inputs: xarray.Dataset, task: TaskConfig) -> None:
+def _check_rollout_inputs(inputs: xarray.Dataset, task: Task) -> None:
   """An autoregressive rollout feeds predictions back as inputs: every input must be predicted (a target), given (a
   forcing), or constant (no time dimension, e.g. bathymetry or masks), which the rollout reuses at every step
   (autoregressive.Predictor._get_and_validate_constant_inputs)."""

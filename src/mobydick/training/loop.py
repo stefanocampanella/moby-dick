@@ -44,7 +44,6 @@ from mobydick.training.predictor import (
   JAXLossAndDiagnostics,
   Params,
   get_graphs,
-  get_model_config,
   get_params,
   get_policy,
   get_predictor,
@@ -98,7 +97,7 @@ def check_writable_paths(
     sync_global_devices(f"empty_{directory}")
 
   # The final model is written to output_path. Its parent directory is created if missing. With overwrite, an
-  # existing file must be writable, otherwise the parent directory must be; without overwrite, it must not exist.
+  # existing model must be writable, otherwise the parent directory must be; without overwrite, it must not exist.
   ensure_directory_exists(output_path.parent)
   if overwrite:
     if output_path.exists():
@@ -160,12 +159,11 @@ def run(
     overwrite=overwrite,
   )
 
-  model_config = get_model_config(configs)
   graphs = get_graphs(configs)
   grid = graphs.grid
   dataset = stores.get_dataset(configs.dataset, configs.task.levels)
   check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
-  task_config = pipeline.get_task_config(configs.task, dataset)
+  task = configs.task.resolve(dataset.level.values)
   tendency_std = stores.get_tendency_std(configs.tendency_std, configs.task.levels)
   # Per target variable and level: grid points decoded from the mesh whose series is not constant (tendency_std > 0).
   decoded = graphs.decoded_grid_mask()
@@ -174,8 +172,8 @@ def run(
       f"{undecoded} grid nodes are too far from the mesh to be decoded: they are left out of the loss and predicted as "
       "their input"
     )
-  loss_masks = get_loss_masks(tendency_std, grid, task_config.target_variables, decoded)
-  if outside := points_outside_the_grid_mask(tendency_std, grid, task_config.target_variables):
+  loss_masks = get_loss_masks(tendency_std, grid, task.target_variables, decoded)
+  if outside := points_outside_the_grid_mask(tendency_std, grid, task.target_variables):
     logger.warning(
       f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
       "predicted nor in the loss. Was the graph file made with the mask of the dataset?"
@@ -188,8 +186,7 @@ def run(
     tendency_std, loss_masks = static_data
     predictor = get_predictor(
       configs=configs,
-      model_config=model_config,
-      task_config=task_config,
+      task=task,
       graphs=graphs,
       mean_by_level=None,
       stddev_by_level=None,
@@ -395,7 +392,7 @@ def run(
   save_model(
     output_path=output_path,
     configs=configs,
-    model_config=model_config,
-    task_config=task_config,
+    task=task,
     params=restored["params"],
+    overwrite=overwrite,
   )

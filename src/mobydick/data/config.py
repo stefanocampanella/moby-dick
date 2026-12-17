@@ -13,15 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Validated settings of the data: the downloader (moby-dick download, download-mask, compute-tendency-std) and the
-sections of a training config the data pipeline reads (task, dataset, grain_dataset, tendency_std)."""
+sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
+`mobydick.task.Task`)."""
 
 import datetime
-import warnings
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
-import pandas as pd
 from pydantic import (
-  AfterValidator,
   BaseModel,
   ConfigDict,
   Field,
@@ -32,6 +30,7 @@ from pydantic import (
 )
 
 from mobydick.config import DataPath
+from mobydick.task import Duration
 
 
 class CompressorConfig(BaseModel):
@@ -126,21 +125,6 @@ class MaskDownloadConfig(BaseModel):
   zarr_format: Literal[2, 3] = 2
 
 
-def _check_duration(value: str) -> str:
-  # Deprecated units (e.g. "d" for days, an error in pandas 4) are rejected now rather than when the first sample is read.
-  with warnings.catch_warnings():
-    warnings.simplefilter("error")
-    try:
-      pd.Timedelta(value)
-    except (ValueError, Warning) as error:
-      raise ValueError(f"{value!r} is not a valid duration (e.g. '1D', '24h'): {error}") from error
-  return value
-
-
-# A pandas duration, e.g. "1D" or "24h".
-Duration = Annotated[str, AfterValidator(_check_duration)]
-
-
 class ReadConfig(BaseModel):
   """Options forwarded to xarray.open_dataset, including backend-specific keywords."""
 
@@ -171,33 +155,6 @@ class ReadConfig(BaseModel):
 
 def source_read() -> ReadConfig:
   return ReadConfig(engine="zarr", chunks=None)
-
-
-class LevelSliceConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  start: Annotated[int, Field(strict=True, ge=0)] | None = None
-  stop: Annotated[int, Field(strict=True, ge=0)] | None = None
-  step: Annotated[int, Field(strict=True, gt=0)] = 1
-
-  @model_validator(mode="after")
-  def check_bounds(self):
-    if self.start is not None and self.stop is not None and self.start > self.stop:
-      raise ValueError("level slice start must not exceed stop")
-    return self
-
-
-Levels = tuple[NonNegativeInt, ...] | Literal["all"] | LevelSliceConfig
-
-
-class TaskConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  input_variables: tuple[str, ...]
-  target_variables: tuple[str, ...]
-  forcing_variables: tuple[str, ...]
-  levels: Levels
-  input_duration: Duration
 
 
 class SourceConfig(BaseModel):

@@ -20,11 +20,12 @@ import pathlib
 import jax.numpy as jnp
 import orbax.checkpoint as ocp
 import pytest
+from pydantic import ValidationError
 
 from mobydick.config import read_configs
+from mobydick.leviathan.model import Leviathan
 from mobydick.models import MODELS
 from mobydick.training import checkpoints as orbax_utils
-from mobydick.training import predictor
 from mobydick.training.commands import train
 from mobydick.training.config import CheckpointConfig, TrainingConfig
 from mobydick.training.loop import first_step
@@ -39,16 +40,16 @@ def test_first_step():
   assert first_step(499) == 500
 
 
-def test_output_path_may_be_an_existing_file(tmp_path):
-  """The model is a file: an existing one is accepted by the argument (--overwrite decides later), a directory not."""
+def test_output_path_may_be_an_existing_directory(tmp_path):
+  """The model is a directory: an existing one is accepted by the argument (--overwrite decides later), a file not."""
   model = tmp_path / "model"
-  model.write_bytes(b"")
+  model.mkdir()
   train_dir = tmp_path / "train"
   train_dir.mkdir()
   context = train.make_context("train", [str(PRODUCTION_CONFIG), str(model), str(train_dir)])
   assert context.params["output_path"] == model
-  with pytest.raises(Exception, match="is a directory"):
-    train.make_context("train", [str(PRODUCTION_CONFIG), str(train_dir), str(train_dir)])
+  with pytest.raises(Exception, match="is a file"):
+    train.make_context("train", [str(PRODUCTION_CONFIG), str(PRODUCTION_CONFIG), str(train_dir)])
 
 
 def _save(ckpt_mngr: ocp.CheckpointManager, step: int, valid_loss: float | None) -> None:
@@ -102,13 +103,15 @@ def test_durations_must_parse_without_deprecated_units(section, key, duration):
 
 
 def test_the_model_comes_from_the_architecture_setting():
-  """`[model] architecture` selects the model in MODELS, whose frozen settings carry the name into the saved model;
+  """`[model] architecture` selects the model in MODELS, and the frozen settings carry the name into the saved model;
   configs without it train Leviathan, and an unknown name is rejected when the config is read, not after the data
   are loaded."""
   configs = read_configs(PRODUCTION_CONFIG)
-  model_config = predictor.get_model_config(TrainingConfig.model_validate(configs))
-  assert model_config.architecture == "leviathan"
-  assert isinstance(model_config, MODELS["leviathan"].model_config)
+  settings = TrainingConfig.model_validate(configs).model
+  assert settings.architecture == "leviathan"
+  assert MODELS[settings.architecture] is Leviathan
+  with pytest.raises(ValidationError, match="frozen"):
+    settings.latent_size = 1  # ty: ignore[invalid-assignment]
   del configs["model"]["architecture"]
   assert TrainingConfig.model_validate(configs).model.architecture == "leviathan"
   configs["model"]["architecture"] = "kraken"

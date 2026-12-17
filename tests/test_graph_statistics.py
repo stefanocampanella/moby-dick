@@ -60,7 +60,9 @@ from mobydick.graphs.mesh import (
   longest_incident_edges,
   small_components,
 )
-from mobydick.leviathan.model import Leviathan, ModelConfig, TaskConfig
+from mobydick.leviathan.config import LeviathanConfig
+from mobydick.leviathan.model import Leviathan
+from mobydick.task import Task
 from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
 
@@ -136,7 +138,7 @@ def test_graphs_equal_the_models(tiny_model, offset):
   captured = {}
 
   def build():
-    model = Leviathan(_model_config=tiny_model.model_config, _task_config=tiny_model.task, _graphs=model_graph_set)
+    model = Leviathan(_settings=tiny_model.settings, _task=tiny_model.task, _graphs=model_graph_set)
     for name, structure_name in (("grid_to_mesh_0", "grid2mesh"), ("mesh_0", "mesh"), ("mesh_0_to_grid", "mesh2grid")):
       (edges,) = getattr(model, f"_{structure_name}_graph_structure").edges.values()
       captured[name] = (edges.indices.senders, edges.indices.receivers)
@@ -621,9 +623,9 @@ def test_reach_matches_the_models_dependencies(steps):
   mask = np.broadcast_to(lat[:, None] < 70.0, (lat.size, lon.size)).copy()
   mask[10:14, 20:30] = False  # A continent: grid points without nodes, and coasts.
   mesh = icosahedral.get_multi_mesh_data(3)
-  model_config = ModelConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
+  settings = LeviathanConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
   model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
-  task = TaskConfig(
+  task = Task(
     input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
   )
   rng = np.random.default_rng(0)
@@ -638,7 +640,7 @@ def test_reach_matches_the_models_dependencies(steps):
   inputs, targets, forcings = xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})
 
   def model(i, t, f):
-    return Leviathan(_model_config=model_config, _task_config=task, _graphs=model_graph_set)(i, t, f)
+    return Leviathan(_settings=settings, _task=task, _graphs=model_graph_set)(i, t, f)
 
   transformed = hk.transform(model)
   params = transformed.init(jax.random.key(0), inputs, targets, forcings)

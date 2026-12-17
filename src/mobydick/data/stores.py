@@ -19,14 +19,15 @@ import logging
 import numpy as np
 import xarray as xr
 
-from mobydick.data.config import Levels, LevelSliceConfig, SourceConfig, StoreConfig
+from mobydick.data.config import SourceConfig, StoreConfig
 from mobydick.data.source import LevelSelection, open_standardized_anomalies, select_levels
+from mobydick.task import Levels, LevelSlice
 
 logger = logging.getLogger(__name__)
 
 
 def level_selection(levels: Levels) -> LevelSelection:
-  if isinstance(levels, LevelSliceConfig):
+  if isinstance(levels, LevelSlice):
     return slice(levels.start, levels.stop, levels.step)
   if levels == "all":
     return slice(None)

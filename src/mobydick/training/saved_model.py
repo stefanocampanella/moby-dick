@@ -1,4 +1,3 @@
-# SPDX-FileCopyrightText: 2023 DeepMind Technologies Limited
 # SPDX-FileCopyrightText: 2024 Stefano Campanella
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -13,202 +12,89 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#
-# Modified by Stefano Campanella for the ocean version of GraphCast; the changes are in the git history.
-"""The saved model: its settings and parameters, written at the end of training (`save_model`) as a tree of dicts
-and dataclasses (`dump`, `load`)."""
+"""The saved model, written at the end of training: an Orbax directory with the parameters (item `params`, an Orbax
+tree) and the settings (item `settings`, JSON validated by `SavedModelSettings`). The graphs the model was trained on
+stay in their graph file, and the residual scales in tendency_std: running the model needs both."""
 
 import dataclasses
-import io
 import logging
 import pathlib
-import types
-import typing
-from typing import Any, BinaryIO, Optional
 
 import jax
 import numpy as np
-from jax.experimental.multihost_utils import sync_global_devices
+import orbax.checkpoint as ocp
+from pydantic import BaseModel, ConfigDict, field_validator
 
-from mobydick.models import MODELS
-from mobydick.task import TaskConfig
+from mobydick.leviathan.config import LeviathanConfig
+from mobydick.task import Task
 from mobydick.training.config import TrainingConfig
 from mobydick.training.predictor import Params
 
 logger = logging.getLogger(__name__)
 
-
-def dump(dest: BinaryIO, value: Any) -> None:
-  """Dump a tree of dicts/dataclasses to a file object.
-
-  Args:
-    dest: a file object to write to.
-    value: A tree of dicts, lists, tuples and dataclasses of numpy arrays and
-      other basic types. Unions are not supported, other than Optional/None
-      which is only supported in dataclasses, not in dicts, lists or tuples.
-      All leaves must be coercible to a numpy array, and recoverable as a single
-      arg to a type.
-  """
-  buffer = io.BytesIO()  # In case the destination doesn't support seeking.
-  np.savez(buffer, **_flatten(value))
-  dest.write(buffer.getvalue())
+# The items of the directory: `params` and `settings` (a subdirectory holding the JSON file `metadata`).
+SETTINGS_ITEM = "settings"
 
 
-def load[T](source: BinaryIO, typ: type[T]) -> T:
-  """Load from a file object and convert it to the specified type.
+class SavedModelSettings(BaseModel):
+  """What a saved model was trained with: the model's settings and the task, at the depth positions it was trained on."""
 
-  Args:
-    source: a file object to read from.
-    typ: a type object that acts as a schema for deserialization. It must match
-      what was serialized. If a type is Any, it will be returned however numpy
-      serialized it, which is what you want for a tree of numpy arrays.
+  model_config = ConfigDict(extra="forbid", frozen=True)
 
-  Returns:
-    the deserialized value as the specified type.
-  """
-  return _convert_types(typ, _unflatten(np.load(source)))
+  model: LeviathanConfig
+  task: Task
+  description: str
+  license: str
 
-
-_SEP = ":"
-
-
-def _flatten(tree: Any) -> dict[str, Any]:
-  """Flatten a tree of dicts/dataclasses/lists/tuples to a single dict."""
-  if dataclasses.is_dataclass(tree):
-    # Don't use dataclasses.asdict as it is recursive so skips dropping None.
-    tree = {f.name: v for f in dataclasses.fields(tree) if (v := getattr(tree, f.name)) is not None}
-  elif isinstance(tree, (list, tuple)):
-    tree = dict(enumerate(tree))
-
-  assert isinstance(tree, dict)
-
-  flat = {}
-  for k, v in tree.items():
-    k = str(k)
-    assert _SEP not in k
-    if dataclasses.is_dataclass(v) or isinstance(v, (dict, list, tuple)):
-      for a, b in _flatten(v).items():
-        flat[f"{k}{_SEP}{a}"] = b
-    else:
-      assert v is not None
-      flat[k] = v
-  return flat
+  @field_validator("task")
+  @classmethod
+  def check_levels_resolved(cls, task: Task) -> Task:
+    if not isinstance(task.levels, tuple):  # A ValueError, which pydantic reports as a validation error.
+      raise ValueError(f"the task's levels must be depth positions, got {task.levels!r}")  # noqa: TRY004
+    return task
 
 
-def _unflatten(flat: dict[str, Any]) -> dict[str, Any]:
-  """Unflatten a dict to a tree of dicts."""
-  tree = {}
-  for flat_key, v in flat.items():
-    node = tree
-    keys = flat_key.split(_SEP)
-    for k in keys[:-1]:
-      if k not in node:
-        node[k] = {}
-      node = node[k]
-    node[keys[-1]] = v
-  return tree
+@dataclasses.dataclass(frozen=True)
+class SavedModel:
+  settings: SavedModelSettings
+  params: Params
 
 
-def _is_variable_length_container(typ: Any) -> bool:
-  """Lists, dicts and variable-length tuples (`tuple[T, ...]`), which may be empty."""
-  base_type = getattr(typ, "__origin__", None)
-  return base_type in (list, dict) or (base_type is tuple and len(typ.__args__) == 2 and typ.__args__[1] == ...)
-
-
-def _convert_types(typ: Any, value: Any) -> Any:
-  """Convert some structure into the given type. The structures must match."""
-  if typ in (Any, ...):
-    return value
-
-  if typ in (int, float, str, bool):
-    return typ(value)
-
-  if typ is np.ndarray:
-    assert isinstance(value, np.ndarray)
-    return value
-
-  if dataclasses.is_dataclass(typ):
-    kwargs = {}
-    for f in dataclasses.fields(typ):
-      # Only support Optional for dataclasses, as numpy can't serialize it
-      # directly (without pickle), and dataclasses are the only case where we
-      # can know the full set of values and types and therefore know the
-      # non-existence must mean None.
-      if isinstance(f.type, (types.UnionType, type(Optional[int]))):  # noqa: UP045
-        constructors = [t for t in f.type.__args__ if t is not types.NoneType]
-        if len(constructors) != 1:
-          raise TypeError("Optional works, Union with anything except None doesn't")
-        if f.name not in value:
-          kwargs[f.name] = None
-          continue
-        constructor = constructors[0]
-      else:
-        constructor = f.type
-
-      if f.name in value:
-        kwargs[f.name] = _convert_types(constructor, value[f.name])
-      elif _is_variable_length_container(constructor):
-        # Empty containers flatten to no keys at all.
-        kwargs[f.name] = _convert_types(constructor, {})
-      else:
-        raise ValueError(f"Missing value: {f.name}")
-    return typ(**kwargs)
-
-  base_type = getattr(typ, "__origin__", None)
-
-  if base_type is dict:
-    assert len(typ.__args__) == 2
-    key_type, value_type = typ.__args__
-    return {_convert_types(key_type, k): _convert_types(value_type, v) for k, v in value.items()}
-
-  if base_type is list:
-    assert len(typ.__args__) == 1
-    value_type = typ.__args__[0]
-    return [_convert_types(value_type, v) for _, v in sorted(value.items(), key=lambda x: int(x[0]))]
-
-  if base_type is tuple:
-    if len(typ.__args__) == 2 and typ.__args__[1] == ...:
-      # An arbitrary length tuple of a single type, eg: tuple[int, ...]
-      value_type = typ.__args__[0]
-      return tuple(_convert_types(value_type, v) for _, v in sorted(value.items(), key=lambda x: int(x[0])))
-    else:
-      # A fixed length tuple of arbitrary types, eg: tuple[int, str, float]
-      assert len(typ.__args__) == len(value)
-      return tuple(
-        _convert_types(t, v)
-        for t, (_, v) in zip(typ.__args__, sorted(value.items(), key=lambda x: int(x[0])), strict=False)
-      )
-
-  # This is probably unreachable with reasonable serializable inputs.
-  try:
-    return typ(value)
-  except TypeError as e:
-    raise TypeError(
-      "_convert_types expects the type argument to be a dataclass defined "
-      "with types that are valid constructors (eg tuple is fine, Tuple "
-      "isn't), and accept a numpy array as the sole argument."
-    ) from e
+def _checkpointer() -> ocp.Checkpointer:
+  return ocp.Checkpointer(
+    ocp.CompositeCheckpointHandler(params=ocp.PyTreeCheckpointHandler(), settings=ocp.JsonCheckpointHandler())
+  )
 
 
 def save_model(
-  output_path: pathlib.Path,
-  configs: TrainingConfig,
-  model_config: Any,
-  task_config: TaskConfig,
-  params: Params,
+  output_path: pathlib.Path, configs: TrainingConfig, task: Task, params: Params, *, overwrite: bool = False
 ) -> None:
-  """Save the model's settings and parameters; its graphs stay in their graph file."""
-  saved_model = MODELS[model_config.architecture].checkpoint(
-    model_config=model_config,
-    task_config=task_config,
-    description=configs.description,
-    license=configs.license,
-    params=params,
+  """Save the model's settings and parameters to the directory output_path (replaced with overwrite). Every process
+  takes part (the parameters are global arrays); the primary one writes."""
+  settings = SavedModelSettings(
+    model=configs.model, task=task, description=configs.description, license=configs.license
   )
+  logger.info(f"Saving the model to {output_path}")
+  with _checkpointer() as checkpointer:
+    checkpointer.save(
+      output_path.absolute(),
+      args=ocp.args.Composite(
+        params=ocp.args.PyTreeSave(params), settings=ocp.args.JsonSave(settings.model_dump(mode="json"))
+      ),
+      force=overwrite,
+    )
 
-  if jax.process_index() == 0:
-    logger.info(f"Saving the model to {output_path}")
-    with output_path.open("wb") as file:
-      file = typing.cast(typing.BinaryIO, file)
-      dump(file, saved_model)
-  sync_global_devices("save_model")
+
+def load_model(path: pathlib.Path) -> SavedModel:
+  """Load a saved model, its parameters as numpy arrays on the host, whatever devices it was trained on."""
+  path = path.absolute()
+  with _checkpointer() as checkpointer:
+    metadata = checkpointer.metadata(path).item_metadata["params"].tree
+    restore_args = jax.tree.map(lambda _: ocp.RestoreArgs(restore_type=np.ndarray), metadata)
+    restored = checkpointer.restore(
+      path,
+      args=ocp.args.Composite(
+        params=ocp.args.PyTreeRestore(restore_args=restore_args), settings=ocp.args.JsonRestore()
+      ),
+    )
+  return SavedModel(settings=SavedModelSettings.model_validate(restored["settings"]), params=restored["params"])

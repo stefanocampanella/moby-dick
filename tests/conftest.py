@@ -273,7 +273,7 @@ class TinyModel:
   lat: np.ndarray
   lon: np.ndarray
   task: object
-  model_config: object
+  settings: object
   mesh_data: "MeshData"
   batch_size: int
   batch: tuple[xr.Dataset, xr.Dataset, xr.Dataset]
@@ -291,8 +291,8 @@ class TinyModel:
     from mobydick.leviathan.model import Leviathan
 
     return Leviathan(
-      _model_config=self.model_config,
-      _task_config=self.task,
+      _settings=self.settings,
+      _task=self.task,
       _graphs=self.graphs(mask),
       _scan=scan,
       **options,
@@ -303,7 +303,8 @@ class TinyModel:
 def tiny_model() -> TinyModel:
   """Inputs `zos`, targets `zos`, forcings `2t` over a batch of 8, a loss mask with land at the northernmost row."""
   from mobydick.graphs import icosahedral
-  from mobydick.leviathan.model import ModelConfig, TaskConfig
+  from mobydick.leviathan.config import LeviathanConfig
+  from mobydick.task import Task
 
   lat, lon, batch_size = np.arange(-75.0, 90.0, 30.0), np.arange(0.0, 360.0, 45.0), 8
   rng = np.random.default_rng(0)
@@ -319,10 +320,10 @@ def tiny_model() -> TinyModel:
   return TinyModel(
     lat=lat,
     lon=lon,
-    task=TaskConfig(
+    task=Task(
       input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
     ),
-    model_config=ModelConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1),
+    settings=LeviathanConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1),
     mesh_data=icosahedral.get_multi_mesh_data(1),
     batch_size=batch_size,
     batch=(xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})),

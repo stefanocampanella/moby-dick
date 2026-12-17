@@ -12,7 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Validated settings of the Leviathan model (the `[model]` section of a training config)."""
+"""Validated settings of the Leviathan model (the `[model]` section of a training config), frozen: the model is built
+from them and saved with them."""
 
 from typing import Annotated, Literal
 
@@ -20,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
 
 class LeviathanConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
+  model_config = ConfigDict(extra="forbid", frozen=True)
 
   architecture: Literal["leviathan"] = Field(
     default="leviathan", description="The model to train, a key of mobydick.models.MODELS."

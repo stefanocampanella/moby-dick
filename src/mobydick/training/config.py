@@ -28,9 +28,10 @@ from pydantic import (
   model_validator,
 )
 
-from mobydick.data.config import GrainDatasetConfig, SourceConfig, StoreConfig, TaskConfig
+from mobydick.data.config import GrainDatasetConfig, SourceConfig, StoreConfig
 from mobydick.graphs.config import GraphFileConfig
 from mobydick.leviathan.config import LeviathanConfig
+from mobydick.task import Task
 
 
 class MaskConfig(BaseModel):
@@ -136,7 +137,7 @@ class TrainingConfig(BaseModel):
   mask: MaskConfig
   # One model today; with more, a union discriminated by `architecture` (pydantic rejects a one-member one).
   model: LeviathanConfig
-  task: TaskConfig
+  task: Task
   normalization: NormalizationConfig
   policy: PolicyConfig = Field(default_factory=PolicyConfig)
   grain_dataset: GrainDatasetConfig

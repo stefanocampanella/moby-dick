@@ -73,8 +73,6 @@ class MeshGraph:
   node_tags: np.ndarray | None = None
 
 
-# FIXME: mobydick.training.saved_model isn't able to deserialize a union with anything except None.
-#  However, it would be nice to have a way to store scalar mesh_size for backward compatibility with GraphCast for weather.
 @dataclasses.dataclass(frozen=True)
 class MeshData:
   """Data structure containing mesh graph and additional information."""
