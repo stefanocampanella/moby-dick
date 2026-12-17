@@ -17,7 +17,8 @@
 The dataset and its statistics are read from Icechunk repositories (a local path, or s3://bucket/prefix read
 anonymously) at a branch, tag or snapshot; the snapshots read are recorded in the attributes of the outputs.
 Time-dependent variables become anomaly z-scores with respect to a 365-day climatology and anomaly standard deviation,
-static variables are min-max normalized, missing values are filled with 0 and all variables are float32. Training
+static variables are min-max normalized (unless written as they are), missing values are filled with 0 and all
+variables are float32. Training
 reads these stores (mobydick.data.source.StandardizedAnomalySource), adding the batch dimension and relative time.
 """
 
@@ -36,7 +37,7 @@ import tensorstore
 import xarray as xr
 import xarray_tensorstore
 from dask.diagnostics import ProgressBar
-from zarr.codecs import BloscCodec, BytesCodec, ShardingCodec, TransposeCodec
+from zarr.codecs import BloscCodec, BytesCodec, ShardingCodec
 
 from mobydick.data.config import CompressorConfig, DownloadConfig, MaskDownloadConfig, TendencyStdConfig
 from mobydick.data.source import get_tensorstore_context
@@ -142,8 +143,9 @@ def _variable_masks(dataset: xr.Dataset, configs: DownloadConfig) -> dict[Hashab
 
 
 def _as_bool(mask: xr.DataArray) -> xr.DataArray:
-  """A mask as booleans, read into memory: non-zero values are True, missing ones (NaN) False."""
-  return mask.compute().fillna(0).astype(bool).drop_encoding()
+  """A mask as booleans, read into memory: True where positive (a sea fraction above 0, an integer mask of 1), False
+  elsewhere and where missing (NaN)."""
+  return (mask.compute() > 0).drop_encoding()
 
 
 def _check_finite(values: xr.DataArray, name: Hashable) -> xr.DataArray:
@@ -213,16 +215,20 @@ def standardize(
   - z = (x - climatology) / max(anomaly_std, floor), with the floor of `_anomaly_std_floor`; z = 0 where x equals the
     climatology within `equal_tolerance` float32 epsilons, whatever the anomaly_std (constant series).
   - Outside `reference_period`, if set, |z| is capped at its largest value inside it, per variable and level.
-  - Static variables, including `static_variables` (from their first timestep), are min-max normalized.
+  - Only `variables`, if set, are written. Static variables are min-max normalized, except `unnormalized` ones.
   - Values outside the variable's mask (`masks`) are 0; non-finite values elsewhere are an error.
   """
-  static = set(configs.static_variables)
-  if unknown := sorted(static - set(dataset.data_vars)):
-    raise ValueError(f"Static variables not in the dataset: {unknown}")
+  if configs.variables is not None:
+    if unknown := sorted(set(configs.variables) - set(dataset.data_vars)):
+      raise ValueError(f"Variables not in the dataset: {unknown}")
+    # Coordinates of dimensions no selected variable has (the bounds' bnds) would be dropped.
+    dataset = dataset[configs.variables].assign_coords(dataset.coords)
+  if not_static := sorted(name for name in configs.unnormalized if "time" in dataset[name].dims):
+    raise ValueError(f"Unnormalized variables must be static: {not_static}")
   missing = [
     name
     for name, values in dataset.data_vars.items()
-    if "time" in values.dims and name not in static and (name not in climatology or name not in anomaly_std)
+    if "time" in values.dims and (name not in climatology or name not in anomaly_std)
   ]
   if missing:
     raise ValueError(f"Time-dependent variables without climatology or anomaly_std: {missing}")
@@ -243,9 +249,9 @@ def standardize(
   standardized = {}
   for name, values in dataset.data_vars.items():
     inside = masks.get(name)
-    if "time" not in values.dims or name in static:
-      if "time" in values.dims:
-        values = values.isel(time=0, drop=True)
+    if name in configs.unnormalized:
+      result = values.astype(np.float32).chunk({})
+    elif "time" not in values.dims:
       # One chunk, as written (in memory after the normalization).
       result = _min_max(values, inside).chunk({})
     else:
@@ -267,29 +273,16 @@ def standardize(
       result = result.where(inside, 0.0)
     standardized[name] = _check_finite(result.astype(np.float32), name)
 
-  result = xr.Dataset(standardized, attrs=dataset.attrs).drop_encoding()
+  # The dataset's coordinates, bounds included (arithmetic with the statistics drops those that differ or are missing).
+  result = xr.Dataset(standardized, coords=dataset.coords, attrs=dataset.attrs).drop_encoding()
   result.attrs["history"] = (
     f"{dataset.attrs.get('history', '')}\n"
     "Standardized anomalies: z = (x - climatology) / max(anomaly_std, smallest positive anomaly_std), 0 where x equals "
-    f"the climatology within {configs.equal_tolerance:g} float32 epsilons; static variables min-max normalized; 0 "
+    f"the climatology within {configs.equal_tolerance:g} float32 epsilons; static variables min-max normalized"
+    f"{f' except {configs.unnormalized}' if configs.unnormalized else ''}; 0 "
     "outside the masks of the variables (moby-dick download)."
   ).strip()
   return result
-
-
-def _subchunk_transpose(variable: xr.Variable, configs: DownloadConfig) -> tuple[int, ...] | None:
-  """Order of a transpose codec applied before sharding, or None.
-
-  Writers fill shards in lexicographic order of their chunk grid: reversing the chunked dimensions yields the
-  colexicographic order. Chunks are single indices along those dimensions, so their contents are unchanged.
-  """
-  chunked = [axis for axis, dim in enumerate(variable.dims) if dim in _CHUNKED_DIMS]
-  if configs.subchunk_order == "lexicographic" or len(chunked) < 2:
-    return None
-  order = list(range(variable.ndim))
-  for axis, transposed in zip(chunked, reversed(chunked), strict=True):
-    order[axis] = transposed
-  return tuple(order)
 
 
 def _compressor(blosc: CompressorConfig, zarr_format: int) -> numcodecs.Blosc | BloscCodec:
@@ -304,25 +297,18 @@ def _compressor(blosc: CompressorConfig, zarr_format: int) -> numcodecs.Blosc | 
 
 
 def get_encoding(dataset: xr.Dataset, configs: DownloadConfig) -> dict[Hashable, dict]:
-  """One chunk per timestep and depth level, sharded along time in Zarr v3; static and coordinate arrays whole."""
-  compressor = _compressor(configs.compressor, configs.zarr_format)
+  """One chunk per timestep and depth level, sharded along time (Zarr v3); static and coordinate arrays whole."""
+  compressor = _compressor(configs.compressor, 3)
   encoding = {}
   for name, variable in dataset.variables.items():
     if name in dataset.coords or "time" not in variable.dims:
       encoding[name] = {"chunks": variable.shape, "compressors": compressor}
       continue
-    chunks = tuple(1 if dim in _CHUNKED_DIMS else size for dim, size in variable.sizes.items())
-    if configs.zarr_format == 2:
-      encoding[name] = {"chunks": chunks, "compressors": compressor}
-      continue
-    # Shards are the Dask chunks (_write_chunks). The sharding codec is explicit to put the transpose codec, if any,
-    # before it.
-    order = _subchunk_transpose(variable, configs)
+    # Shards are the Dask chunks (_write_chunks). The sharding codec is explicit, with the chunks it holds.
     encoding[name] = {
       "chunks": variable.data.chunksize,
-      "filters": [] if order is None else [TransposeCodec(order=order)],
       "serializer": ShardingCodec(
-        chunk_shape=chunks if order is None else tuple(chunks[axis] for axis in order),
+        chunk_shape=tuple(1 if dim in _CHUNKED_DIMS else size for dim, size in variable.sizes.items()),
         codecs=[BytesCodec(), compressor],
       ),
       "compressors": None,
@@ -344,15 +330,14 @@ def write(
     mode="w" if overwrite else "w-",
     compute=False,
     encoding=get_encoding(standardized, configs),
-    zarr_format=configs.zarr_format,
+    zarr_format=3,
     consolidated=True,
   )
-  driver = "zarr3" if configs.zarr_format == 3 else "zarr"
   names = list(standardized.data_vars)
   targets = [
     tensorstore.open(
       {
-        "driver": driver,
+        "driver": "zarr3",
         "kvstore": {"driver": "file", "path": str(output_path / str(name))},
       },
       context=context,
@@ -392,13 +377,12 @@ def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dat
   """Return the standard deviation of the one-step differences of the time-dependent variables (lazily).
 
   The mean of the differences is taken as zero: it is (x_N - x_1) / (N - 1), a telescopic sum, negligible for long
-  series. For `zero_inflated` variables (e.g. sea ice, whose differences are mostly zero) only the non-zero differences
-  count. Constant series have 0 (training excludes them from the loss). Squares are accumulated in float64; the result
+  series. Constant series have 0 (training excludes them from the loss). Squares are accumulated in float64; the result
   is float32, without the time dimension.
   """
   time_dependent = [name for name, values in standardized.data_vars.items() if "time" in values.dims]
   names = time_dependent if configs.variables is None else configs.variables
-  unknown = [name for name in [*names, *configs.zero_inflated] if name not in time_dependent]
+  unknown = [name for name in names if name not in time_dependent]
   if unknown:
     raise ValueError(f"Not time-dependent variables of the dataset: {unknown}")
   result = {}
@@ -407,18 +391,12 @@ def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dat
     values = standardized[name]
     values = values.chunk({"time": configs.time_chunk, **({"depth": 1} if "depth" in values.dims else {})})
     diffs = values.astype(np.float64).diff("time")
-    squares = diffs * diffs
-    if name in configs.zero_inflated:
-      count = (diffs != 0).sum("time")
-      variance = squares.sum("time") / count.where(count > 0, 1)
-    else:
-      variance = squares.mean("time")
+    variance = (diffs * diffs).mean("time")
     result[name] = xr.ufuncs.sqrt(variance).astype(np.float32).assign_attrs(standardized[name].attrs)
   dataset = xr.Dataset(result, attrs=standardized.attrs).drop_encoding()
-  zero_inflated = [name for name in names if name in configs.zero_inflated]
   dataset.attrs["history"] = (
-    f"{standardized.attrs.get('history', '')}\nStandard deviation of the one-step differences, assuming zero mean"
-    f"{f', of the non-zero ones for {zero_inflated}' if zero_inflated else ''} (moby-dick compute-tendency-std)."
+    f"{standardized.attrs.get('history', '')}\nStandard deviation of the one-step differences, assuming zero mean "
+    "(moby-dick compute-tendency-std)."
   ).strip()
   dataset.attrs.update(configs.attrs)
   return dataset

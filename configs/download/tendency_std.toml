@@ -6,9 +6,7 @@
 # predicted by the model. One chunk per depth level, Blosc lz4.
 # All time-dependent variables of the store; list them to compute only some:
 # variables = ["zos", "thetao"]
-# Variables whose differences are mostly zero (sea ice): only the non-zero ones count. Constant series have 0, and
-# training excludes them from the loss.
-zero_inflated = ["siconc", "sithick", "usi", "vsi"]
+# Constant series have 0, and training excludes them from the loss.
 zarr_format = 2
 # Dask chunks of 256 timesteps of one depth level (about 1 GB each); each Dask thread holds a few of them.
 time_chunk = 256

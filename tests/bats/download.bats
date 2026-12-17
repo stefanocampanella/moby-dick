@@ -31,10 +31,10 @@ setup() {
 
 @test "the standardized anomalies: moby-dick download with every argument forwarded" {
     run "${REPO}/scripts/download.sh" s3://bucket/dataset /local/statistics out \
-        --config configs/download/zarr_v2.toml --dataset-ref v2.0 --overwrite
+        --config configs/download/zarr_v3_lexi.toml --dataset-ref v2.0 --overwrite
     assert_success
     assert_equal "$(calls)" "apptainer exec ${IMAGE} python -m mobydick download s3://bucket/dataset /local/statistics \
-out --config configs/download/zarr_v2.toml --dataset-ref v2.0 --overwrite"
+out --config configs/download/zarr_v3_lexi.toml --dataset-ref v2.0 --overwrite"
 }
 
 @test "--mask runs download-mask with two positional arguments" {

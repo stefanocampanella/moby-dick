@@ -39,7 +39,7 @@ from mobydick.training.saved_model import load_model
 REPOSITORY = pathlib.Path(__file__).parents[1]
 PRODUCTION_CONFIG = REPOSITORY / "configs" / "training" / "production_run.toml"
 TRAINING_STEPS = 4
-INPUT_VARIABLES = '["thetao", "zos", "deptho", "glorys_mask", "lsm", "year_progress_sin", "year_progress_cos"]'
+INPUT_VARIABLES = '["thetao", "zos", "deptho", "seafrac", "lsm", "year_progress_sin", "year_progress_cos"]'
 
 # Runs moby-dick train in a fresh process: jax.distributed with one process on localhost, then the CLI (its own call
 # to jax.distributed.initialize, which needs a cluster to detect, is skipped), through the moby-dick group.

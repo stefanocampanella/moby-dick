@@ -350,6 +350,17 @@ def dataset_to_stacked(
   return xarray.DataArray(data=xarray.Variable.concat(data_vars, dim="channels"), coords=coords)
 
 
+def stacked_channels(
+  template_dataset: xarray.Dataset, preserved_dims: tuple[str, ...] = ("batch", "lat", "lon")
+) -> dict[str, int]:
+  """Channels of each variable in the stacked layout of dataset_to_stacked: the product of the sizes of its dimensions
+  other than preserved_dims (e.g. one per depth level and time step)."""
+  return {
+    str(name): int(np.prod([size for dim, size in variable.sizes.items() if dim not in preserved_dims], dtype=np.int64))
+    for name, variable in template_dataset.items()
+  }
+
+
 def stacked_to_dataset(
   stacked_array: xarray.Variable,
   template_dataset: xarray.Dataset,

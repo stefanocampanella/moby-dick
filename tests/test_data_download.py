@@ -35,10 +35,8 @@ from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStd
 from mobydick.data.source import get_tensorstore_context
 from mobydick.geometry.grid import get_grid
 
-V2 = {"zarr_format": 2}
-V3_LEXI = {"zarr_format": 3, "time_shard": 4, "depth_time_shard": 2}
-V3_COLEXI = {**V3_LEXI, "subchunk_order": "colexicographic"}
-FORMATS = pytest.mark.parametrize("settings", [V2, V3_LEXI, V3_COLEXI], ids=["v2", "v3_lexi", "v3_colexi"])
+# Shards smaller than the synthetic record, so that it spans several.
+SMALL_SHARDS = {"time_shard": 4, "depth_time_shard": 2}
 
 
 @pytest.fixture
@@ -149,10 +147,12 @@ class TestInputs:
       download.read_session("gs://bucket/prefix")
 
 
-def test_open_input_keeps_masks_undecoded(opened_inputs, inputs):
-  """Inputs are read undecoded (masks stay int8), with time decoded."""
+def test_open_input_keeps_values_undecoded(opened_inputs, inputs):
+  """Inputs are read undecoded (the sea fraction stays float32, NaN fills stay NaN), with time decoded and the cell
+  bounds as coordinates."""
   dataset, _, _ = opened_inputs
-  assert dataset["glorys_mask"].dtype == np.int8
+  assert dataset["seafrac"].dtype == np.float32
+  assert {"lat_bnds", "lon_bnds", "depth_bnds"} <= set(dataset.coords)
   assert np.issubdtype(dataset["time"].dtype, np.datetime64)
   np.testing.assert_array_equal(dataset["thetao"].values, inputs[0]["thetao"].values)
 
@@ -171,7 +171,7 @@ class TestStandardize:
 
   def test_zero_outside_the_masks(self, standardized, inputs, special_points):
     """Values outside a variable's mask are 0: land below the surface, the land column."""
-    land = ~inputs[0]["glorys_mask"].astype(bool)
+    land = inputs[0]["seafrac"] == 0
     assert (standardized["thetao"].where(land) == 0).sum() == land.sum() * standardized.sizes["time"]
     lat, lon = special_points["land_column"]
     assert (standardized["zos"].isel(lat=lat, lon=lon) == 0).all()
@@ -202,10 +202,29 @@ class TestStandardize:
     assert download.standardize(shifted, climatology, anomaly_std, loose).compute()["zos"][(day, *point)] != 0
 
   def test_static_variables(self, standardized, inputs):
-    """Time-dependent but constant in fact: the first timestep, min-max normalized."""
-    assert standardized["lsm"].dims == ("lat", "lon")
-    lsm = inputs[0]["lsm"].isel(time=0)
+    """Static fields are min-max normalized, except the unnormalized ones (the sea fraction, cell areas and sea
+    volumes, used as weights), which keep their values, partial cells included."""
+    lsm = inputs[0]["lsm"]
     np.testing.assert_allclose(standardized["lsm"], (lsm - lsm.min()) / (lsm.max() - lsm.min()), rtol=1e-6)
+    for name in ("seafrac", "areacello", "volcello"):
+      assert standardized[name].dtype == np.float32
+      np.testing.assert_allclose(standardized[name], inputs[0][name], rtol=1e-6, err_msg=name)
+    assert standardized["seafrac"][0, 1, 1] == np.float32(0.4)
+
+  def test_variables_and_bounds(self, standardized, opened_inputs):
+    """Only the selected variables are written (siconc, which has no statistics, is left out), with the cell bounds
+    of the dataset as coordinates."""
+    assert "siconc" not in standardized
+    for name in ("lat_bnds", "lon_bnds", "depth_bnds"):
+      np.testing.assert_array_equal(standardized[name].values, opened_inputs[0][name].values)
+    with pytest.raises(ValueError, match="siconc"):
+      download.standardize(*opened_inputs, DownloadConfig(masks={"seafrac": ["thetao", "zos", "deptho"]}))
+
+  def test_unnormalized_variables_are_static(self, opened_inputs, download_settings):
+    """Only static variables can be written as they are: a time-dependent one needs its z-scores."""
+    configs = DownloadConfig.model_validate({**download_settings, "unnormalized": ["zos"]})
+    with pytest.raises(ValueError, match="must be static"):
+      download.standardize(*opened_inputs, configs)
 
   def test_non_finite_values_inside_masks_fail(self, opened_inputs, download_settings):
     """Missing values inside a mask (or without a mask) are an error."""
@@ -217,7 +236,7 @@ class TestStandardize:
       download.standardize(broken, climatology, anomaly_std, configs).compute()
     # Without masks, the missing values of the land points fail too.
     with pytest.raises(ValueError, match="non-finite"):
-      unmasked = DownloadConfig(static_variables=["lsm"])
+      unmasked = DownloadConfig(variables=["thetao", "zos"])
       download.standardize(dataset, climatology, anomaly_std, unmasked).compute()
 
   def test_reference_period_caps_z_outside(self, opened_inputs, download_settings):
@@ -236,13 +255,13 @@ class TestStandardize:
   @pytest.mark.parametrize(
     "settings",
     [
-      {"masks": {"missing_mask": ["zos"]}, "static_variables": ["lsm"]},
-      {"masks": {"glorys_mask": ["missing"]}, "static_variables": ["lsm"]},
-      {"static_variables": ["lsm", "missing"]},
+      {"variables": ["zos", "missing_mask"], "masks": {"missing_mask": ["zos"]}},
+      {"variables": ["zos", "seafrac", "missing"], "masks": {"seafrac": ["missing"]}},
+      {"variables": ["zos", "missing"]},
     ],
   )
   def test_unknown_variables(self, opened_inputs, settings):
-    """Masks, masked variables and static variables must exist in the dataset."""
+    """Variables, masks and masked variables must exist in the dataset."""
     with pytest.raises(ValueError, match="missing"):
       download.standardize(*opened_inputs, DownloadConfig.model_validate(settings))
 
@@ -254,76 +273,46 @@ class TestStandardize:
         dataset, climatology.drop_vars("zos"), anomaly_std, DownloadConfig.model_validate(download_settings)
       )
 
-  @pytest.mark.parametrize(("settings", "thetao", "zos"), [(V2, 8, 15), (V3_LEXI, 2, 4)], ids=["default", "v3_lexi"])
+  @pytest.mark.parametrize(("settings", "thetao", "zos"), [({}, 8, 15), (SMALL_SHARDS, 2, 4)], ids=["default", "small"])
   def test_chunks_by_shard(self, opened_inputs, download_settings, settings, thetao, zos):
     """Dask chunks are shards (whole along dimensions other than time), so that each shard is written once."""
     configs = DownloadConfig.model_validate({**download_settings, **settings})
     standardized = download.standardize(*opened_inputs, configs)
     assert standardized["thetao"].data.chunksize == (thetao, 3, 4, 5)
     assert standardized["zos"].data.chunksize == (zos, 4, 5)
-    assert standardized["glorys_mask"].data.chunksize == (3, 4, 5)
+    assert standardized["seafrac"].data.chunksize == (3, 4, 5)
 
 
-@pytest.mark.parametrize(
-  ("dims", "order", "expected"),
-  [
-    (("time", "depth", "lat", "lon"), "colexicographic", (1, 0, 2, 3)),
-    (("time", "depth", "lat", "lon"), "lexicographic", None),
-    (("time", "lat", "lon"), "colexicographic", None),
-  ],
-)
-def test_subchunk_transpose(dims, order, expected):
-  """The transpose codec order reverses time and depth, for colexicographic shards only."""
-  variable = xr.Variable(dims, np.zeros((1,) * len(dims)))
-  configs = DownloadConfig(zarr_format=3, subchunk_order=order)
-  assert download._subchunk_transpose(variable, configs) == expected
-
-
-@FORMATS
-def test_write(opened_inputs, reference, output_path, download_settings, settings):
+def test_write(opened_inputs, reference, output_path, download_settings):
   """Written stores read back equal to the reference, with zarr-python and with TensorStore."""
-  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **settings}))
+  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **SMALL_SHARDS}))
   _assert_equal_to_reference(xr.open_zarr(output_path, consolidated=True).load(), reference)
   written = xarray_tensorstore.open_zarr(str(output_path), consolidated=True)
   _assert_equal_to_reference(xarray_tensorstore.read(written).compute(), reference)
 
 
-def test_write_v2_layout(opened_inputs, output_path, download_settings):
-  """Zarr v2: one chunk per timestep and level, whole static arrays, Blosc lz4."""
-  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **V2}))
-  metadata = json.loads((output_path / ".zmetadata").read_text())["metadata"]
-  thetao, zos, mask = (metadata[f"{name}/.zarray"] for name in ("thetao", "zos", "glorys_mask"))
-  assert thetao["chunks"] == [1, 1, 4, 5]
-  assert zos["chunks"] == [1, 4, 5]
-  assert mask["chunks"] == [3, 4, 5]
-  assert metadata["lsm/.zarray"]["chunks"] == [4, 5]
-  assert thetao["compressor"] == {"id": "blosc", "cname": "lz4", "clevel": 1, "shuffle": 1, "blocksize": 0}
-
-
-@pytest.mark.parametrize(("settings", "filters"), [(V3_LEXI, []), (V3_COLEXI, ["transpose"])], ids=["lexi", "colexi"])
-def test_write_v3_layout(opened_inputs, output_path, download_settings, settings, filters):
-  """Zarr v3: shards of timesteps holding one chunk per timestep and level; transpose codec if colexicographic.
+def test_write_layout(opened_inputs, output_path, download_settings):
+  """Zarr v3: shards of timesteps holding one chunk per timestep and level, Blosc inside the shards; static arrays and
+  coordinates (bounds included) whole.
 
   Shards hold every level although the inputs have one chunk per day and level (shards follow the Dask chunks, which
   followed the input chunks when the inputs were opened with Dask)."""
-  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **settings}))
+  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **SMALL_SHARDS}))
   metadata = json.loads((output_path / "zarr.json").read_text())["consolidated_metadata"]["metadata"]
   thetao, zos = metadata["thetao"], metadata["zos"]
   assert thetao["chunk_grid"]["configuration"]["chunk_shape"] == [2, 3, 4, 5]
   assert zos["chunk_grid"]["configuration"]["chunk_shape"] == [4, 4, 5]
-  assert [codec["name"] for codec in thetao["codecs"]] == [*filters, "sharding_indexed"]
+  assert [codec["name"] for codec in thetao["codecs"]] == ["sharding_indexed"]
   sharding = thetao["codecs"][-1]["configuration"]
-  # Chunks are single timesteps and levels: the transposed chunk shape is the same.
   assert sharding["chunk_shape"] == [1, 1, 4, 5]
   assert [codec["name"] for codec in sharding["codecs"]] == ["bytes", "blosc"]
-  if filters:
-    assert thetao["codecs"][0]["configuration"]["order"] == [1, 0, 2, 3]
+  for name, shape in (("lsm", [4, 5]), ("volcello", [3, 4, 5]), ("depth_bnds", [3, 2])):
+    assert metadata[name]["chunk_grid"]["configuration"]["chunk_shape"] == shape, name
 
 
-@pytest.mark.parametrize("settings", [V3_LEXI, V3_COLEXI], ids=["lexi", "colexi"])
-def test_write_v3_shard_order(opened_inputs, output_path, download_settings, settings):
-  """Chunks are stored in the order of the shard index: by time, then depth, or (transposed) by depth, then time."""
-  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **settings}))
+def test_write_shard_order(opened_inputs, output_path, download_settings):
+  """Chunks are stored in the order of the shard index: by time, then depth."""
+  _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **SMALL_SHARDS}))
   shard = (output_path / "thetao" / "c" / "0" / "0" / "0" / "0").read_bytes()
   # The index is at the end of the shard: (offset, nbytes) per chunk, then a crc32c checksum.
   num_chunks = 2 * 3
@@ -346,10 +335,9 @@ class TestCli:
   def _run(input_paths, output_path, *options):
     return CliRunner().invoke(commands.download, [*input_paths, str(output_path), "--log-level", "warning", *options])
 
-  @FORMATS
-  def test_download(self, input_paths, output_path, reference, download_settings, write_config, settings):
-    """moby-dick download writes the reference, for each format."""
-    config_path = write_config({**download_settings, **settings})
+  def test_download(self, input_paths, output_path, reference, download_settings, write_config):
+    """moby-dick download writes the reference."""
+    config_path = write_config({**download_settings, **SMALL_SHARDS})
     result = self._run(input_paths, output_path, "--config", str(config_path))
     assert result.exit_code == 0, result.output
     written = xarray_tensorstore.open_zarr(str(output_path), consolidated=True)
@@ -394,7 +382,7 @@ class TestCli:
 
   def test_download_without_masks_fails_on_missing_values(self, input_paths, output_path, write_config):
     """Without masks, the missing land values fail the download."""
-    result = self._run(input_paths, output_path, "--config", str(write_config({"static_variables": ["lsm"]})))
+    result = self._run(input_paths, output_path, "--config", str(write_config({"variables": ["thetao", "zos"]})))
     assert result.exit_code != 0
     assert "non-finite" in str(result.exception)
 
@@ -410,10 +398,10 @@ class TestCli:
   def test_invalid_config(self, input_paths, output_path, tmp_path):
     """Invalid settings fail before anything is written."""
     config_path = tmp_path / "configs.toml"
-    config_path.write_text('subchunk_order = "colexicographic"\n')
+    config_path.write_text('variables = ["zos"]\nunnormalized = ["lsm"]\n')
     result = self._run(input_paths, output_path, "--config", str(config_path))
     assert result.exit_code != 0
-    assert "requires zarr_format = 3" in result.output
+    assert "must be among the variables" in result.output
     assert not output_path.exists()
 
 
@@ -425,7 +413,7 @@ class TestMask:
     assert mask.dtype == bool
     assert mask.dims == ("lat", "lon")
     assert "depth" not in mask.coords
-    expected = inputs[0]["glorys_mask"].isel(depth=level).values.astype(bool)
+    expected = inputs[0]["seafrac"].isel(depth=level).values > 0
     np.testing.assert_array_equal(mask.values, expected)
     np.testing.assert_array_equal(mask["lat"].values, inputs[0]["lat"].values)
 
@@ -459,8 +447,8 @@ class TestMask:
     """A float sea fraction with a NaN fill (as ARCO-OCEAN v2's seafrac) gives a boolean mask of its positive points:
     the fill of the source must not become the fill of the boolean store, which would read every True as missing, and
     NaN (here on land) is not sea, although NaN casts to True."""
-    sea = inputs[0]["glorys_mask"].astype(bool)
-    seafrac = xr.where(sea, np.float32(0.5), np.float32(np.nan)).astype(np.float32)
+    sea = inputs[0]["seafrac"] > 0
+    seafrac = xr.where(sea, inputs[0]["seafrac"], np.float32(np.nan)).astype(np.float32)
     dataset = xr.Dataset({"seafrac": seafrac})
     dataset["seafrac"].encoding["_FillValue"] = np.float32(np.nan)
     write_repository(tmp_path / "dataset", {None: dataset})
@@ -472,7 +460,7 @@ class TestMask:
     assert result.exit_code == 0, result.output
     mask = xr.open_dataarray(output, engine="zarr").load()
     assert mask.dtype == bool
-    np.testing.assert_array_equal(mask.values, inputs[0]["glorys_mask"].isel(depth=0).values.astype(bool))
+    np.testing.assert_array_equal(mask.values, inputs[0]["seafrac"].isel(depth=0).values > 0)
 
   def test_cli_requires_overwrite(self, input_paths, tmp_path):
     """The mask CLI refuses to replace an existing store without --overwrite."""
@@ -492,18 +480,14 @@ class TestMask:
     result = CliRunner().invoke(commands.download_mask, [input_paths[0], str(output), "--config", str(config_path)])
     assert result.exit_code == 0, result.output
     mask = xr.open_dataarray(output, engine="zarr").load()
-    np.testing.assert_array_equal(mask.values, inputs[0]["glorys_mask"].isel(depth=1).values.astype(bool))
+    np.testing.assert_array_equal(mask.values, inputs[0]["seafrac"].isel(depth=1).values > 0)
 
 
 class TestTendencyStd:
   @staticmethod
-  def _expected(values: np.ndarray, zero_inflated: bool = False) -> np.ndarray:
+  def _expected(values: np.ndarray) -> np.ndarray:
     diffs = np.diff(values.astype(np.float64), axis=0)
-    squares = diffs * diffs
-    if zero_inflated:
-      count = (diffs != 0).sum(axis=0)
-      return np.sqrt(squares.sum(axis=0) / np.maximum(count, 1)).astype(np.float32)
-    return np.sqrt(np.mean(squares, axis=0)).astype(np.float32)
+    return np.sqrt(np.mean(diffs * diffs, axis=0)).astype(np.float32)
 
   @pytest.fixture
   def standardized(self, standardized_path) -> xr.Dataset:
@@ -520,21 +504,6 @@ class TestTendencyStd:
       np.testing.assert_allclose(values.values, self._expected(source), rtol=1e-6, err_msg=name)
     # Below the first level, the land point is 0 in the store at all times: constant, 0 here.
     assert result["thetao"].isel(depth=1, lat=0, lon=0) == 0
-
-  def test_zero_inflated(self):
-    """Only the non-zero differences count; a series that never changes has 0."""
-    values = np.zeros((10, 2, 1), dtype=np.float32)
-    values[4:6, 0, 0] = [0.5, 2.0]
-    store = xr.Dataset({"siconc": (("time", "lat", "lon"), values)}, coords={"time": np.arange(10)})
-    configs = TendencyStdConfig(zero_inflated=["siconc"])
-    result = download.tendency_std(store, configs).compute()["siconc"].values
-    diffs = np.array([0.5, 1.5, -2.0])
-    np.testing.assert_allclose(result[0, 0], np.sqrt(np.mean(diffs**2)), rtol=1e-6)
-    assert result[1, 0] == 0
-    plain = download.tendency_std(store, TendencyStdConfig()).compute()["siconc"].values
-    np.testing.assert_allclose(plain[0, 0], np.sqrt(np.sum(diffs**2) / 9), rtol=1e-6)
-    with pytest.raises(ValueError, match="sithick"):
-      download.tendency_std(store, TendencyStdConfig(zero_inflated=["sithick"]))
 
   def test_variables(self, standardized):
     """A subset of time-dependent variables can be computed; static ones are rejected."""
