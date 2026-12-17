@@ -100,20 +100,21 @@ def check_writable_paths(
       directory.mkdir(parents=True, exist_ok=True)
     sync_global_devices(f"empty_{directory}")
 
-  # The final model is written to the directory output_path. Its parent directory is created if missing. With
-  # overwrite, an existing output_path must be a saved model, which is replaced, and writable, otherwise the parent
-  # directory must be; without overwrite, it must not exist.
+  # The final model is written to the directory output_path, whose parent directory is created if missing. Without
+  # overwrite, output_path must not exist; with overwrite, an existing one must be a saved model, which Orbax deletes
+  # (every directory in it must be writable) before writing the new one in a temporary directory beside it, renamed
+  # when complete (the parent must be writable).
   ensure_directory_exists(output_path.parent)
-  if overwrite:
-    if output_path.exists():
-      if not is_saved_model(output_path):
-        raise FileExistsError(f"{output_path} exists and is not a saved model: it is not replaced.")
-      if not os.access(output_path, os.W_OK):
-        raise PermissionError(f"{output_path} is not writable.")
-    elif not os.access(output_path.parent, os.W_OK):
-      raise PermissionError(f"{output_path.parent} is not writable.")
-  elif output_path.exists():
-    raise FileExistsError(f"{output_path} already exists.")
+  if output_path.exists():
+    if not overwrite:
+      raise FileExistsError(f"{output_path} already exists.")
+    if not is_saved_model(output_path):
+      raise FileExistsError(f"{output_path} exists and is not a saved model: it is not replaced.")
+    for directory in (output_path, *(path for path in output_path.rglob("*") if path.is_dir())):
+      if not os.access(directory, os.W_OK | os.X_OK):
+        raise PermissionError(f"{directory} is not writable: the saved model {output_path} cannot be replaced.")
+  if not os.access(output_path.parent, os.W_OK | os.X_OK):
+    raise PermissionError(f"{output_path.parent} is not writable.")
 
   # Checkpoints are saved to and restored from checkpoint_dir, which must be readable and writable.
   ensure_directory_exists(checkpoint_dir)

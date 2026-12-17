@@ -2172,3 +2172,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   without a time dimension (no task field marks them); the model stacks every dimension but batch, lat and lon into
   channels, so a static field gives one channel (one per level for the 3D `glorys_mask`), a time-dependent input one
   per input time and level (checked: `thetao` × 2 times × 3 levels, the mask × 3 levels and `glorys_deptho` give 10).
+- 09:30, `/code-review xhigh` of #25 (behaviour differing from the base): with `--overwrite`, Orbax deletes the old
+  model's directory tree and renames a temporary directory written beside it, so it needs the parent and every
+  directory of the old model writable; the check before training looked only at the model directory (writing an
+  `.npz` in place needed no more), so a run could train for hours and fail to save. `check_writable_paths` now checks
+  them all.

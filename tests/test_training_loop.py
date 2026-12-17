@@ -15,6 +15,7 @@
 """Tests of the training command that run without GPUs: arguments, the restart step, the checkpoint settings and which
 checkpoints the manager keeps."""
 
+import os
 import pathlib
 
 import jax.numpy as jnp
@@ -71,6 +72,26 @@ def test_only_a_saved_model_is_replaced(tmp_path):
   check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
   with pytest.raises(FileExistsError, match="already exists"):
     check_writable_paths(model, train_dir, tensorboard_dir)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_a_saved_model_is_replaced_only_if_it_can_be_deleted(tmp_path):
+  """Orbax replaces a saved model by deleting its directory tree and renaming a temporary directory written beside it,
+  so the parent and every directory of the old model must be writable, checked before training: a writable model
+  directory alone would pass, train for hours and then fail to save."""
+  train_dir, tensorboard_dir = tmp_path / "train", tmp_path / "tb"
+  models = tmp_path / "models"
+  model = models / "model"
+  (model / "settings").mkdir(parents=True)
+  (model / "settings" / "metadata").write_text("{}")
+  for locked in (models, model / "settings"):
+    locked.chmod(0o555)
+    try:
+      with pytest.raises(PermissionError, match="not writable"):
+        check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
+    finally:
+      locked.chmod(0o755)
+  check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
 
 
 def _save(ckpt_mngr: ocp.CheckpointManager, step: int, valid_loss: float | None) -> None:
