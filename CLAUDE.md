@@ -164,7 +164,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (763 tests on 16 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (765 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -593,8 +593,15 @@ log) predicts GPU OOM before training starts.
 before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
 `connected_grid_nodes`, settings now gone; see "Graph files"). Grid nodes are the unmasked points (what
 `connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
-model ignores the decoder weights (for the planned interpolating decoder). Saved models (`CheckPoint`) hold settings
-and parameters only, no mesh or grid: loading one needs its graph file (the format is to be redesigned). Three
+model ignores the decoder weights (for the planned interpolating decoder). Saved models
+(`training/saved_model.py`, since 17 Dec 2026; before, an `.npz` of GraphCast's serialized `CheckPoint` dataclass,
+which cannot be loaded any more) are Orbax directories: the parameters (item `params`) and `SavedModelSettings` as
+JSON (item `settings`: the frozen `[model]` settings, the task with its levels resolved to depth positions,
+description, license), no mesh, grid or tendency_std: running one needs its graph file and tendency_std (decided).
+`load_model` restores the parameters as host numpy arrays whatever devices trained them. The model's settings are the
+pydantic `LeviathanConfig` (frozen), the task one frozen pydantic `mobydick.task.Task` (the `[task]` table; `levels`
+may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the task at the dataset's levels, which
+models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 `DeepTypedGraphNet`s (`gnn/deep_typed_graph_net.py`,
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
 (mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). Feature construction is in `leviathan/features.py`;
