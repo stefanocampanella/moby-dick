@@ -30,7 +30,6 @@ are recorded in the git history:
   src/mobydick/predictors/normalization.py
   src/mobydick/predictors/rollout.py
   src/mobydick/task.py
-  src/mobydick/training/saved_model.py
   src/mobydick/xarray_utils/xarray_jax.py
   src/mobydick/xarray_utils/xarray_tree.py
   tests/test_data_solar_radiation.py
@@ -38,7 +37,6 @@ are recorded in the git history:
   tests/test_graphs_connectivity.py
   tests/test_graphs_icosahedral.py
   tests/test_graphs_mesh.py
-  tests/test_training_saved_model.py
   tests/test_xarray_utils_xarray_jax.py
   tests/test_xarray_utils_xarray_tree.py
   notebooks/graphcast_demo.ipynb

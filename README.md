@@ -102,12 +102,16 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.nc` | the same for the icosahedral multi-mesh (experimental) |
 | `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.nc` | a hierarchy of ocean meshes (`[[levels]]`) in one graph file, with the graphs between levels |
 | `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph file (`configs/analysis/`) |
-| `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to `OUTPUT` |
+| `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to the directory `OUTPUT` |
 
 Paths of inputs in the TOML files (the dataset, tendency_std, graph files, the mask, the coastline, the bathymetry)
 are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
 `MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.nc`; absolute paths and URLs are used
 as they are. Paths given as arguments (settings files, outputs) are relative to the current directory.
+
+A saved model is an Orbax directory: the parameters (item `params`) and, as JSON (item `settings`), the settings of
+the model, the task at the depth levels it was trained on, its description and license
+(`mobydick.training.saved_model.load_model`). Running it also needs its graph file and tendency_std.
 
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
 reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
@@ -120,7 +124,7 @@ data under `/data` in the container (the data directory of the training configs)
 GPUs, Jülich Supercomputing Centre):
 
 ```bash
-sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model.npz train_dir
+sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_dir
 ```
 
 ## Repository layout

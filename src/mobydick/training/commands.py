@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 @click.argument(
   "output_path",
   required=True,
-  type=click.Path(path_type=pathlib.Path, dir_okay=False, writable=True, resolve_path=True),
+  type=click.Path(path_type=pathlib.Path, file_okay=False, writable=True, resolve_path=True),
 )
 @click.argument(
   "train_path",
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 )
 @click.option(
   "--overwrite/--no-overwrite",
-  help="Whether to overwrite the final checkpoint.",
+  help="Whether to replace an existing saved model (OUTPUT_PATH).",
   default=False,
   is_flag=True,
 )
@@ -82,7 +82,7 @@ def train(
   tensorboard_logdir: pathlib.Path | None = None,
   log_level: str = "info",
 ):
-  """Train the model of CONFIG_PATH, writing checkpoints to TRAIN_PATH and the final model to OUTPUT_PATH.
+  """Train the model of CONFIG_PATH, writing checkpoints to TRAIN_PATH and the final model to the directory OUTPUT_PATH.
 
   A run stopped by a preemption (SIGTERM) saves a checkpoint and exits with status 75: resume it with --continue.
   """

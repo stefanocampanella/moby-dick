@@ -34,8 +34,7 @@ from mobydick.data.commands import compute_tendency_std
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.graph_file import write_graph_file
-from mobydick.leviathan.model import CheckPoint
-from mobydick.training import saved_model
+from mobydick.training.saved_model import load_model
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
 PRODUCTION_CONFIG = REPOSITORY / "configs" / "training" / "production_run.toml"
@@ -111,7 +110,7 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   return {
     "configs": configs,
     "data": data,
-    "model": root / "model.ckpt",
+    "model": root / "model",
     "train": root / "train",
     "tensorboard": root / "tb",
   }
@@ -165,8 +164,9 @@ def test_train_and_continue(setup):
   steps = [int(step) for step in re.findall(r"Step (\d+) timings", log)]
   assert steps == list(range(TRAINING_STEPS // 2, TRAINING_STEPS))
 
-  with setup["model"].open("rb") as file:
-    model = saved_model.load(file, CheckPoint)
-  assert model.task_config.target_variables == ("thetao", "zos")
-  assert model.model_config.latent_size == 8
+  model = load_model(setup["model"])
+  assert model.settings.task.target_variables == ("thetao", "zos")
+  levels = model.settings.task.resolved_levels
+  assert levels == tuple(range(len(levels))) != ()  # The store's, resolved.
+  assert model.settings.model.latent_size == 8
   assert model.params

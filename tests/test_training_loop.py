@@ -15,19 +15,21 @@
 """Tests of the training command that run without GPUs: arguments, the restart step, the checkpoint settings and which
 checkpoints the manager keeps."""
 
+import os
 import pathlib
 
 import jax.numpy as jnp
 import orbax.checkpoint as ocp
 import pytest
+from pydantic import ValidationError
 
 from mobydick.config import read_configs
+from mobydick.leviathan.model import Leviathan
 from mobydick.models import MODELS
 from mobydick.training import checkpoints as orbax_utils
-from mobydick.training import predictor
 from mobydick.training.commands import train
 from mobydick.training.config import CheckpointConfig, TrainingConfig
-from mobydick.training.loop import first_step
+from mobydick.training.loop import check_writable_paths, first_step
 
 PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
 
@@ -39,16 +41,57 @@ def test_first_step():
   assert first_step(499) == 500
 
 
-def test_output_path_may_be_an_existing_file(tmp_path):
-  """The model is a file: an existing one is accepted by the argument (--overwrite decides later), a directory not."""
+def test_output_path_may_be_an_existing_directory(tmp_path):
+  """The model is a directory: an existing one is accepted by the argument (--overwrite decides later), a file not."""
   model = tmp_path / "model"
-  model.write_bytes(b"")
+  model.mkdir()
   train_dir = tmp_path / "train"
   train_dir.mkdir()
   context = train.make_context("train", [str(PRODUCTION_CONFIG), str(model), str(train_dir)])
   assert context.params["output_path"] == model
-  with pytest.raises(Exception, match="is a directory"):
-    train.make_context("train", [str(PRODUCTION_CONFIG), str(train_dir), str(train_dir)])
+  with pytest.raises(Exception, match="is a file"):
+    train.make_context("train", [str(PRODUCTION_CONFIG), str(PRODUCTION_CONFIG), str(train_dir)])
+
+
+def test_only_a_saved_model_is_replaced(tmp_path):
+  """With --overwrite, saving the model deletes the output directory and everything in it, so before training starts
+  an existing output must be a saved model, and the output must not be or contain the checkpoint or TensorBoard
+  directory: a mistyped argument would otherwise delete the checkpoints or other files after hours of training."""
+  train_dir, tensorboard_dir = tmp_path / "runs" / "train", tmp_path / "runs" / "tb"
+  for output in (tmp_path / "runs", train_dir, tensorboard_dir):
+    with pytest.raises(ValueError, match="must not be or contain"):
+      check_writable_paths(output, train_dir, tensorboard_dir, overwrite=True)
+  other = tmp_path / "results"
+  (other / "notes").mkdir(parents=True)
+  with pytest.raises(FileExistsError, match="not a saved model"):
+    check_writable_paths(other, train_dir, tensorboard_dir, overwrite=True)
+  assert (other / "notes").is_dir()
+  model = tmp_path / "model"
+  (model / "settings").mkdir(parents=True)
+  (model / "settings" / "metadata").write_text("{}")
+  check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
+  with pytest.raises(FileExistsError, match="already exists"):
+    check_writable_paths(model, train_dir, tensorboard_dir)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_a_saved_model_is_replaced_only_if_it_can_be_deleted(tmp_path):
+  """Orbax replaces a saved model by deleting its directory tree and renaming a temporary directory written beside it,
+  so the parent and every directory of the old model must be writable, checked before training: a writable model
+  directory alone would pass, train for hours and then fail to save."""
+  train_dir, tensorboard_dir = tmp_path / "train", tmp_path / "tb"
+  models = tmp_path / "models"
+  model = models / "model"
+  (model / "settings").mkdir(parents=True)
+  (model / "settings" / "metadata").write_text("{}")
+  for locked in (models, model / "settings"):
+    locked.chmod(0o555)
+    try:
+      with pytest.raises(PermissionError, match="not writable"):
+        check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
+    finally:
+      locked.chmod(0o755)
+  check_writable_paths(model, train_dir, tensorboard_dir, overwrite=True)
 
 
 def _save(ckpt_mngr: ocp.CheckpointManager, step: int, valid_loss: float | None) -> None:
@@ -102,13 +145,15 @@ def test_durations_must_parse_without_deprecated_units(section, key, duration):
 
 
 def test_the_model_comes_from_the_architecture_setting():
-  """`[model] architecture` selects the model in MODELS, whose frozen settings carry the name into the saved model;
+  """`[model] architecture` selects the model in MODELS, and the frozen settings carry the name into the saved model;
   configs without it train Leviathan, and an unknown name is rejected when the config is read, not after the data
   are loaded."""
   configs = read_configs(PRODUCTION_CONFIG)
-  model_config = predictor.get_model_config(TrainingConfig.model_validate(configs))
-  assert model_config.architecture == "leviathan"
-  assert isinstance(model_config, MODELS["leviathan"].model_config)
+  settings = TrainingConfig.model_validate(configs).model
+  assert settings.architecture == "leviathan"
+  assert MODELS[settings.architecture] is Leviathan
+  with pytest.raises(ValidationError, match="frozen"):
+    settings.latent_size = 1  # ty: ignore[invalid-assignment]
   del configs["model"]["architecture"]
   assert TrainingConfig.model_validate(configs).model.architecture == "leviathan"
   configs["model"]["architecture"] = "kraken"

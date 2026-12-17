@@ -44,12 +44,11 @@ from mobydick.training.predictor import (
   JAXLossAndDiagnostics,
   Params,
   get_graphs,
-  get_model_config,
   get_params,
   get_policy,
   get_predictor,
 )
-from mobydick.training.saved_model import save_model
+from mobydick.training.saved_model import is_saved_model, save_model
 from mobydick.training.tensorboard import TensorboardLogger
 from mobydick.xarray_utils import xarray_jax
 
@@ -79,10 +78,14 @@ def check_writable_paths(
   start_fresh: bool = False,
   overwrite: bool = False,
 ) -> None:
-  """Check that the model file, the checkpoint directory and the TensorBoard directory can be written.
+  """Check that the model directory, the checkpoint directory and the TensorBoard directory can be written.
 
   Creates missing directories, and empties the checkpoint directory if start_fresh.
   """
+  # Saving the model with overwrite deletes output_path and everything in it.
+  for directory in (checkpoint_dir, tensorboard_dir):
+    if directory is not None and output_path.resolve() in (directory.resolve(), *directory.resolve().parents):
+      raise ValueError(f"The model directory {output_path} must not be or contain {directory}.")
 
   def ensure_directory_exists(directory: pathlib.Path):
     if jax.process_index() == 0 and not directory.exists():
@@ -97,17 +100,21 @@ def check_writable_paths(
       directory.mkdir(parents=True, exist_ok=True)
     sync_global_devices(f"empty_{directory}")
 
-  # The final model is written to output_path. Its parent directory is created if missing. With overwrite, an
-  # existing file must be writable, otherwise the parent directory must be; without overwrite, it must not exist.
+  # The final model is written to the directory output_path, whose parent directory is created if missing. Without
+  # overwrite, output_path must not exist; with overwrite, an existing one must be a saved model, which Orbax deletes
+  # (every directory in it must be writable) before writing the new one in a temporary directory beside it, renamed
+  # when complete (the parent must be writable).
   ensure_directory_exists(output_path.parent)
-  if overwrite:
-    if output_path.exists():
-      if not os.access(output_path, os.W_OK):
-        raise PermissionError(f"{output_path} is not writable.")
-    elif not os.access(output_path.parent, os.W_OK):
-      raise PermissionError(f"{output_path.parent} is not writable.")
-  elif output_path.exists():
-    raise FileExistsError(f"{output_path} already exists.")
+  if output_path.exists():
+    if not overwrite:
+      raise FileExistsError(f"{output_path} already exists.")
+    if not is_saved_model(output_path):
+      raise FileExistsError(f"{output_path} exists and is not a saved model: it is not replaced.")
+    for directory in (output_path, *(path for path in output_path.rglob("*") if path.is_dir())):
+      if not os.access(directory, os.W_OK | os.X_OK):
+        raise PermissionError(f"{directory} is not writable: the saved model {output_path} cannot be replaced.")
+  if not os.access(output_path.parent, os.W_OK | os.X_OK):
+    raise PermissionError(f"{output_path.parent} is not writable.")
 
   # Checkpoints are saved to and restored from checkpoint_dir, which must be readable and writable.
   ensure_directory_exists(checkpoint_dir)
@@ -160,12 +167,11 @@ def run(
     overwrite=overwrite,
   )
 
-  model_config = get_model_config(configs)
   graphs = get_graphs(configs)
   grid = graphs.grid
   dataset = stores.get_dataset(configs.dataset, configs.task.levels)
   check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
-  task_config = pipeline.get_task_config(configs.task, dataset)
+  task = configs.task.resolve(dataset.level.values)
   tendency_std = stores.get_tendency_std(configs.tendency_std, configs.task.levels)
   # Per target variable and level: grid points decoded from the mesh whose series is not constant (tendency_std > 0).
   decoded = graphs.decoded_grid_mask()
@@ -174,8 +180,8 @@ def run(
       f"{undecoded} grid nodes are too far from the mesh to be decoded: they are left out of the loss and predicted as "
       "their input"
     )
-  loss_masks = get_loss_masks(tendency_std, grid, task_config.target_variables, decoded)
-  if outside := points_outside_the_grid_mask(tendency_std, grid, task_config.target_variables):
+  loss_masks = get_loss_masks(tendency_std, grid, task.target_variables, decoded)
+  if outside := points_outside_the_grid_mask(tendency_std, grid, task.target_variables):
     logger.warning(
       f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
       "predicted nor in the loss. Was the graph file made with the mask of the dataset?"
@@ -188,8 +194,7 @@ def run(
     tendency_std, loss_masks = static_data
     predictor = get_predictor(
       configs=configs,
-      model_config=model_config,
-      task_config=task_config,
+      task=task,
       graphs=graphs,
       mean_by_level=None,
       stddev_by_level=None,
@@ -395,7 +400,7 @@ def run(
   save_model(
     output_path=output_path,
     configs=configs,
-    model_config=model_config,
-    task_config=task_config,
+    task=task,
     params=restored["params"],
+    overwrite=overwrite,
   )

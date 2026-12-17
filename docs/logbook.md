@@ -2143,3 +2143,37 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   destination, `/data` by default); `mesh_study.sh` and the JUBE benchmarks rewrite `geometry/...` paths
   (`summarize.py` also reads the configs of earlier results). Paths given as arguments stay relative to the current
   directory.
+
+## 2026-12-17 07:05: pydantic task and model settings, saved models as Orbax directories
+
+- Second follow-up of the subpackages PR, as planned with the maintainer. Maintainer's decisions (17 Dec 2026): the
+  saved model holds the settings and the parameters only, as before: neither a fingerprint or copy of the graph file
+  nor tendency_std (running a model needs both, from their files).
+- Settings: one frozen pydantic `mobydick.task.Task` (the `[task]` table, with `Levels`, `LevelSlice` and `Duration`
+  moved from `data.config`) replaces the pydantic `data.config.TaskConfig` and the dataclass `task.TaskConfig`;
+  `Task.resolve(positions)` gives the task at the dataset's levels (was `pipeline.get_task_config`), and
+  `resolved_levels` refuses a selection ("all", a slice), whose `len` Leviathan would otherwise have taken as the
+  number of levels. Leviathan is built from the frozen `LeviathanConfig` (`_settings`, `_task`); the dataclass
+  `ModelConfig`, `get_model_config`, `CheckPoint`, `models.ModelSpec` and the unused `DEFAULT_TASK` and variable lists
+  are gone (`MODELS` maps names to predictor classes). A package's `config.py` may import `mobydick.task`.
+- Saved models: an Orbax directory (`training/saved_model.py`), item `params` (PyTree) and item `settings` (JSON,
+  `SavedModelSettings`: model settings, resolved task, description, license, unknown keys refused). Every process takes
+  part in the save (global arrays); `load_model` restores host numpy arrays. GraphCast's npz serialization (`dump`,
+  `load`, `_convert_types`) is removed, with no reader for the old files; `saved_model.py` and its test leave
+  `NOTICE`. The `train` command's OUTPUT is now a directory (the end-to-end test caught `dir_okay=False` refusing an
+  existing model with `--overwrite`). Checked with Orbax 0.12.9 (laptop), 0.12.4 (the image) and 0.11.30 (the
+  minimum in `pyproject.toml`).
+- Review (`/code-review high`): with `--overwrite`, Orbax deletes the output directory and everything in it, so a
+  mistyped OUTPUT (the checkpoint directory, or a folder containing it) would have been wiped after training. Before
+  training, `check_writable_paths` now refuses an output that is or contains the checkpoint or TensorBoard directory,
+  and replaces only an existing saved model (`saved_model.is_saved_model`).
+- 08:40, maintainer's review of #25: the comment on inputs, forcings and targets that stood above `DEFAULT_TASK` is
+  kept for documentation, now above `mobydick.task.Task`, with a note on static variables: they are input variables
+  without a time dimension (no task field marks them); the model stacks every dimension but batch, lat and lon into
+  channels, so a static field gives one channel (one per level for the 3D `glorys_mask`), a time-dependent input one
+  per input time and level (checked: `thetao` × 2 times × 3 levels, the mask × 3 levels and `glorys_deptho` give 10).
+- 09:30, `/code-review xhigh` of #25 (behaviour differing from the base): with `--overwrite`, Orbax deletes the old
+  model's directory tree and renames a temporary directory written beside it, so it needs the parent and every
+  directory of the old model writable; the check before training looked only at the model directory (writing an
+  `.npz` in place needed no more), so a run could train for hours and fail to save. `check_writable_paths` now checks
+  them all.

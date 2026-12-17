@@ -24,12 +24,13 @@ import xarray as xr
 
 from mobydick.geometry.grid import Grid
 from mobydick.graphs import icosahedral, model_graphs
-from mobydick.leviathan.model import Leviathan, TaskConfig, _check_rollout_inputs
+from mobydick.leviathan.model import Leviathan, _check_rollout_inputs
+from mobydick.task import Task
 from mobydick.xarray_utils import xarray_jax
 
 
-def _task(input_variables: tuple[str, ...]) -> TaskConfig:
-  return TaskConfig(
+def _task(input_variables: tuple[str, ...]) -> Task:
+  return Task(
     input_variables=input_variables,
     target_variables=("thetao",),
     forcing_variables=("2t",),
@@ -91,7 +92,7 @@ def test_a_hierarchy_is_refused(tiny_model):
   )
 
   def build():
-    Leviathan(_model_config=tiny_model.model_config, _task_config=tiny_model.task, _graphs=graphs)
+    Leviathan(_settings=tiny_model.settings, _task=tiny_model.task, _graphs=graphs)
 
   with pytest.raises(ValueError, match="one mesh, not a hierarchy of 2"):
     hk.transform(build).init(None)
@@ -105,10 +106,10 @@ def test_forcings_without_grid_dimensions(tiny_model):
     np.full((tiny_model.batch_size, 1), 0.25, dtype=np.float32), dims=("batch", "time"), coords={"time": targets.time}
   )
   forcings = xr.Dataset({"year_progress_sin": year_progress})
-  task = dataclasses.replace(tiny_model.task, forcing_variables=("year_progress_sin",))
+  task = tiny_model.task.model_copy(update={"forcing_variables": ("year_progress_sin",)})
 
   def predict(inputs, targets, forcings):
-    model = Leviathan(_model_config=tiny_model.model_config, _task_config=task, _graphs=tiny_model.graphs())
+    model = Leviathan(_settings=tiny_model.settings, _task=task, _graphs=tiny_model.graphs())
     return model(inputs, targets, forcings)
 
   transformed = hk.transform(predict)
@@ -126,12 +127,12 @@ def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
   decoder = graphs.decoders[0]
   assert decoder.weights is not None
   partial = model_graphs.Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
-  model_config = dataclasses.replace(tiny_model.model_config, mesh2grid_edge_normalization_factor=1.0)
+  settings = tiny_model.settings.model_copy(update={"mesh2grid_edge_normalization_factor": 1.0})
 
   def predict(inputs, targets, forcings, decoder):
     model = Leviathan(
-      _model_config=model_config,
-      _task_config=tiny_model.task,
+      _settings=settings,
+      _task=tiny_model.task,
       _graphs=dataclasses.replace(graphs, decoders=[decoder]),
     )
     return model(inputs, targets, forcings)

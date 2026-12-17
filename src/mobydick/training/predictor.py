@@ -33,7 +33,7 @@ from mobydick.predictors.base import Predictor
 from mobydick.predictors.casting import Bfloat16Cast
 from mobydick.predictors.mask import Mask
 from mobydick.predictors.normalization import InputNormalization, OutputNormalization
-from mobydick.task import TaskConfig
+from mobydick.task import Task
 from mobydick.training.config import TrainingConfig
 from mobydick.xarray_utils import xarray_jax
 
@@ -53,11 +53,6 @@ def get_graphs(configs: TrainingConfig) -> ModelGraphs:
   return read_graph_file(configs.graph.path)
 
 
-def get_model_config(configs: TrainingConfig) -> Any:
-  """The frozen settings the model of `[model] architecture` is built and saved with."""
-  return MODELS[configs.model.architecture].model_config(**configs.model.model_dump())
-
-
 def get_policy(configs: TrainingConfig) -> Callable:
   return cp.save_and_offload_only_these_names(
     **configs.policy.model_dump(exclude={"remat_loss", "prevent_cse", "scan", "edge_chunk_size"})
@@ -66,21 +61,20 @@ def get_policy(configs: TrainingConfig) -> Callable:
 
 def get_predictor(
   configs: TrainingConfig,
-  model_config: Any,
-  task_config: TaskConfig,
+  task: Task,
   graphs: ModelGraphs,
   mean_by_level: xr.Dataset | None,
   stddev_by_level: xr.Dataset | None,
   loss_masks: xr.Dataset,
   diffs_stddev_by_level: xr.Dataset | None = None,
 ) -> Predictor:
-  """Wrap the model of `[model] architecture`, outermost first: Mask (per-variable loss masks) -> OutputNormalization
-  (residuals divided by diffs_stddev_by_level) -> InputNormalization (only with mean_by_level or stddev_by_level) ->
-  Bfloat16Cast."""
-  # Deeper one-step predictor, the model named by its settings.
-  predictor = MODELS[model_config.architecture].predictor(
-    _model_config=model_config,
-    _task_config=task_config,
+  """The model of `[model] architecture` for `task` (with resolved levels), wrapped, outermost first: Mask
+  (per-variable loss masks) -> OutputNormalization (residuals divided by diffs_stddev_by_level) -> InputNormalization
+  (only with mean_by_level or stddev_by_level) -> Bfloat16Cast."""
+  # Deeper one-step predictor, the model of `[model] architecture`.
+  predictor = MODELS[configs.model.architecture](
+    _settings=configs.model,
+    _task=task,
     _graphs=graphs,
     _scan=configs.policy.scan,
     _remat=True,
