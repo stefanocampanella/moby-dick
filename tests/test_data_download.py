@@ -20,6 +20,7 @@ Inputs are the synthetic dataset, climatology and anomaly_std of conftest.py, in
 """
 
 import json
+import types
 
 import dask
 import numpy as np
@@ -129,6 +130,18 @@ class TestInputs:
     """A ref that is no branch, tag or snapshot id fails."""
     with pytest.raises(Exception, match="(?i)snapshot|ref|invalid|not found"):
       download.read_session(versions[0], "nonexistent")
+
+  def test_s3_region(self, monkeypatch):
+    """S3 repositories are opened anonymously in the given region: the S3 client fails without one where the
+    environment sets none."""
+    import icechunk
+
+    calls = []
+    repository = types.SimpleNamespace(list_branches=lambda: ["main"], readonly_session=lambda branch: branch)
+    monkeypatch.setattr(icechunk, "s3_storage", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(icechunk.Repository, "open", lambda storage: repository)
+    assert download.read_session("s3://bucket/some/prefix/", region="eu-south-1") == "main"
+    assert calls == [{"bucket": "bucket", "prefix": "some/prefix", "region": "eu-south-1", "anonymous": True}]
 
   def test_only_local_paths_and_s3(self):
     """Locations other than a local path or s3://bucket/prefix are rejected."""
@@ -289,7 +302,10 @@ def test_write_v2_layout(opened_inputs, output_path, download_settings):
 
 @pytest.mark.parametrize(("settings", "filters"), [(V3_LEXI, []), (V3_COLEXI, ["transpose"])], ids=["lexi", "colexi"])
 def test_write_v3_layout(opened_inputs, output_path, download_settings, settings, filters):
-  """Zarr v3: shards of timesteps holding one chunk per timestep and level; transpose codec if colexicographic."""
+  """Zarr v3: shards of timesteps holding one chunk per timestep and level; transpose codec if colexicographic.
+
+  Shards hold every level although the inputs have one chunk per day and level (shards follow the Dask chunks, which
+  followed the input chunks when the inputs were opened with Dask)."""
   _write(opened_inputs, output_path, DownloadConfig.model_validate({**download_settings, **settings}))
   metadata = json.loads((output_path / "zarr.json").read_text())["consolidated_metadata"]["metadata"]
   thetao, zos = metadata["thetao"], metadata["zos"]
@@ -441,8 +457,10 @@ class TestMask:
 
   def test_cli_float_mask_with_a_nan_fill(self, inputs, tmp_path, write_repository):
     """A float sea fraction with a NaN fill (as ARCO-OCEAN v2's seafrac) gives a boolean mask of its positive points:
-    the fill of the source must not become the fill of the boolean store, which would read every True as missing."""
-    seafrac = inputs[0]["glorys_mask"].astype(np.float32) * 0.5
+    the fill of the source must not become the fill of the boolean store, which would read every True as missing, and
+    NaN (here on land) is not sea, although NaN casts to True."""
+    sea = inputs[0]["glorys_mask"].astype(bool)
+    seafrac = xr.where(sea, np.float32(0.5), np.float32(np.nan)).astype(np.float32)
     dataset = xr.Dataset({"seafrac": seafrac})
     dataset["seafrac"].encoding["_FillValue"] = np.float32(np.nan)
     write_repository(tmp_path / "dataset", {None: dataset})

@@ -131,8 +131,15 @@ def write_repository():
 @pytest.fixture(scope="session")
 def input_paths(inputs, tmp_path_factory) -> tuple[str, str]:
   """The inputs as local Icechunk repositories, as published: the dataset at the root of one, the climatology and
-  anomaly_std as groups of the statistics repository."""
-  dataset, climatology, anomaly_std = inputs
+  anomaly_std as groups of the statistics repository, one Zarr chunk per day and level."""
+
+  def per_day_and_level(data: xr.Dataset) -> xr.Dataset:
+    data = data.copy()
+    for values in data.data_vars.values():
+      values.encoding["chunks"] = tuple(1 if dim in ("time", "depth") else size for dim, size in values.sizes.items())
+    return data
+
+  dataset, climatology, anomaly_std = (per_day_and_level(data) for data in inputs)
   root = tmp_path_factory.mktemp("inputs")
   _write_repository(root / "dataset", {None: dataset})
   _write_repository(root / "statistics", {"climatology": climatology, "anomaly_std": anomaly_std})

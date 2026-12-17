@@ -59,6 +59,10 @@ class DownloadConfig(BaseModel):
     default=16,
     description="TensorStore concurrency of file I/O, S3 requests, decoding and encoding",
   )
+  s3_region: str | None = Field(
+    default="eu-south-1",
+    description="Region of the inputs on S3, which are read anonymously (None: from the environment)",
+  )
   climatology_group: str = Field(default="climatology", description="Group of the statistics repository")
   anomaly_std_group: str = Field(default="anomaly_std", description="Group of the statistics repository")
   period: tuple[datetime.date, datetime.date] | None = Field(
@@ -102,6 +106,9 @@ class DownloadConfig(BaseModel):
       raise ValueError("reference_period must start before it ends")
     if self.period is not None and self.period[0] > self.period[1]:
       raise ValueError("period must start before it ends")
+    if self.period is not None and self.reference_period is not None:
+      # The cap would be taken over the days of the period only.
+      raise ValueError("period and reference_period cannot both be set")
     return self
 
 
@@ -130,6 +137,10 @@ class MaskDownloadConfig(BaseModel):
   name: str = Field(default="glorys_mask", description="Mask variable of the dataset")
   level: NonNegativeInt = Field(default=0, description="Zero-based position along depth, as in task.levels")
   zarr_format: Literal[2, 3] = 2
+  s3_region: str | None = Field(
+    default="eu-south-1",
+    description="Region of the inputs on S3, which are read anonymously (None: from the environment)",
+  )
 
 
 class ReadConfig(BaseModel):

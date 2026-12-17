@@ -94,7 +94,7 @@ def download_mask(
 
 
 @click.command()
-@click.argument("standardized_path", metavar="STANDARDIZED", type=str)
+@click.argument("standardized_path", metavar="STANDARDIZED", type=click.Path(exists=True, file_okay=False))
 @_OUTPUT_ARGUMENT
 @_CONFIG_OPTION
 @_OVERWRITE_OPTION
@@ -108,9 +108,8 @@ def compute_tendency_std(
 ):
   """Write the standard deviation of the one-step differences of STANDARDIZED to OUTPUT, a local Zarr store.
 
-  STANDARDIZED is a store written by moby-dick download, given as a local path or a URL (e.g. s3://bucket/path). The
-  output (tendency_std of the training configs) normalizes the residuals predicted by the model and keeps the
-  attributes of STANDARDIZED (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
+  STANDARDIZED is a local store written by moby-dick download. The output (tendency_std of the training configs)
+  normalizes the residuals predicted by the model and keeps the attributes of STANDARDIZED (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
   """
   configs = _set_up(TendencyStdConfig, config_path, output_path, overwrite, log_level)
   write_tendency_std_store(standardized_path, output_path, configs, overwrite)

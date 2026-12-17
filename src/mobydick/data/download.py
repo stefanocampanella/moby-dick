@@ -60,11 +60,12 @@ def climatology_index(time: xr.DataArray) -> np.ndarray:
   return dayofyear - 1 - after_feb_28
 
 
-def _repository(location: str) -> icechunk.Repository:
-  """Open the Icechunk repository at a local path or at s3://bucket/prefix (read anonymously)."""
+def _repository(location: str, region: str | None) -> icechunk.Repository:
+  """Open the Icechunk repository at a local path or at s3://bucket/prefix (read anonymously, in region; None: the
+  region of the environment, which the S3 client requires)."""
   if location.startswith("s3://"):
     bucket, _, prefix = location.removeprefix("s3://").partition("/")
-    storage = icechunk.s3_storage(bucket=bucket, prefix=prefix.rstrip("/") or None, anonymous=True)
+    storage = icechunk.s3_storage(bucket=bucket, prefix=prefix.rstrip("/") or None, region=region, anonymous=True)
   elif "://" in location:
     raise ValueError(f"{location}: expected a local path or s3://bucket/prefix")
   else:
@@ -72,10 +73,11 @@ def _repository(location: str) -> icechunk.Repository:
   return icechunk.Repository.open(storage)
 
 
-def read_session(location: str, ref: str = "main") -> icechunk.Session:
-  """A read-only session of the repository at location, at a branch, a tag or a snapshot id (tried in this order)."""
+def read_session(location: str, ref: str = "main", region: str | None = None) -> icechunk.Session:
+  """A read-only session of the repository at location, at a branch, a tag or a snapshot id (tried in this order);
+  region: that of a repository on S3."""
   logger.info(f"Opening {location} at {ref}")
-  repository = _repository(location)
+  repository = _repository(location, region)
   if ref in repository.list_branches():
     return repository.readonly_session(branch=ref)
   if ref in repository.list_tags():
@@ -84,14 +86,15 @@ def read_session(location: str, ref: str = "main") -> icechunk.Session:
 
 
 def open_input(session: icechunk.Session, group: str | None = None) -> xr.Dataset:
-  """Open a group of an Icechunk session lazily, with one Dask chunk per Zarr chunk.
+  """Open a group of an Icechunk session lazily, without Dask: `standardize` chunks the arrays as they are written
+  (with one Dask chunk per Zarr chunk, a chunk is one day and level, so the shards would hold one level).
 
   Data variables are undecoded (e.g. masks keep their integer type); coordinates are decoded by xarray. Undecoded
   variables keep their `_FillValue` among the attributes, where it would become the fill value of the outputs (a NaN
   fill of a float mask turns into `True` in the boolean mask store, so that every sea point reads as missing): it is
   dropped, as missing values are NaN in the floats read and the outputs set their own encoding.
   """
-  dataset = xr.open_zarr(session.store, group=group, consolidated=False, mask_and_scale=False, chunks={})
+  dataset = xr.open_zarr(session.store, group=group, consolidated=False, mask_and_scale=False, chunks=None)
   for variable in dataset.variables.values():
     variable.attrs.pop("_FillValue", None)
   return dataset
@@ -107,7 +110,8 @@ def _provenance(**sessions: tuple[str, icechunk.Session]) -> dict[str, str]:
 
 
 def open_standardized(path: str, io_threads: int) -> xr.Dataset:
-  """Open a standardized store (written by moby-dick download) lazily with TensorStore, keeping its depth dimension."""
+  """Open a local standardized store (written by moby-dick download) lazily with TensorStore, keeping its depth
+  dimension."""
   logger.info(f"Opening {path}")
   context = get_tensorstore_context(io_threads)
   return xarray_tensorstore.open_zarr(path, context=context, mask_and_scale=False, consolidated=True)
@@ -126,7 +130,7 @@ def _variable_masks(dataset: xr.Dataset, configs: DownloadConfig) -> dict[Hashab
   for mask_name, names in configs.masks.items():
     if mask_name not in dataset:
       raise ValueError(f"Mask {mask_name!r} not in the dataset")
-    mask = dataset[mask_name].compute().astype(bool).drop_encoding()
+    mask = _as_bool(dataset[mask_name])
     for name in names:
       if name not in dataset:
         raise ValueError(f"Variable {name!r} of mask {mask_name!r} not in the dataset")
@@ -135,6 +139,11 @@ def _variable_masks(dataset: xr.Dataset, configs: DownloadConfig) -> dict[Hashab
       else:
         masks[name] = mask
   return masks
+
+
+def _as_bool(mask: xr.DataArray) -> xr.DataArray:
+  """A mask as booleans, read into memory: non-zero values are True, missing ones (NaN) False."""
+  return mask.compute().fillna(0).astype(bool).drop_encoding()
 
 
 def _check_finite(values: xr.DataArray, name: Hashable) -> xr.DataArray:
@@ -371,7 +380,7 @@ def get_mask(dataset: xr.Dataset, configs: MaskDownloadConfig) -> xr.DataArray:
   elif configs.level != 0:
     raise ValueError(f"Mask {configs.name!r} has no depth dimension: level must be 0")
   # The source encoding (e.g. an integer dtype and fill value) does not apply to booleans.
-  mask = mask.compute().astype(bool).drop_encoding()
+  mask = _as_bool(mask)
   mask.attrs["history"] = (
     f"{mask.attrs.get('history', '')}\n{configs.name} at depth position {configs.level}, as booleans (moby-dick "
     "download-mask)."
@@ -423,7 +432,7 @@ def write_mask_store(
   dataset_ref: str = "main",
 ) -> None:
   """Write the mask of the dataset repository at dataset_path (moby-dick download-mask) to output_path."""
-  session = read_session(dataset_path, dataset_ref)
+  session = read_session(dataset_path, dataset_ref, configs.s3_region)
   mask = get_mask(open_input(session), configs)
   mask.attrs.update(_provenance(dataset=(dataset_path, session)))
   logger.info(f"Writing {configs.name} ({dict(mask.sizes)}, {int(mask.sum())} unmasked points) to {output_path}")
@@ -472,8 +481,8 @@ def write_standardized_store(
 ) -> None:
   """Write the standardized anomalies of the dataset repository at dataset_path (moby-dick download), with the
   statistics of the repository at statistics_path, to output_path."""
-  dataset_session = read_session(dataset_path, dataset_ref)
-  statistics_session = read_session(statistics_path, statistics_ref)
+  dataset_session = read_session(dataset_path, dataset_ref, configs.s3_region)
+  statistics_session = read_session(statistics_path, statistics_ref, configs.s3_region)
   dataset = open_input(dataset_session)
   if configs.period is not None:
     start, end = (np.datetime64(day, "D") for day in configs.period)

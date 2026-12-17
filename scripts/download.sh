@@ -17,7 +17,7 @@ standard deviation of the one-step differences of a standardized store (STANDARD
 download`) with `moby-dick compute-tendency-std`, using the inherited environment (APPTAINER_IMAGE, default
 PROJECT_DIR/moby-dick.sif; APPTAINERENV_*).
 DATASET and STATISTICS are Icechunk repositories, local paths or s3://bucket/prefix (read anonymously), at the
-branch, tag or snapshot of --dataset-ref and --statistics-ref (default main); STANDARDIZED is a local path or a URL.
+branch, tag or snapshot of --dataset-ref and --statistics-ref (default main); STANDARDIZED is a local path.
 Settings are read from --config, see configs/download: Zarr format, shards, compression and threads of the
 anomalies (zarr_*.toml); mask variable and level (mask.toml); variables, chunks and attributes of the tendency
 statistics (tendency_std.toml).

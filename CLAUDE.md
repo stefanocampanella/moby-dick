@@ -166,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (776 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (779 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -382,7 +382,8 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
 - Inputs (since 17 Dec 2026, ARCO-OCEAN v2): Icechunk repositories, `s3://ogs-arco-ocean/historical/res=<res>`
   (the dataset, at the root) and `s3://ogs-arco-ocean/statistics/res=<res>` (groups `climatology`, `anomaly_std`,
   `probability`; `DownloadConfig.climatology_group`, `anomaly_std_group`), `res` = `0p25`, `0p5` or `1p0`, read
-  anonymously (no region needed), or local copies (an S3 prefix copied object by object is a local repository). Each
+  anonymously in `s3_region` (a setting of `DownloadConfig` and `MaskDownloadConfig`, default
+  `eu-south-1`: the S3 client needs a region, and fails without one where the environment sets none), or local copies (an S3 prefix copied object by object is a local repository). Each
   has one branch, `main`, and no tags on 17 Dec 2026; the repositories keep 2 versions. `--dataset-ref` and
   `--statistics-ref` (default `main`) take a branch, a tag or a snapshot id; the outputs record `input_dataset`,
   `input_statistics` and their `_snapshot` ids in their attributes (the mask too; tendency_std keeps those of its
@@ -391,10 +392,15 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   `/e/fscratch/e-dev-2026d09-119/ogs-arco-ocean-50{,_climatology,_anomaly_std}` and `$PROJECT/data/arco-ocean`),
   which the downloader no longer reads.
 - Reading: the inputs with zarr-python and Icechunk (`xr.open_zarr(session.store, group=..., consolidated=False,
-  mask_and_scale=False, chunks={})`, Dask, one chunk per Zarr chunk): masks stay integers (cast, not normalized);
-  xarray decodes `time` to datetime64 (no cftime). The standardized store (compute-tendency-std, training) with
-  xarray-tensorstore (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`). Until 17 Dec 2026 the
-  inputs were read with xarray-tensorstore too, metadata through fsspec.
+  mask_and_scale=False, chunks=None)`, lazily indexed, without Dask: `standardize` chunks them as written; with
+  `chunks={}` a Dask chunk is a Zarr chunk, one day and level in v2, and the v3 shards, which follow the Dask chunks,
+  would hold one level): masks stay integers (cast, not normalized), float masks (`seafrac`) are True where non-zero
+  and not NaN; `_FillValue` is dropped from the attributes of the undecoded variables (a NaN fill became the fill
+  value of the boolean mask store, so that every sea point read as missing); xarray decodes `time` to datetime64 (no
+  cftime). The standardized store (compute-tendency-std, a local path, training) with xarray-tensorstore
+  (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`). Until 17 Dec 2026 the inputs were read with
+  xarray-tensorstore too, metadata through fsspec. `period` and `reference_period` cannot both be set (the cap would
+  be taken over the period's days only; the cap goes in a later PR of the v2 stack).
 - Writing: `to_zarr(compute=False)` writes metadata and coordinates, then `dask.array.store` into TensorStore arrays
   (`zarr`/`zarr3` drivers, `lock=False`). Dask chunks are shards (8 timesteps with depth, 256 without); chunks are one
   timestep and level.
