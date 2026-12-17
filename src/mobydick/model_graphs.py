@@ -130,6 +130,10 @@ def decoder(mesh: Mesh, points: np.ndarray, circumradius_factor: float) -> Bipar
   face, weights, _ = barycentric_coordinates(mesh, points)
   faces = np.asarray(mesh.faces)[face]
   distances = circumcircle_distances(np.asarray(mesh.vertices, np.float64)[faces], points)
+  # TODO: ties at the mesh's boundary. A point outside the mesh whose closest point is a boundary vertex is equally
+  # close to every face sharing that vertex; the query returns one of them, and the cutoff is measured against that
+  # face's circumcircle only, so whether such a point is kept can depend on the face picked (deterministically, for a
+  # given mesh). Take the smallest distance over the faces sharing the vertex (a vertex-to-face lookup).
   # Written as "not beyond", so that a degenerate face (NaN) keeps its point, with the weights it got.
   kept = np.flatnonzero(~(distances > circumradius_factor))
   return Bipartite(senders=faces[kept].reshape(-1), receivers=np.repeat(kept, 3), weights=weights[kept].reshape(-1))

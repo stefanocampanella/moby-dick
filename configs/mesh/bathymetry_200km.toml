@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# The smaller of a bathymetry field and a shore-proximity field, for comparison with uniform_200km.toml: its largest
+# size (size_max, the same in both fields) is chosen so that the mesh has about as many vertices as the uniform 200 km
+# mesh, with the same coastline and seeds: 350 km gives 77,256 vertices, against 76,670 (16 Dec 2026).
+description = """
+  Global ocean triangular mesh, \
+  with a target mesh size equal to the smaller of two fields: one growing linearly with the square root \
+  of the depth, from 20 km at zero depth to 350 km at its 90th percentile, and one growing with the \
+  distance from the coast, from 20 km at the coast to 350 km at 470 km or farther. \
+  It has about as many vertices as the uniform 200 km mesh. \
+  The coastline is coarsened at 20 km. \
+  Seas behind straits narrower than 20 km are separate pieces of the mesh: \
+  the Mediterranean, Black, Azov, Marmara and Baltic Seas. \
+  The depth is the sea floor depth (deptho) of the GLORYS12 static fields (Copernicus Marine) on its 1/16 degree \
+  grid. \
+  All units are meters. \
+  The meshes were made with the seamsh Python package by Jonathan Lambrechts; \
+  a description of the algorithm can be found at \
+  https://doi.org/10.1007/s10236-008-0148-3. \
+  The coastline is taken from the Natural Earth \
+  physical vector 1:10m coastline files \
+  (file version 5.0.0-pre9, the same in releases 5.0.0 to 5.1.2; accessed on 21/01/2026).
+  """
+license = """
+  The mesh is licensed under the Creative Commons \
+  Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0). You \
+  may obtain a copy of the License at: \
+  https://creativecommons.org/licenses/by-nc-sa/4.0/. \
+  Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com
+  """
+
+[mesh]
+smoothness = 0.3
+
+# The grid of the model (the mask written by moby-dick download-mask), the encoder radius and the decoder cutoff of its
+# graphs: the graph file holds them with the mesh.
+[graph]
+mask = "/data/mask"
+radius_query_fraction_edge_length = 0.6
+decoder_circumradius_factor = 1.5
+
+[domain]
+filepath = "/data/geometry/ne_10m_coastline/ne_10m_coastline.shp"
+physical_name_field = "featurecla"
+curve_type = "bspline"
+
+# Seeds (latitude, longitude): the ocean, and one in each sea behind straits narrower than the 20 km coarsening (the
+# Mediterranean, Black, Azov, Marmara and Baltic Seas), which would be lost without it and is a separate piece of the
+# mesh. Not seeded, and lost (16 Dec 2026, seamsh 0.6.0+fork): the north of the Gulf of California, behind its islands,
+# and channels and fjords narrower than the coarsening, e.g. around Svalbard, Franz Josef Land and Severnaya Zemlya, in
+# the Canadian Arctic Archipelago and Greenland, the Strait of Magellan and the Strait of Georgia.
+[coarsen_boundaries]
+x0_projection = "equirectangular"
+x0 = [
+  [90.0, 0.0],   # North Pole (the ocean)
+  [35.0, 18.0],  # Mediterranean Sea
+  [43.5, 34.0],  # Black Sea
+  [46.0, 36.5],  # Sea of Azov
+  [40.8, 28.0],  # Sea of Marmara
+  [58.0, 20.0],  # Baltic Sea
+]
+
+[[coarsen_boundaries.fields]]
+name = "uniform"
+value = 20_000.0
+
+# Mesh size: the smaller of a bathymetry field (20 to 350 km) and a shore-proximity field, which grows linearly from the
+# coastline's coarsening size at the coast (size_min) to size_max at the distance field_max from it. field_max is chosen
+# so that the transition takes about n = 6 rows of triangles. Consider a half-plane meshed with equilateral triangles
+# whose size grows linearly with the distance x from the edge, from s_0 at the edge to s_n at x = L. The triangles form
+# rows parallel to the edge; row k starts at x_k (x_0 = 0), where the size is
+#   s_k = s_0 + (s_n - s_0) x_k / L.
+# Consecutive rows are a triangle's height apart, x_(k+1) - x_k = h s_k with h = sqrt(3) / 2, so
+#   s_(k+1) = s_k + h (s_n - s_0) s_k / L = s_k (1 + h (s_n - s_0) / L):
+# the sizes grow geometrically, s_k = s_0 (1 + h (s_n - s_0) / L)^k. Row n starts at x_n = L, where the size is s_n, so
+# (1 + h (s_n - s_0) / L)^n = s_n / s_0, and
+#   field_max = L = h (size_max - size_min) / ((size_max / size_min)^(1 / n) - 1),
+# here 470 km from 20 km to 350 km (rounded to 5 km).
+[[fields]]
+name = "shore_proximity"
+sampling = 5_000.0
+field_min = 0.0
+field_max = 470_000.0
+size_min = 20_000.0
+size_max = 350_000.0
+
+# Size growing linearly with the square root of the depth, from 20 km at zero depth (q_low = 0: the shallowest point) to
+# 350 km at its 90th percentile (about 5,300 m) and deeper. Shelves (about 200 m deep) get about a fifth of the way to
+# size_max: with 20 km on the shallowest tenth of the ocean, the 100 and 200 km meshes would have more vertices than the
+# uniform ones whatever size_max.
+[[fields]]
+name = "bathymetry"
+filepath = "/data/bathymetry/glorys12_static_res-0p0625_levels-10"
+var_name = "deptho"
+q_low = 0.0
+q_high = 0.9
+size_min = 20_000.0
+size_max = 350_000.0

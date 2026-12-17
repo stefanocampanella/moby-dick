@@ -2040,3 +2040,52 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Request: is the coastline file the latest, and does it match the documented version? It is the latest (file version
   5.0.0-pre9, the same from release 5.0.0 to 5.1.2 and on `master`); the configs said 4.1.0, the newest entry of the
   bundled README's version history. Fixed in the 20 tracked mesh configs; the JUPITER copy is still to be checked.
+
+
+## 2026-12-16 15:18: mesh configs with one coastline each, bathymetry meshes (`feature/mesh-configs-coastline`)
+
+- Request: revise the mesh configs: one coastline coarsening per config (20 km for the uniform configs and
+  `hierarchy_*_coast_20km`, 10 km for `hierarchy_*_coast_10km`), `shore_proximity` everywhere with `field_max` from the
+  maintainer's derivation (n rows of triangles whose sizes grow geometrically), seeds for the Mediterranean, Baltic,
+  Red Sea, Marmara, Black Sea and Azov (20 km) or Marmara, Black Sea and Azov (10 km); the 50 km hierarchies with two
+  levels, 50 and 200 km; `lambrechts.toml` as in the paper (PDF provided by the maintainer), without strait refinement
+  or extra seeds; `bathymetry_{25,50,100,200}km` mirroring the uniform configs; `lambrechts_coarse`, `lambrechts_mini`,
+  `uniform_mini` and the local `lambrechts_fine` removed. Decided: n = 6 (5 tried in the plan, revised), the 50 km
+  hierarchy at 20 km, bathymetry meshes matching the uniform vertex counts, the Hessian field included in
+  `lambrechts`, its coastline at 10 km.
+- The derivation: rows of equilateral triangles are a triangle's height apart, √3/2 times the size (the draft had
+  √(3/2)), so field_max = (√3/2)(size_max − size_min) / ((size_max/size_min)^(1/n) − 1). A level whose size equals the
+  coastline's gets no shore-proximity field (constant; 0/0 in the formula).
+- Configs written by a generator script (scratch), so that the shared comments and values agree; meshed on the laptop
+  (1–4.4 min, at most 4.1 GB each). Findings: at 20 km the Red Sea stays connected to the ocean (its seed changes
+  nothing) and the north of the Gulf of California is lost (not seeded); the 20 km coastline makes the coarse meshes
+  coastal (uniform 200 km: 90,630 vertices); `uniform_50km` now meets every quality target.
+- Bathymetry configs: with 20 km on the shallowest tenth of the ocean (`q_low = 0.1`) the 100 and 200 km meshes cannot
+  match the uniform vertex counts (estimate of ∫ dA / s² on the depth grid); decided: the field grows from zero depth
+  (`q_low = 0`). S = 26 / 60 / 151 / 350 km matches within 1.4 %.
+- Review (`/code-review high`): the shore-proximity field read the shapefile again, so islands and seas the coarsening
+  removes still refined the mesh; the Hessian field filled land with 0 before smoothing (a step at every coast); the
+  20 km coastline closes Gibraltar and the Danish and Turkish straits in the production mesh, and the coarse uniform
+  meshes are no longer a resolution series. Decided: the distance from each level's coarsened coastline (its
+  `filepath`, `physical_name_field` and `curve_type` removed), land filled with the nearest sea depth, and the new
+  uniform meshes accepted and documented (not comparable with earlier graph files; memory to check before production).
+- Remeshed with the fixes: uniform 200 km 76,670 vertices (90,630 before the fix), 50 km 234,287; the bathymetry sizes
+  still match within 1.6 %; `lambrechts` 393,980 triangles (paper 436,409), 205,118 vertices: the Hessian fill changed
+  little (207,016 before); with the Hessian field the worst triangles are a little better (smallest angle 13.8°
+  against 10.1° without it), most poor triangles away from the coast. Numbers in CLAUDE.md.
+- Review finding: the Hessian's land fill took only missing values as land; depths not above 0 now count as land too
+  (the GLORYS12 static depth marks land as missing, its shallowest sea point is 7 m: no mesh changes).
+- The maintainer dropped the Red Sea seed from the 20 km configs (unnecessary: Bab-el-Mandeb stays open, the seed lay
+  in the ocean); `uniform_200km` remeshed without it: the same 76,670 vertices and 6 pieces.
+
+## 2026-12-16 17:08: the #18 review points; the masks of the graph files
+
+- The maintainer decided: the tie between faces at a boundary vertex (decoder cutoff) becomes a TODO in the code
+  (`model_graphs.decoder`); the grid points with no mesh input are measured, with ARCO-OCEAN version 2's mask
+  (`seafrac > 0`).
+- The local mask (`data/glorys_mask_surface`, 693,310 points) equals version 2's surface `seafrac > 0` cell by cell
+  (read anonymously from the Icechunk repository with a scratch environment holding icechunk 2.4.2; snapshot
+  `GKVTZ4JN2MEW2C033N0G`): every local graph file already used it. JUPITER's training mask (version 1) has 693,039.
+- Points with neither encoder nor decoder edges: 4,002–5,602 (0.58–0.81 %) on the meshes of 16 Dec, 4,829 on
+  `uniform_50km`, against 673 on the 27 Nov hierarchy; half north of 60° N, in fjords, channels and archipelagos the
+  20 km coastline leaves out. The mesh size at the coast sets the count more than the coastline. Details in CLAUDE.md.

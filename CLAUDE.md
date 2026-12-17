@@ -29,11 +29,11 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   mesh alone in gmsh's format, for viewing; paths are container paths, as in the training configs: run it in the mesh
   image (`containers/mesh.def`; the training image has no gmsh since 27 Nov 2026) with the data mounted, e.g.
   `apptainer exec --bind data/geometry:/data/geometry --bind MASK:/data/mask moby-dick-mesh.sif moby-dick
-  make-ocean-mesh configs/mesh/uniform_120km.toml /data/geometry/uniform_120km.nc`; the `lambrechts*` configs also need
-  the bathymetry at `/data/bathymetry`; the coastline coarsening is the minimum of `[[coarsen_boundaries.fields]]`,
-  like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026; `combine-meshes` and
-  `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder weights are in the
-  graph file),
+  make-ocean-mesh configs/mesh/uniform_120km.toml /data/geometry/uniform_120km.nc`; the `bathymetry_*` and
+  `lambrechts` configs also need the bathymetry at `/data/bathymetry`; the coastline coarsening is the minimum of
+  `[[coarsen_boundaries.fields]]`, like the mesh size of `[[fields]]`; there is no `--data-path` since 12 Nov 2026;
+  `combine-meshes` and `compute-grid-basis` were removed on 14 Dec 2026: hierarchies come from one config, the decoder
+  weights are in the graph file),
   `moby-dick make-icosahedral-mesh CONFIG.toml OUTPUT.nc` (experimental: the icosahedral multi-mesh on the WGS84
   ellipsoid, for comparison with the ocean meshes; settings `splits`, `description`, `license` and `[graph]` in
   `configs/mesh/icosahedral_*.toml`, `IcosahedralMeshConfig`; `graph.path` of a training config can point to the
@@ -360,8 +360,8 @@ store it in the graph file, from which training takes the grid (since 14 Dec 202
     - `zarr_v3/tendency_std`;
     - `squashfs` (images of the raw data);
     - `graphcast_backup`;
-    - `graphcast/data/dataset` (except `glorys12_static_res-0p0625_levels-10`, the bathymetry of the `lambrechts*`
-      mesh configs) and `graphcast/data/stats` (2025, 10 levels).
+    - `graphcast/data/dataset` (except `glorys12_static_res-0p0625_levels-10`, the bathymetry of the `bathymetry_*`
+      and `lambrechts` mesh configs) and `graphcast/data/stats` (2025, 10 levels).
 - Inputs: local copies in `/e/fscratch/e-dev-2026d09-119/ogs-arco-ocean-50{,_climatology,_anomaly_std}`, or
   `s3://ogs-arco-ocean/{datasets,climatology,anomaly_std}/res=0p25`.
 - Reading: all arrays with xarray-tensorstore (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`):
@@ -612,9 +612,9 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   The mask, the radius and the cutoff are the `[graph]` table of every mesh config (`mesh_config.GraphConfig`); the
   mesh commands read the mask before meshing. Encoder and decoder edges equal, in the same order, those Leviathan and graph-statistics
   built themselves before (a test; and on 14 Dec 2026 on the laptop for `uniform_120km` and every level of
-  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, an older copy than the training
-  mask's 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB peak (0.9 GB without them),
-  11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
+  `hierarchy_50_120_300km`, with a local GLORYS surface mask of 693,310 ocean points, which is ARCO-OCEAN version 2's
+  mask, see below; the training mask has 693,039). `make-ocean-mesh` with the graphs (laptop): 120 km 31 s and 3.1 GB
+  peak (0.9 GB without them), 11.5 MB file; the hierarchy 49 s, 3.7 GB, 30.6 MB. gzip 4 with shuffle on every array.
   - **Cutoff at 1.5 on `hierarchy_50_120_300km`** (its version of 27 Nov 2026, now `hierarchy_50km`; 15 Dec 2026,
     laptop, local mask of 693,310 points): left out 1,213 grid nodes (0.17 %), 6,343 mesh0 nodes (3.5 %) and 1,790 mesh1
     nodes (5.8 %); the longest decoder edge goes from 196 to 75 km (to the grid), 1,546 to 186 km (mesh1 → mesh0) and
@@ -626,7 +626,27 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     `mesh2grid_edge_normalization_factor` (none) Leviathan divides decoder edge lengths by the longest decoder edge,
     which the cutoff shortens: a model trained on a graph file from before the cutoff gets other edge features on a
     file from after (do not mix them). `ModelGraphs` checks that each decoder gives every node 0 or 3 edges and
-    reaches some node.
+    reaches some node. Open (a TODO in `model_graphs.decoder`): a point outside the mesh closest to a boundary vertex
+    is measured against the one face the query picks among those sharing the vertex.
+  - **Masks of the graph files** (16 Dec 2026): every graph file made on the laptop used `data/glorys_mask_surface`
+    (693,310 sea points), which equals cell by cell the surface sea mask of ARCO-OCEAN version 2, `seafrac > 0` at
+    the first level (`s3://ogs-arco-ocean/historical/res=0p25`, Icechunk, read anonymously; same grid; copy in
+    `data/arco_ocean_v2_mask_surface`, 43,889 of its cells partly sea). The training mask on JUPITER (`glorys_mask`
+    of version 1 at level 0, `moby-dick download-mask`) has 693,039 points: graph files made with it differ.
+  - **Grid points with no mesh input** (16 Dec 2026, the meshes of 16 Dec, the version 2 mask): points with neither
+    encoder nor decoder edges (their prediction comes only from their own input, through the decoder's update of
+    their own state; they are in the loss): `uniform_50km` 4,829 (0.70 %; 5,210 without encoder edges, 5,845 without
+    decoder edges), `uniform_25km` 5,241, `uniform_100km` 4,398, `uniform_200km` 4,002, `bathymetry_50km` 4,895,
+    `hierarchy_20km_coast_20km` 5,334, `hierarchy_50km_coast_10km` 5,602 (0.81 %), `lambrechts` 2,438 (with the
+    Black Sea, Azov and Marmara, up to 1,180 km from the mesh); the 27 Nov hierarchy had 673. Half of them lie north of
+    60° N (2,391 at 50 km) and 902 are single coastal points; at 50 km they lie a median 23 km (90th percentile 78 km,
+    at most 276 km) from the nearest vertex. Largest clusters at 50 km (≥ 50 points): Khatanga Gulf, Franz Josef
+    Land, the north of the Gulf of California, the Alexander Archipelago, the fjords of Ellesmere Island, Svalbard,
+    northern and eastern Greenland (Uummannaq, Scoresby Sund) and Baffin Island, the Strait of Magellan, the Strait
+    of Georgia, the Seto Inland Sea and the Danish Belts. The count follows the mesh size at the coast more than the
+    coastline: both the encoder radius and the cutoff shrink with the coastal triangles (`hierarchy_50km_coast_10km`,
+    10 km at the coast: points a median 12 km from the mesh; the 27 Nov hierarchy had 50 km triangles at its 10 km
+    coastline). Script: `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/mask_v2/orphans.py` (laptop).
 - **Settings:** validated by `mesh_config.MeshGenerationConfig` (pydantic, unknown keys rejected). It holds the gmsh
   options, smoothness, domain shapefile, boundary coarsening, and a list of size fields discriminated by `name`
   (`uniform`, `shore_proximity`, `bathymetry`, `bathymetry_hessian`), each type at most once. The target size is the
@@ -672,7 +692,8 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   the graph file, one discrete surface per piece, largest first, so that gmsh colours the pieces apart (since 15 Dec
   2026; before, the whole gmsh model, whose geometry points, such as the coastline's B-spline control points, lie off
   the mesh and showed in gmsh).
-  **Since 15 Dec 2026** (maintainer's revision) four hierarchy configs, named after the finest level, each level's
+  **15–16 Dec 2026** (maintainer's revision; replaced by the configs of 16 Dec 2026, below) four hierarchy configs,
+  named after the finest level, each level's
   mesh size growing linearly from the coastline's coarsening size to the level's size (`shore_proximity`, `field_max`
   the width of six geometrically growing rows, `n_max = 5`; with `n_max = 4` the 50 km hierarchy had 3.5–5 % fewer
   vertices), seeds at each level for the seas lost without one that stay pieces of at least 15 triangles. Made locally:
@@ -708,9 +729,56 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     smallest angle 7.3°, 87 % of the poor faces at the coast.
   - All seeds checked at sea against the GLORYS static depth (`data/dataset/glorys12_static_res-0p25_levels-10.zip`).
     seamsh's lost-seed warnings print the seed as (longitude, latitude), the order it receives.
+- **Mesh configs since 16 Dec 2026** (maintainer's revision; seamsh 0.6.0+fork, made on the laptop): one coastline
+  coarsening per config, the same at every level, no strait refinement, seeds for the seas behind closed straits. Every
+  level coarser than its coastline has a `shore_proximity` field from the coastline's size to the level's size over
+  `field_max` = (√3/2)(size_max − size_min) / ((size_max/size_min)^(1/n) − 1) with n = 6: the width of n rows of
+  triangles, a triangle's height apart, whose sizes grow geometrically (the derivation is in each config; the
+  maintainer's draft had √(3/2) for the row spacing). `tests/test_mesh_config.py` checks these conventions.
+  - **Code changes with them:** `shore_proximity` measures the distance from the level's coarsened coastline (before,
+    it read the shapefile again, so islands, seas and fjords the coarsening removes still refined the mesh for up to
+    `field_max` around them: uniform 200 km 90,630 vertices then, 76,670 now); its `filepath`, `physical_name_field`
+    and `curve_type` settings are gone. `bathymetry_hessian` fills land with the nearest sea depth before smoothing
+    (before, with 0: a step at every coast).
+  - `uniform_<N>km` (25 to 200 km): 20 km coastline, `shore_proximity` 20 → N km, seeds in the Mediterranean, Black Sea,
+    Azov, Marmara and Baltic (the Red Sea needs none: Bab-el-Mandeb stays open at 20 km). Gibraltar, the Danish and the
+    Turkish straits close: the Mediterranean, Baltic, Black Sea, Azov and Marmara are separate pieces, so no message
+    passes between them and the ocean (the meshes before 16 Dec linked them within 0–6 steps). Lost without a seed: the
+    north of the Gulf of California (92 grid points at 50 km), Arctic channels and fjords (Svalbard, Franz Josef Land,
+    Severnaya Zemlya, the Canadian Arctic, Greenland), the Strait of Magellan, the Strait of Georgia. Vertices at 25 /
+    30 / 35 / 40 / 50 / 60 / 70 / 85 / 100 / 120 / 150 / 200 km: 723,183 / 525,894 / 406,546 / 327,437 / 234,287 /
+    182,578 / 151,084 / 122,182 / 106,627 / 94,640 / 84,416 / 76,670 (the 20 km coast dominates the coarse meshes: about
+    10,000 vertices would cover the ocean at 200 km); 6 pieces each; 5,100–6,200 grid points too far from the mesh to be
+    decoded. The 50 km mesh meets every quality target (worst gamma 0.57, smallest angle 26.8°, 0.25 % below 0.8), which
+    the 10 km coastline failed. `uniform_mini.toml` was removed.
+  - **Not the meshes of before** (decided: accepted, documented): graph files made from the uniform configs before
+    16 Dec 2026 (10 km coastline, strait refinement) are different meshes under the same names: do not mix them in
+    comparisons. `uniform_50km`, the production mesh, has 234,287 vertices (181,970 before, +29 %): check the GPU
+    memory (memfit) before production runs. The coarse meshes are no longer a resolution series (85–200 km: 77–122 k
+    vertices), so the JUBE baseline (`uniform_120km`, about 3× its old size), `demo_5000` and the mesh studies are
+    not comparable with earlier results.
+  - `bathymetry_<N>km` (25, 50, 100, 200 km): as `uniform_<N>km` with a `bathymetry` field (GLORYS12 `deptho`, linear
+    in √depth from 20 km at zero depth, `q_low = 0`, to S at its 90th percentile, ~5,300 m) instead of the uniform
+    one, and `shore_proximity` 20 km → S; S = 26 / 60 / 151 / 350 km matches the uniform vertex counts (730,212 /
+    238,048 / 107,919 / 77,256, within 1.6 %; estimated first from ∫ dA / s² on the depth grid, then meshed). With
+    20 km on the shallowest tenth of the ocean (`q_low = 0.1`, ~231 m), the 100 and 200 km meshes would exceed the
+    uniform counts at any S. At 25 km the field barely varies (20–26 km). Quality at 50 km: worst gamma 0.59, smallest
+    angle 27.1°. They replace `lambrechts_mini` and `lambrechts_coarse` (removed) for comparisons with the uniform
+    meshes.
+  - `lambrechts.toml`: the World Ocean mesh of Lambrechts et al. (2008, section 3.3): shore proximity 30 → 200 km over
+    500 km, √depth 25–500 km and the bathymetry Hessian 25–500 km (both between the 10th and 90th percentiles, which
+    the paper does not give), 10 km coastline, no seeds besides the ocean (Black Sea, Azov, Marmara lost). 393,980
+    triangles (the paper: 436,409, GSHHS and ETOPO1), 205,118 vertices; worst gamma 0.34, smallest angle 13.8°
+    (below the targets), 0.84 % below gamma 0.8, most poor faces away from the coast (the Hessian's sharp size changes
+    over seamounts and trenches). Without the Hessian field: 109,534 vertices, 0.32, 10.1°, 1.05 %.
+  - Hierarchies, `hierarchy_<N>km_coast_<C>km`, levels finest first, the same seeds at every level (20 km coastline:
+    as the uniform configs; 10 km: Black Sea, Azov, Marmara): `hierarchy_20km_coast_20km` (20 / 80 / 320 km; the
+    20 km level has no `shore_proximity` field) 1,085,899 / 130,025 / 69,005 vertices, 6,219 grid points undecoded;
+    `hierarchy_20km_coast_10km` 1,211,259 / 223,398 / 151,616, 6,920; `hierarchy_50km_coast_20km` (50 / 200 km, the
+    meshes of `uniform_50km` and `uniform_200km`) 234,287 / 76,670, 5,845; `hierarchy_50km_coast_10km` 323,882 /
+    164,264, 6,466. Mesh-to-mesh decoders leave out 4–13 nodes. Times 1–4.2 min, at most 3.8 GB.
 - **Descriptions** of all `configs/mesh/*.toml` match their fields (checked on 30 Oct 2026). The `lambrechts*`
-  configs take the smaller of a shore-proximity and a bathymetry field; they said "uniform 300 km" before.
-  `domain.sampling` in them is ignored (the shore-proximity field has its own).
+  configs took the smaller of a shore-proximity and a bathymetry field; they said "uniform 300 km" before.
 - **Coastline version** (checked on 16 Dec 2026): `ne_10m_coastline` (Natural Earth 1:10m physical) has file version
   `5.0.0-pre9` (its `VERSION.txt`), the same file in every release from 5.0.0 to 5.1.2 (May 2022, the latest) and on
   `master` of `nvkelso/natural-earth-vector`; the CDN's zip (naciscdn.org) is that file. The laptop copy is identical
@@ -760,7 +828,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   the fork's `develop`: kit with PR guide, notes (bugs with line numbers), validation script, reference results, data
   and moby-dick's mesh code in `$PROJECT/claude-work/ed336b51-7c1c-4db2-b3ca-b6880ad836fd/seamsh-refactoring-kit{,.tar.gz}` (copy it out before this session's directory is deleted). The script reproduces
   `uniform_120km.msh` exactly (vertices within 1.4e-9 m, same triangles).
-- **Black Sea in the configs (11 Nov 2026):** every ocean config refines the coarsening
+- **Black Sea in the configs (11 Nov–16 Dec 2026; seeds since then):** every ocean config refined the coarsening
   (`[[coarsen_boundaries.fields]]`, 250 m, growth 0.02) and the mesh (`[[fields]]`, 3 km, growth 0.3) with the
   `point_refinement` field at the Bosporus, Dardanelles and Kerch Strait.
 - **Meshes made with seamsh v0.6.0+fork (12 Nov 2026):** `pyproject.toml` pins the fork's release tag (its
@@ -870,10 +938,11 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       check a dataset's own record.
     - Mesh files are declared CC BY-NC-SA 4.0 in every mesh config (perhaps copied from GraphCast's weights license),
       although their inputs need neither NC nor SA (Natural Earth is public domain; GLORYS bathymetry, used by the
-      `lambrechts*` meshes, is under the Copernicus Marine licence, which allows commercial use with attribution, and
-      that attribution is missing from their license text). Trained model weights have no declared license, and the
-      README does not state the data attributions (Copernicus Marine for GLORYS and WAVERYS, C3S for ERA5, CEMS for
-      GloFAS) needed when distributing weights, predictions or derived data. Decisions for the maintainer.
+      `bathymetry_*` and `lambrechts` meshes, is under the Copernicus Marine licence, which allows commercial use with
+      attribution, and that attribution is missing from their license text). Trained model weights have no declared
+      license, and the README does not state the data attributions (Copernicus Marine for GLORYS and WAVERYS, C3S for
+      ERA5, CEMS for GloFAS) needed when distributing weights, predictions or derived data. Decisions for the
+      maintainer.
 <!-- REUSE-IgnoreEnd -->
 - Do not commit `moby-dick.sif`, `moby-dick.def` (generated copy), `spack-env/`, `runs/`, `logs/`, `data/`,
   benchmark `results/` or the local `repro/` reproducers.
