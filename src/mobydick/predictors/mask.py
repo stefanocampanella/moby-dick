@@ -24,8 +24,9 @@ class Mask(base.Predictor):
   """Fills missing inputs and restricts the loss and the predictions to the points of a mask.
 
   `mask` is one boolean array for all predicted variables, or a dataset with one per variable (e.g. per level). The
-  loss only counts the points of the mask; elsewhere, predictions keep the value of the last input (if the variable is
-  an input; NaN otherwise).
+  loss only counts the points of the mask, weighted by `area` (the sea areas of training.loss_masks.get_sea_area;
+  equally without it); elsewhere, predictions keep the value of the last input (if the variable is an input; NaN
+  otherwise).
   """
 
   def __init__(
@@ -33,10 +34,12 @@ class Mask(base.Predictor):
     predictor: base.Predictor,
     mask: xr.DataArray | xr.Dataset,
     value: np.floating | float = 0.0,
+    area: xr.Dataset | None = None,
   ):
     self._predictor = predictor
     self._value = np.float32(value)
     self._mask = mask
+    self._area = area
 
   def _variable_mask(self, name) -> xr.DataArray:
     return self._mask[name] if isinstance(self._mask, xr.Dataset) else self._mask
@@ -68,6 +71,6 @@ class Mask(base.Predictor):
     forcings = forcings.fillna(value=self._value)
     targets = targets.fillna(value=self._value)
     loss_and_diagnostics, predictions = self._predictor.loss_and_predictions(
-      inputs=inputs, targets=targets, forcings=forcings, mask=self._mask, **kwargs
+      inputs=inputs, targets=targets, forcings=forcings, mask=self._mask, area=self._area, **kwargs
     )
     return loss_and_diagnostics, self._restrict(predictions, inputs)

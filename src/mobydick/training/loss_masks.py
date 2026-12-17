@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The points of each target variable that count in the loss."""
+"""The points of each target variable that count in the loss, and their weights (sea areas)."""
 
 from collections.abc import Iterable
 
@@ -54,3 +54,29 @@ def points_outside_the_grid_mask(tendency_std: xr.Dataset, grid: Grid, target_va
     other_dims = [dim for dim in positive.dims if dim not in ("lat", "lon")]
     varying |= positive.any(other_dims).transpose("lat", "lon").values
   return int((varying & ~np.asarray(grid.mask, dtype=bool)).sum())
+
+
+def get_sea_area(dataset: xr.Dataset, levels: Iterable[int]) -> xr.Dataset:
+  """Sea area of each grid cell, the weight of its point in the loss within a level: `areacello × seafrac` of the
+  store (written as they are by moby-dick download), scaled to a mean of 1 over the sea surface (only ratios matter).
+
+  `dataset` is the store opened with all its levels (`level` = depth positions). The result has `surface`, (lat, lon)
+  at the first level, for the variables without levels, and `volume`, (level, lat, lon) at `levels`, with the layer
+  thickness (from `depth_bnds`) as the coordinate `thickness` along level (for thickness level weights).
+  """
+  missing = [name for name in ("areacello", "seafrac", "depth_bnds") if name not in dataset.variables]
+  if missing:
+    raise ValueError(f"The store has no {missing}: the loss weights need the cell geometry of moby-dick download")
+  levels = list(levels)
+  areacello = dataset["areacello"].astype(np.float64).load()
+  seafrac = dataset["seafrac"].astype(np.float64).isel(level=[0, *levels]).load()
+  bounds = dataset["depth_bnds"].sel(level=levels).astype(np.float64).load()
+  surface = areacello * seafrac.isel(level=0, drop=True)
+  scale = float(surface.where(surface > 0).mean())
+  volume = (
+    (areacello * seafrac.isel(level=slice(1, None)))
+    .transpose("level", "lat", "lon")
+    .assign_coords(thickness=bounds.isel({bounds.dims[-1]: 1}) - bounds.isel({bounds.dims[-1]: 0}))
+  )
+  result = xr.Dataset({"surface": surface / scale, "volume": volume / scale})
+  return result.drop_vars([name for name in result.coords if name not in ("lat", "lon", "level", "thickness")])

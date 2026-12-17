@@ -35,7 +35,7 @@ from mobydick.data.grain_runtime import GrainRuntimeConfig
 from mobydick.geometry.grid import check_grid_coordinates
 from mobydick.training import checkpoints, memory
 from mobydick.training.config import TrainingConfig
-from mobydick.training.loss_masks import get_loss_masks, points_outside_the_grid_mask
+from mobydick.training.loss_masks import get_loss_masks, get_sea_area, points_outside_the_grid_mask
 from mobydick.training.optimizer import get_optimizer
 from mobydick.training.parallel import data_parallel, make_batch_mesh, next_batch_on_device
 from mobydick.training.predictor import (
@@ -186,12 +186,14 @@ def run(
       f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
       "predicted nor in the loss. Was the graph store made with the mask of the dataset?"
     )
-  static_data = xarray_jax.wrap_data((tendency_std, loss_masks), to_jax=True, np_contiguous=False)
+  # Within a level, the loss weighs each point by its sea area (the cell geometry of the store, at all its levels).
+  sea_area = get_sea_area(stores.get_dataset(configs.dataset, "all"), dataset.level.values)
+  static_data = xarray_jax.wrap_data((tendency_std, loss_masks, sea_area), to_jax=True, np_contiguous=False)
 
   @hk.transform
-  def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, xr.Dataset]) -> JAXLossAndDiagnostics:
+  def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, xr.Dataset, xr.Dataset]) -> JAXLossAndDiagnostics:
     inputs, targets, forcings = data
-    tendency_std, loss_masks = static_data
+    tendency_std, loss_masks, sea_area = static_data
     predictor = get_predictor(
       configs=configs,
       task=task,
@@ -200,6 +202,7 @@ def run(
       stddev_by_level=None,
       loss_masks=loss_masks,
       diffs_stddev_by_level=tendency_std,
+      sea_area=sea_area,
     )
     loss, diagnostics = predictor.loss(inputs=inputs, targets=targets, forcings=forcings)
     assert loss.dims == ("batch",) and all(scalar.dims == ("batch",) for scalar in diagnostics.values())

@@ -67,9 +67,10 @@ def get_predictor(
   stddev_by_level: xr.Dataset | None,
   loss_masks: xr.Dataset,
   diffs_stddev_by_level: xr.Dataset | None = None,
+  sea_area: xr.Dataset | None = None,
 ) -> Predictor:
   """The model of `[model] architecture` for `task` (with resolved levels), wrapped, outermost first: Mask
-  (per-variable loss masks) -> OutputNormalization (residuals divided by diffs_stddev_by_level) -> InputNormalization
+  (per-variable loss masks, points weighted by sea_area) -> OutputNormalization (residuals divided by diffs_stddev_by_level) -> InputNormalization
   (only with mean_by_level or stddev_by_level) -> Bfloat16Cast."""
   # Deeper one-step predictor, the model of `[model] architecture`.
   predictor = MODELS[configs.model.architecture](
@@ -97,7 +98,7 @@ def get_predictor(
   )
 
   # Mask inputs/outputs. Notice, other not finite values (i.e., inf) are not filled with mask.fill_value.
-  predictor = Mask(predictor, mask=loss_masks, value=configs.mask.fill_value)
+  predictor = Mask(predictor, mask=loss_masks, value=configs.mask.fill_value, area=sea_area)
 
   return predictor
 

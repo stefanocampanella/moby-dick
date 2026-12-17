@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the Mask predictor wrapper: per-variable masks are passed to the loss, and predictions keep the last input
-outside them.
+"""Tests of the Mask predictor wrapper: per-variable masks and the sea areas are passed to the loss, and predictions
+keep the last input outside the masks.
 """
 
 import numpy as np
@@ -24,17 +24,19 @@ from mobydick.predictors.mask import Mask
 
 
 class _Constant(base.Predictor):
-  """Inner predictor predicting a constant, recording the mask it is given for the loss."""
+  """Inner predictor predicting a constant, recording the mask and the areas it is given for the loss."""
 
   def __init__(self, value: float):
     self.value = value
     self.loss_mask = None
+    self.loss_area = None
 
   def __call__(self, inputs, targets_template, forcings, **kwargs):
     return xr.full_like(targets_template, self.value)
 
   def loss_and_predictions(self, inputs, targets, forcings, **kwargs):
     self.loss_mask = kwargs.get("mask")
+    self.loss_area = kwargs.get("area")
     return (xr.DataArray([0.0], dims="batch"), {}), xr.full_like(targets, self.value)
 
 
@@ -74,6 +76,7 @@ def test_predictions_keep_the_input_outside_per_variable_masks():
   np.testing.assert_array_equal(predictions["z"].values, [[9.0, np.nan]])
   assert predictions["x"]["time"].values.tolist() == [1]
   xr.testing.assert_identical(inner.loss_mask, masks)
+  assert inner.loss_area is None
   xr.testing.assert_identical(predictor(inputs, targets, forcings=xr.Dataset()), predictions)
 
 
@@ -85,3 +88,14 @@ def test_a_single_mask_for_all_variables():
   np.testing.assert_array_equal(predictions["y"].values, [[9.0, 6.0]])
   # Missing inputs are filled (0) before being kept.
   np.testing.assert_array_equal(predictions["x"].values, [[[9.0, 2.0], [9.0, 0.0]]])
+
+
+def test_sea_areas_reach_the_loss():
+  """The sea areas given to Mask (the loss weights within a level) reach the loss of the inner predictor."""
+  inputs, targets = _data()
+  area = xr.Dataset({"surface": ("lat", np.array([1.0, 3.0])), "volume": (("level", "lat"), np.ones((2, 2)))})
+  inner = _Constant(9.0)
+  Mask(inner, mask=xr.DataArray(np.array([True, True]), dims="lat"), area=area).loss_and_predictions(
+    inputs, targets, forcings=xr.Dataset()
+  )
+  xr.testing.assert_identical(inner.loss_area, area)

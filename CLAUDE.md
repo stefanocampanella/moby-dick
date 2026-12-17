@@ -166,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (794 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (798 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -643,7 +643,20 @@ so a volume variable's loss is about 1/n_levels of a surface variable's: surface
 `per_variable_weights` 0.0204 = 1/49 to count as one volume variable each (change them with the number of levels;
 0.02 = 1/50 in v1).
 `model.level_weights_coord` (default `depth`) and `model.level_weights_decreasing` (default true) set the level
-weights: linear in that coordinate, summing to 1.
+weights: linear in that coordinate, summing to 1; `level_weights_coord = "thickness"` (since 17 Dec 2026, an option)
+weighs levels in proportion to the layer thickness from the store's `depth_bnds` (49 levels at 1°: 1.0 m at the
+surface to 448 m at the bottom, weights 1.9e-4 to 0.081; `level_weights_decreasing` does not apply).
+**Weights within a level: sea area** (17 Dec 2026, PR "cell-geometry-weights"; maintainer's answer: the default, no
+setting): every point of the loss and of the validation scores weighs `areacello × seafrac` of its level (the cell's
+sea area; a partly sea cell by its share, land 0), replacing GraphCast's `cos(lat)` over the mask
+(`losses.normalized_latitude_weights`, removed). `training.loss_masks.get_sea_area` reads them from the standardized
+store at all its levels (surface weights at the first level for the variables without levels, volume weights at the
+task's levels, scaled to a mean of 1 over the sea surface, with `thickness` as a coordinate); training passes them,
+with the loss masks, through `Mask` to the loss (`area`); without them (tests) points count equally. The volume array
+is one (levels, lat, lon) float32 for all volume variables (about 0.2 GB per GPU at 0.25° and 49 levels). At 1° the
+sea surface is 3.62e14 m² (45,328 cells, 37.5 % of them partly sea); against `cos(lat)` the weight of a cell changes
+by its sea share (median ratio 1.05, 1st percentile 0.005 for nearly-land coastal cells).
+`training.validation` (`spatial_average`, `get_rmse`, `get_acc`, …) takes the same areas as an argument.
 
 **Training loop** (`training/loop.py`, `loop.run`; the command in `training/commands.py`; helpers in `training/`:
 `predictor`, `optimizer`, `checkpoints`, `saved_model`, `parallel`, `tensorboard`, `memory`, `loss_masks`): reads the
@@ -693,7 +706,7 @@ log) predicts GPU OOM before training starts.
     to check restores (`APPTAINERENV_XLA_FLAGS`).
 
 **Predictor stack** (`training.predictor.get_predictor`), outermost first:
-`Mask` (`predictors/mask.py`, per-variable loss masks) → `OutputNormalization` (`predictors/normalization.py`, residuals
+`Mask` (`predictors/mask.py`, per-variable loss masks, sea-area weights) → `OutputNormalization` (`predictors/normalization.py`, residuals
 / tendency_std) →
 [`InputNormalization`, only with input statistics; the standardized store needs none] → `Bfloat16Cast`
 (`predictors/casting.py`)
