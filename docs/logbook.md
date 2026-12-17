@@ -1989,3 +1989,18 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   56 s, JSON 44 KB instead of 160 KB.
 - Request (15 Dec): the JSON output becomes optional, `--json FILE` (as `make-ocean-mesh --msh`); without it the
   command only prints the tables.
+
+
+## 2026-12-15 12:20: decoder cutoff (`feature/decoder-cutoff`)
+
+- Request: drop the long decoder edges of coarser meshes (basins the mesh leaves out are decoded from distant faces),
+  in the most general way: project each receiver onto the plane of its closest face and keep it only if the
+  projection is within k circumradii of the face's circumcentre. Feasibility checked first (prototype on the
+  hierarchy: 0.1 s and ~170 MB per decoder, against 11 s for the closest-face query; radial and orthogonal projection
+  give weights within 2e-4). Decided: one k for every decoder, 1.5 as a first try, and the clamped weights kept.
+- `basis_utils.circumcircle_distances`, `model_graphs.decoder(mesh, points, circumradius_factor)`, the setting
+  `[graph] decoder_circumradius_factor` (≥ 1) in every mesh config and a root attribute of graph files; `ModelGraphs` no
+  longer requires every lower node to be decoded.
+- Hierarchy 50/120/300 km at 1.5: 1,213 grid, 6,343 mesh0 and 1,790 mesh1 nodes undecoded; longest decoder edges 75 /
+  186 / 480 km (196 / 1,546 / 2,007 before). Black Sea–Aegean and Gulf of Boothia–Foxe Basin lose their shortcut
+  through the coarse decoders (0–4 steps before, 20–29 and 62 after).

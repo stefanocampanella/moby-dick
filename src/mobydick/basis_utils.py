@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The closest face of a triangular mesh to points, with the barycentric coordinates of the closest point: the decoder
-edges and weights of `mobydick.model_graphs`."""
+"""The closest face of a triangular mesh to points, with the barycentric coordinates of the closest point, and how far
+the points are from the faces' circumcircles: the decoder edges and weights of `mobydick.model_graphs`."""
 
 import logging
 
@@ -54,3 +54,27 @@ def barycentric_coordinates(mesh: Mesh, points: np.ndarray) -> tuple[np.ndarray,
     weights[rows] = np.eye(3)[nearest]
     logger.warning(f"{len(rows)} point(s) closest to degenerate faces: weight 1 on the face's nearest vertex")
   return np.asarray(face_indices), weights, np.asarray(distances)
+
+
+def circumcircle_distances(triangles: np.ndarray, points: np.ndarray) -> np.ndarray:
+  """Distance from the circumcentre of each triangle to the orthogonal projection of its point onto the triangle's
+  plane, in circumradii: at most 1 when the projection lies in the triangle (a triangle lies in its circumcircle).
+  NaN for a degenerate triangle (no circumcircle).
+
+  Args:
+    triangles: Vertices of the triangles [num_points, 3, 3].
+    points: One point per triangle [num_points, 3], in the coordinates of the triangles.
+  """
+  a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+  ab, ac = b - a, c - a
+  normal = np.cross(ab, ac)
+  squared_normal = np.einsum("ij,ij->i", normal, normal)[:, None]
+  with np.errstate(divide="ignore", invalid="ignore"):
+    # The circumcentre relative to a (https://en.wikipedia.org/wiki/Circumcircle#Higher_dimensions).
+    centre = (
+      np.einsum("ij,ij->i", ac, ac)[:, None] * np.cross(normal, ab)
+      + np.einsum("ij,ij->i", ab, ab)[:, None] * np.cross(ac, normal)
+    ) / (2 * squared_normal)
+    offset = points - a
+    projected = offset - np.einsum("ij,ij->i", offset, normal)[:, None] / squared_normal * normal
+    return np.linalg.norm(projected - centre, axis=1) / np.linalg.norm(centre, axis=1)

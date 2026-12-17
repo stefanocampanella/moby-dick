@@ -246,6 +246,13 @@ class GraphConfig(ApplicationConfig):
     "from the grid and from each mesh to the next coarser one. 0.6 already connects every grid point inside a "
     "triangle; GraphCast found that 1 gives better predictions, but it triples the encoder edges of the ocean meshes"
   )
+  decoder_circumradius_factor: float = Field(
+    ge=1.0,
+    description="Decoder cutoff, for the decoder to the grid and from each mesh to the next finer one: a node whose "
+    "projection onto the plane of its closest face is farther than this many circumradii from the face's "
+    "circumcentre gets no decoder edges (e.g. a node in a basin that the mesh leaves out). At least 1, which keeps "
+    "every node inside a face; inf keeps every node",
+  )
 
 
 class LevelConfig(ApplicationConfig):

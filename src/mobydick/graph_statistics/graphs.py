@@ -16,7 +16,8 @@
 (`mobydick.model_graphs.ModelGraphs`, the graphs the model trains on):
 - grid -> mesh 0 and mesh i-1 -> mesh i: the encoders (radius query);
 - processors: the mesh's edges (`MeshGraph.edges`: every face edge in both directions, or the multi-mesh's edges);
-- mesh i -> mesh i-1 and mesh 0 -> grid: the decoders (the 3 vertices of the closest face of each receiver).
+- mesh i -> mesh i-1 and mesh 0 -> grid: the decoders (the 3 vertices of the closest face of each receiver, none for
+  a receiver too far from the mesh).
 """
 
 import dataclasses

@@ -90,7 +90,9 @@ def write_graphs(
 ) -> None:
   """Build the graphs of a model on `grid` and `meshes` (finest first) and write them, with the meshes' size fields,
   to the graph file `output_path`."""
-  graphs = model_graphs.build(meshes, grid, configs.radius_query_fraction_edge_length)
+  graphs = model_graphs.build(
+    meshes, grid, configs.radius_query_fraction_edge_length, configs.decoder_circumradius_factor
+  )
   write_graph_file(output_path, graphs, size_fields)
 
 

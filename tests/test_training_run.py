@@ -76,7 +76,7 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(tendency_std), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   graph = root / "graphs.nc"
-  write_graph_file(graph, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], get_grid(mask_path), 0.6))
+  write_graph_file(graph, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))
 
   text = PRODUCTION_CONFIG.read_text()
   for pattern, replacement in (

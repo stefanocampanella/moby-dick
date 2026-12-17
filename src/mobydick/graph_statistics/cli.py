@@ -173,6 +173,7 @@ def graph_statistics_command(
       "settings": config.model_dump(mode="json"),
       "regions_file": str(regions_path),
       "radius_query_fraction_edge_length": model_graphs.radius_query_fraction_edge_length,
+      "decoder_circumradius_factor": model_graphs.decoder_circumradius_factor,
     }
     json_path.write_text(json.dumps(finite_or_null({**output, **results}), indent=1, allow_nan=False))
     logger.info(f"Wrote {json_path}")

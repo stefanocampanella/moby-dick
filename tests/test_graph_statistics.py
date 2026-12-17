@@ -109,7 +109,7 @@ def _config(steps: list[int], **settings) -> config.GraphStatisticsConfig:
 
 def _built(meshes, grid: Grid, radius_query_fraction: float = 0.6) -> list[graphs.Graph]:
   """The graphs of a model on `grid` and `meshes`, as graph-statistics reads them from a graph file."""
-  return graphs.graph_list(model_graphs.build(meshes, grid, radius_query_fraction))
+  return graphs.graph_list(model_graphs.build(meshes, grid, radius_query_fraction, 1.5))
 
 
 @pytest.mark.parametrize("offset", [0.0, 1.0 / 12.0], ids=["dyadic", "twelfth"])
@@ -119,7 +119,7 @@ def test_graphs_equal_the_models(tiny_model, offset):
   grid nodes; also on a grid shifted by 1/12°, whose coordinates are not exact in float32."""
   grid = _grid()
   grid = Grid(lat=grid.lat + offset, lon=grid.lon + offset, mask=grid.mask)
-  model_graph_set = model_graphs.build([tiny_model.mesh_data], grid, 0.6)
+  model_graph_set = model_graphs.build([tiny_model.mesh_data], grid, 0.6, 1.5)
   captured = {}
 
   def build():
@@ -165,7 +165,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   assert decoder.sender_nodes.name == "mesh_1" and decoder.receiver_nodes.size == len(fine)
   np.testing.assert_array_equal(np.bincount(decoder.receivers), 3)
   results = cli.compute(
-    model_graphs.build(meshes, _grid(), 0.6), _config([2, 1], num_sources=4, squashed={"num_sources": 8})
+    model_graphs.build(meshes, _grid(), 0.6, 1.5), _config([2, 1], num_sources=4, squashed={"num_sources": 8})
   )
   assert [(c["lower"], c["upper"]) for c in results["coverage"]] == [("grid", "mesh_0"), ("mesh_0", "mesh_1")]
   assert results["coverage"][1]["lower_in_both"]["percent"] == 100.0
@@ -456,7 +456,7 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   number of meshes are refused."""
   graph_path = tmp_path / "graphs.nc"
   grid = get_grid(mask_path)
-  write_graph_file(graph_path, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], grid, 0.6))
+  write_graph_file(graph_path, model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], grid, 0.6, 1.5))
   config_path = write_config(
     {
       "graph": str(graph_path),
@@ -607,7 +607,7 @@ def test_reach_matches_the_models_dependencies(steps):
   mask[10:14, 20:30] = False  # A continent: grid points without nodes, and coasts.
   mesh = icosahedral_mesh.get_multi_mesh_data(3)
   model_config = ModelConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
-  model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6)
+  model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
   task = TaskConfig(
     input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
   )
@@ -785,7 +785,7 @@ def test_compute_rejects_connections_without_regions():
   meshes = [icosahedral_mesh.get_multi_mesh_data(1)]
   settings = _config([1], basin_connections=[{"basin": "a", "ocean": "b"}])
   with pytest.raises(ValueError, match="undefined regions"):
-    cli.compute(model_graphs.build(meshes, _grid(), 0.6), settings)
+    cli.compute(model_graphs.build(meshes, _grid(), 0.6, 1.5), settings)
 
 
 def test_regions_across_the_antimeridian():

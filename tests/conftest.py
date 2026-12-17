@@ -243,7 +243,7 @@ class TinyModel:
     from mobydick.dataloader_utils import Grid
 
     mask = np.ones((self.lat.size, self.lon.size), bool) if mask is None else mask
-    return model_graphs.build([self.mesh_data], Grid(lat=self.lat, lon=self.lon, mask=mask), 0.6)
+    return model_graphs.build([self.mesh_data], Grid(lat=self.lat, lon=self.lon, mask=mask), 0.6, 1.5)
 
   def leviathan(self, scan: bool = False, mask: np.ndarray | None = None, **options):
     from mobydick.leviathan.model import Leviathan
