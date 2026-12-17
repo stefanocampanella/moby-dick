@@ -59,6 +59,11 @@ class DownloadConfig(BaseModel):
     default=16,
     description="TensorStore concurrency of file I/O, S3 requests, decoding and encoding",
   )
+  climatology_group: str = Field(default="climatology", description="Group of the statistics repository")
+  anomaly_std_group: str = Field(default="anomaly_std", description="Group of the statistics repository")
+  period: tuple[datetime.date, datetime.date] | None = Field(
+    default=None, description="Days of the dataset to standardize (inclusive). None: all of them"
+  )
   masks: dict[str, list[str]] = Field(
     default_factory=dict,
     description="Static mask variable -> variables it masks: values outside the mask are 0. A mask with depth masks "
@@ -95,6 +100,8 @@ class DownloadConfig(BaseModel):
       raise ValueError(f"masks cannot mask each other: {sorted(overlap)}")
     if self.reference_period is not None and self.reference_period[0] > self.reference_period[1]:
       raise ValueError("reference_period must start before it ends")
+    if self.period is not None and self.period[0] > self.period[1]:
+      raise ValueError("period must start before it ends")
     return self
 
 

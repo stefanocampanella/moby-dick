@@ -38,6 +38,14 @@ _CONFIG_OPTION = click.option(
 _OVERWRITE_OPTION = click.option("--overwrite", is_flag=True, default=False, help="Overwrite OUTPUT if it exists.")
 
 
+_DATASET_REF_OPTION = click.option(
+  "--dataset-ref",
+  default="main",
+  show_default=True,
+  help="Branch, tag or snapshot id of the DATASET repository to read.",
+)
+
+
 _OUTPUT_ARGUMENT = click.argument(
   "output_path",
   metavar="OUTPUT",
@@ -65,22 +73,24 @@ def _set_up[Config: (DownloadConfig, MaskDownloadConfig, TendencyStdConfig)](
 @click.argument("dataset_path", metavar="DATASET", type=str)
 @_OUTPUT_ARGUMENT
 @_CONFIG_OPTION
+@_DATASET_REF_OPTION
 @_OVERWRITE_OPTION
 @options.LOG_LEVEL_OPTION
 def download_mask(
   dataset_path: str,
   output_path: pathlib.Path,
   config_path: pathlib.Path | None = None,
+  dataset_ref: str = "main",
   overwrite: bool = False,
   log_level: str = "info",
 ):
   """Write a mask of DATASET at one depth level to OUTPUT, a local Zarr store holding one boolean DataArray.
 
-  DATASET is a Zarr store with consolidated metadata, given as a local path or a URL (e.g. s3://bucket/path). The
-  mask variable and level come from the settings (mobydick.data.config.MaskDownloadConfig).
+  DATASET is an Icechunk repository, a local path or s3://bucket/prefix (read anonymously). The mask variable and
+  level come from the settings (mobydick.data.config.MaskDownloadConfig); the snapshot read is in the attributes.
   """
   configs = _set_up(MaskDownloadConfig, config_path, output_path, overwrite, log_level)
-  write_mask_store(dataset_path, output_path, configs, overwrite)
+  write_mask_store(dataset_path, output_path, configs, overwrite, dataset_ref=dataset_ref)
 
 
 @click.command()
@@ -99,8 +109,8 @@ def compute_tendency_std(
   """Write the standard deviation of the one-step differences of STANDARDIZED to OUTPUT, a local Zarr store.
 
   STANDARDIZED is a store written by moby-dick download, given as a local path or a URL (e.g. s3://bucket/path). The
-  output (tendency_std of the training configs) normalizes the residuals predicted by the model. Settings:
-  mobydick.data.config.TendencyStdConfig.
+  output (tendency_std of the training configs) normalizes the residuals predicted by the model and keeps the
+  attributes of STANDARDIZED (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
   """
   configs = _set_up(TendencyStdConfig, config_path, output_path, overwrite, log_level)
   write_tendency_std_store(standardized_path, output_path, configs, overwrite)
@@ -108,25 +118,41 @@ def compute_tendency_std(
 
 @click.command()
 @click.argument("dataset_path", metavar="DATASET", type=str)
-@click.argument("climatology_path", metavar="CLIMATOLOGY", type=str)
-@click.argument("anomaly_std_path", metavar="ANOMALY_STD", type=str)
+@click.argument("statistics_path", metavar="STATISTICS", type=str)
 @_OUTPUT_ARGUMENT
 @_CONFIG_OPTION
+@_DATASET_REF_OPTION
+@click.option(
+  "--statistics-ref",
+  default="main",
+  show_default=True,
+  help="Branch, tag or snapshot id of the STATISTICS repository to read.",
+)
 @_OVERWRITE_OPTION
 @options.LOG_LEVEL_OPTION
 def download(
   dataset_path: str,
-  climatology_path: str,
-  anomaly_std_path: str,
+  statistics_path: str,
   output_path: pathlib.Path,
   config_path: pathlib.Path | None = None,
+  dataset_ref: str = "main",
+  statistics_ref: str = "main",
   overwrite: bool = False,
   log_level: str = "info",
 ):
   """Write the standardized anomalies of DATASET to OUTPUT, a local Zarr store with consolidated metadata.
 
-  DATASET, CLIMATOLOGY and ANOMALY_STD are Zarr stores with consolidated metadata, given as local paths or URLs
-  (e.g. s3://bucket/path). Settings: mobydick.data.config.DownloadConfig (Zarr v2 without a config file).
+  DATASET and STATISTICS are Icechunk repositories, local paths or s3://bucket/prefix (read anonymously); STATISTICS
+  holds the climatology and anomaly_std groups. The snapshots read are in the attributes of OUTPUT. Settings:
+  mobydick.data.config.DownloadConfig (Zarr v2 without a config file).
   """
   configs = _set_up(DownloadConfig, config_path, output_path, overwrite, log_level)
-  write_standardized_store(dataset_path, climatology_path, anomaly_std_path, output_path, configs, overwrite)
+  write_standardized_store(
+    dataset_path,
+    statistics_path,
+    output_path,
+    configs,
+    overwrite,
+    dataset_ref=dataset_ref,
+    statistics_ref=statistics_ref,
+  )

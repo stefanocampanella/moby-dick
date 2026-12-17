@@ -14,21 +14,22 @@
 # limitations under the License.
 """Write the standardized anomalies of a dataset, its mask and the tendency statistics to local Zarr stores.
 
+The dataset and its statistics are read from Icechunk repositories (a local path, or s3://bucket/prefix read
+anonymously) at a branch, tag or snapshot; the snapshots read are recorded in the attributes of the outputs.
 Time-dependent variables become anomaly z-scores with respect to a 365-day climatology and anomaly standard deviation,
 static variables are min-max normalized, missing values are filled with 0 and all variables are float32. Training
 reads these stores (mobydick.data.source.StandardizedAnomalySource), adding the batch dimension and relative time.
 """
 
 import logging
-import os
 import pathlib
 import time
 from collections.abc import Hashable
 
-import botocore.session
 import dask
 import dask.array
 import humanize
+import icechunk
 import numcodecs
 import numpy as np
 import tensorstore
@@ -59,39 +60,56 @@ def climatology_index(time: xr.DataArray) -> np.ndarray:
   return dayofyear - 1 - after_feb_28
 
 
-def get_aws_credentials() -> dict:
-  """Return the TensorStore AWS credentials matching those of fsspec (botocore), resolved from the environment.
-
-  TensorStore cannot run a profile's credential_process (e.g. AWS_PROFILE with a signing helper): the keys resolved by
-  botocore are exported to the environment of this process, without refreshing them. FSSPEC_S3_ANON=true, or no
-  credentials, selects anonymous access.
-  """
-  credentials = None
-  if os.environ.get("FSSPEC_S3_ANON", "").lower() not in ("1", "true"):
-    credentials = botocore.session.Session().get_credentials()
-  if credentials is None:
-    logger.info("Reading S3 anonymously")
-    return {"type": "anonymous"}
-  credentials = credentials.get_frozen_credentials()
-  if credentials.access_key is None or credentials.secret_key is None:
-    raise ValueError("The resolved AWS credentials have no access key or secret key")
-  os.environ["AWS_ACCESS_KEY_ID"] = credentials.access_key
-  os.environ["AWS_SECRET_ACCESS_KEY"] = credentials.secret_key
-  if credentials.token:
-    os.environ["AWS_SESSION_TOKEN"] = credentials.token
+def _repository(location: str) -> icechunk.Repository:
+  """Open the Icechunk repository at a local path or at s3://bucket/prefix (read anonymously)."""
+  if location.startswith("s3://"):
+    bucket, _, prefix = location.removeprefix("s3://").partition("/")
+    storage = icechunk.s3_storage(bucket=bucket, prefix=prefix.rstrip("/") or None, anonymous=True)
+  elif "://" in location:
+    raise ValueError(f"{location}: expected a local path or s3://bucket/prefix")
   else:
-    os.environ.pop("AWS_SESSION_TOKEN", None)
-  return {"type": "environment"}
+    storage = icechunk.local_filesystem_storage(location)
+  return icechunk.Repository.open(storage)
 
 
-def open_input(path: str, context: tensorstore.Context) -> xr.Dataset:
-  """Open a Zarr store with consolidated metadata, given as a local path or a URL (e.g. s3://bucket/path).
+def read_session(location: str, ref: str = "main") -> icechunk.Session:
+  """A read-only session of the repository at location, at a branch, a tag or a snapshot id (tried in this order)."""
+  logger.info(f"Opening {location} at {ref}")
+  repository = _repository(location)
+  if ref in repository.list_branches():
+    return repository.readonly_session(branch=ref)
+  if ref in repository.list_tags():
+    return repository.readonly_session(tag=ref)
+  return repository.readonly_session(snapshot_id=ref)
 
-  Data variables are read with TensorStore, undecoded (e.g. masks are integers); coordinates are decoded by xarray.
-  Metadata of remote stores is read with fsspec, data with TensorStore: S3 credentials come from the environment
-  (e.g. AWS_PROFILE, or FSSPEC_S3_ANON=true for anonymous access) and from the context (get_aws_credentials).
+
+def open_input(session: icechunk.Session, group: str | None = None) -> xr.Dataset:
+  """Open a group of an Icechunk session lazily, with one Dask chunk per Zarr chunk.
+
+  Data variables are undecoded (e.g. masks keep their integer type); coordinates are decoded by xarray. Undecoded
+  variables keep their `_FillValue` among the attributes, where it would become the fill value of the outputs (a NaN
+  fill of a float mask turns into `True` in the boolean mask store, so that every sea point reads as missing): it is
+  dropped, as missing values are NaN in the floats read and the outputs set their own encoding.
   """
+  dataset = xr.open_zarr(session.store, group=group, consolidated=False, mask_and_scale=False, chunks={})
+  for variable in dataset.variables.values():
+    variable.attrs.pop("_FillValue", None)
+  return dataset
+
+
+def _provenance(**sessions: tuple[str, icechunk.Session]) -> dict[str, str]:
+  """Attributes recording the repository and snapshot of each input, e.g. input_dataset, input_dataset_snapshot."""
+  attrs = {}
+  for name, (location, session) in sessions.items():
+    attrs[f"input_{name}"] = location
+    attrs[f"input_{name}_snapshot"] = session.snapshot_id
+  return attrs
+
+
+def open_standardized(path: str, io_threads: int) -> xr.Dataset:
+  """Open a standardized store (written by moby-dick download) lazily with TensorStore, keeping its depth dimension."""
   logger.info(f"Opening {path}")
+  context = get_tensorstore_context(io_threads)
   return xarray_tensorstore.open_zarr(path, context=context, mask_and_scale=False, consolidated=True)
 
 
@@ -108,7 +126,7 @@ def _variable_masks(dataset: xr.Dataset, configs: DownloadConfig) -> dict[Hashab
   for mask_name, names in configs.masks.items():
     if mask_name not in dataset:
       raise ValueError(f"Mask {mask_name!r} not in the dataset")
-    mask = xarray_tensorstore.read(dataset[mask_name]).compute().astype(bool).drop_encoding()
+    mask = dataset[mask_name].compute().astype(bool).drop_encoding()
     for name in names:
       if name not in dataset:
         raise ValueError(f"Variable {name!r} of mask {mask_name!r} not in the dataset")
@@ -138,7 +156,7 @@ def _anomaly_std_floor(anomaly_std: xr.DataArray, inside: xr.DataArray | None) -
   """
 
   def smallest_positive(std: xr.DataArray, mask: xr.DataArray | None) -> float:
-    values = xarray_tensorstore.read(std).values
+    values = std.values
     positive = values > 0
     if mask is not None:
       positive &= np.broadcast_to(mask.transpose(*std.dims[1:]).values, values.shape)
@@ -168,7 +186,7 @@ def _min_max(values: xr.DataArray, inside: xr.DataArray | None) -> xr.DataArray:
   """Min-max normalize a static field over the points inside its mask; integer fields (masks) are only cast."""
   if not np.issubdtype(values.dtype, np.floating):
     return values.astype(np.float32)
-  values = xarray_tensorstore.read(values).compute()
+  values = values.compute()
   inside_values = values if inside is None else values.where(inside)
   minimum = inside_values.min()
   span = inside_values.max() - minimum
@@ -353,7 +371,7 @@ def get_mask(dataset: xr.Dataset, configs: MaskDownloadConfig) -> xr.DataArray:
   elif configs.level != 0:
     raise ValueError(f"Mask {configs.name!r} has no depth dimension: level must be 0")
   # The source encoding (e.g. an integer dtype and fill value) does not apply to booleans.
-  mask = xarray_tensorstore.read(mask).compute().astype(bool).drop_encoding()
+  mask = mask.compute().astype(bool).drop_encoding()
   mask.attrs["history"] = (
     f"{mask.attrs.get('history', '')}\n{configs.name} at depth position {configs.level}, as booleans (moby-dick "
     "download-mask)."
@@ -397,18 +415,17 @@ def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dat
   return dataset
 
 
-def input_context(io_threads: int, *paths: str) -> tensorstore.Context:
-  """TensorStore context of the inputs, with S3 credentials if any of them is on S3."""
-  is_s3 = any(path.startswith("s3://") for path in paths)
-  return get_tensorstore_context(io_threads, get_aws_credentials() if is_s3 else None)
-
-
 def write_mask_store(
-  dataset_path: str, output_path: pathlib.Path, configs: MaskDownloadConfig, overwrite: bool = False
+  dataset_path: str,
+  output_path: pathlib.Path,
+  configs: MaskDownloadConfig,
+  overwrite: bool = False,
+  dataset_ref: str = "main",
 ) -> None:
-  """Write the mask of the dataset at dataset_path (moby-dick download-mask) to output_path."""
-  dataset = open_input(dataset_path, input_context(1, dataset_path))
-  mask = get_mask(dataset, configs)
+  """Write the mask of the dataset repository at dataset_path (moby-dick download-mask) to output_path."""
+  session = read_session(dataset_path, dataset_ref)
+  mask = get_mask(open_input(session), configs)
+  mask.attrs.update(_provenance(dataset=(dataset_path, session)))
   logger.info(f"Writing {configs.name} ({dict(mask.sizes)}, {int(mask.sum())} unmasked points) to {output_path}")
   mask.to_zarr(output_path, mode="w" if overwrite else "w-", zarr_format=configs.zarr_format, consolidated=True)
 
@@ -417,8 +434,8 @@ def write_tendency_std_store(
   standardized_path: str, output_path: pathlib.Path, configs: TendencyStdConfig, overwrite: bool = False
 ) -> None:
   """Write the tendency_std of the standardized store at standardized_path (moby-dick compute-tendency-std) to
-  output_path."""
-  standardized = open_input(standardized_path, input_context(configs.io_threads, standardized_path))
+  output_path. The attributes of the store (e.g. the input snapshots) are carried over."""
+  standardized = open_standardized(standardized_path, configs.io_threads)
   result = tendency_std(standardized, configs)
   compressor = _compressor(configs.compressor, configs.zarr_format)
   encoding = {
@@ -446,21 +463,33 @@ def write_tendency_std_store(
 
 def write_standardized_store(
   dataset_path: str,
-  climatology_path: str,
-  anomaly_std_path: str,
+  statistics_path: str,
   output_path: pathlib.Path,
   configs: DownloadConfig,
   overwrite: bool = False,
+  dataset_ref: str = "main",
+  statistics_ref: str = "main",
 ) -> None:
-  """Write the standardized anomalies of the dataset at dataset_path (moby-dick download) to output_path."""
-  context = input_context(configs.io_threads, dataset_path, climatology_path, anomaly_std_path)
-  dataset = open_input(dataset_path, context)
-  climatology = open_input(climatology_path, context)
-  anomaly_std = open_input(anomaly_std_path, context)
+  """Write the standardized anomalies of the dataset repository at dataset_path (moby-dick download), with the
+  statistics of the repository at statistics_path, to output_path."""
+  dataset_session = read_session(dataset_path, dataset_ref)
+  statistics_session = read_session(statistics_path, statistics_ref)
+  dataset = open_input(dataset_session)
+  if configs.period is not None:
+    start, end = (np.datetime64(day, "D") for day in configs.period)
+    dataset = dataset.sel(time=slice(start, end + np.timedelta64(1, "D") - np.timedelta64(1, "ns")))
+    if dataset.sizes["time"] == 0:
+      raise ValueError(f"No timesteps of {dataset_path} in the period {configs.period[0]} to {configs.period[1]}")
+  climatology = open_input(statistics_session, configs.climatology_group)
+  anomaly_std = open_input(statistics_session, configs.anomaly_std_group)
 
   standardized = standardize(dataset, climatology, anomaly_std, configs)
+  standardized.attrs.update(
+    _provenance(dataset=(dataset_path, dataset_session), statistics=(statistics_path, statistics_session))
+  )
   logger.info(f"Writing {humanize.naturalsize(standardized.nbytes)} (uncompressed) to {output_path}")
   start_time = time.perf_counter()
+  context = get_tensorstore_context(configs.io_threads)
   with (
     dask.config.set(scheduler="threads", num_workers=configs.num_workers),
     ProgressBar(dt=5),
