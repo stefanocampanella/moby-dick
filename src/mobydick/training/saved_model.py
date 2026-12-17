@@ -99,18 +99,42 @@ def _write(path: pathlib.Path, settings: SavedModelSettings, params: dict[str, d
   zarr.consolidate_metadata(path)
 
 
+def _move_into_place(temporary: pathlib.Path, output_path: pathlib.Path) -> None:
+  """Replace output_path (a saved model, or a link to one) by the complete model in temporary: the old one is renamed
+  aside, put back if the new one cannot take its place, and deleted only once it has."""
+  backup = output_path.with_name(f".{output_path.name}.old-{uuid.uuid4().hex}")
+  if output_path.exists() or output_path.is_symlink():
+    output_path.rename(backup)  # A link is renamed itself, its target kept.
+  try:
+    temporary.rename(output_path)
+  except BaseException:
+    if backup.exists() or backup.is_symlink():
+      backup.rename(output_path)
+    raise
+  if backup.is_symlink():
+    backup.unlink()
+  elif backup.exists():
+    try:
+      shutil.rmtree(backup)
+    except OSError as error:
+      logger.warning(f"The model is saved, but its previous version {backup} could not be deleted: {error}")
+
+
 def save_model(
   output_path: pathlib.Path, configs: TrainingConfig, task: Task, params: Params, *, overwrite: bool = False
 ) -> None:
   """Save the model's settings and parameters to the directory output_path (an existing saved model is replaced with
   overwrite). Every process takes part (the parameters are global arrays); the first one writes, into a temporary
-  directory beside output_path that is renamed when complete, so that an interrupted save leaves no partial model."""
+  directory beside output_path that takes its place when complete, so that an interrupted save leaves the previous
+  model (or none), never a partial one."""
   settings = SavedModelSettings(
     model=configs.model, task=task, description=configs.description, license=configs.license
   )
-  # Every process checks (a shared filesystem), so that none waits for a primary that failed.
+  # Every process checks (a shared filesystem), so that none waits for a primary that failed; the barrier keeps the
+  # primary from writing before all have checked.
   if output_path.exists() and not (overwrite and is_saved_model(output_path)):
     raise ValueError(f"{output_path} exists" + (" and is not a saved model" if overwrite else ": pass overwrite"))
+  multihost_utils.sync_global_devices("save_model_checked")
   host_params = {module: {name: _on_host(value) for name, value in leaves.items()} for module, leaves in params.items()}
   if jax.process_index() == 0:
     logger.info(f"Saving the model to {output_path}")
@@ -118,12 +142,7 @@ def save_model(
     temporary = output_path.with_name(f".{output_path.name}.tmp-{uuid.uuid4().hex}")
     try:
       _write(temporary, settings, host_params)
-      # A link to a saved model is replaced by the new model, its target kept.
-      if output_path.is_symlink():
-        output_path.unlink()
-      elif output_path.exists():
-        shutil.rmtree(output_path)
-      temporary.rename(output_path)
+      _move_into_place(temporary, output_path)
     finally:
       if temporary.exists():
         shutil.rmtree(temporary)

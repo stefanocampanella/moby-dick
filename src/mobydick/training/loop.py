@@ -102,8 +102,8 @@ def check_writable_paths(
 
   # The final model is written to the directory output_path, whose parent directory is created if missing. Without
   # overwrite, output_path must not exist; with overwrite, an existing one must be a saved model. save_model writes the
-  # new one in a temporary directory beside it, then deletes the old one (every directory in it must be writable) and
-  # renames the new one (the parent must be writable).
+  # new one in a temporary directory beside it, renames the old one aside and the new one into place (the parent must
+  # be writable), then deletes the old one (every directory in it must be writable).
   ensure_directory_exists(output_path.parent)
   if output_path.exists():
     if not overwrite:

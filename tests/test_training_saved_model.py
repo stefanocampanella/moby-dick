@@ -97,6 +97,39 @@ def test_an_interrupted_save_leaves_the_previous_model(configs, tmp_path, monkey
   assert load_model(tmp_path / "model").settings.task.levels == (0,)
 
 
+def test_a_model_that_cannot_take_the_place_of_the_previous_one_leaves_it(configs, tmp_path, monkeypatch):
+  """The previous model is renamed aside before the new one takes its place, and put back if that fails: replacing it
+  never leaves part of the old model (its deletion comes last)."""
+  params = _replicated_params()
+  save_model(tmp_path / "model", configs, configs.task.resolve([0]), params)
+  rename = pathlib.Path.rename
+
+  def failing_rename(self, target):
+    if ".tmp-" in self.name:
+      raise OSError("rename failed")
+    return rename(self, target)
+
+  monkeypatch.setattr(pathlib.Path, "rename", failing_rename)
+  with pytest.raises(OSError, match="rename failed"):
+    save_model(tmp_path / "model", configs, configs.task.resolve([1]), params, overwrite=True)
+  monkeypatch.undo()
+  assert sorted(path.name for path in tmp_path.iterdir()) == ["model"]
+  assert load_model(tmp_path / "model").settings.task.levels == (0,)
+
+
+def test_a_link_to_a_saved_model_is_replaced_and_its_target_kept(configs, tmp_path):
+  """With overwrite, an output that is a link to a saved model becomes the new model, and the model it pointed to is
+  kept (it may be another run's)."""
+  params = _replicated_params()
+  save_model(tmp_path / "previous", configs, configs.task.resolve([0]), params)
+  (tmp_path / "model").symlink_to(tmp_path / "previous")
+  save_model(tmp_path / "model", configs, configs.task.resolve([1]), params, overwrite=True)
+  assert not (tmp_path / "model").is_symlink()
+  assert load_model(tmp_path / "model").settings.task.levels == (1,)
+  assert load_model(tmp_path / "previous").settings.task.levels == (0,)
+  assert sorted(path.name for path in tmp_path.iterdir()) == ["model", "previous"]
+
+
 def test_saved_settings_are_validated(configs, tmp_path):
   """The settings are JSON that loading validates: a task whose levels are a selection ("all", a slice) instead of the
   depth positions the model was trained on, or an unknown key, is refused rather than loaded into a wrong model."""

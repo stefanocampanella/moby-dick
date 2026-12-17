@@ -2195,3 +2195,7 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Shipped configs, `mesh_study.sh` (stores are directories: `-d`), JUBE, bats and tests use `.zarr`. Existing graph
   files are not read: regenerate them (needed anyway for the 16 Dec configs) or convert with
   `xr.open_datatree(nc).to_zarr(...)`.
+- `/code-review high` of the branch: (1) without `--overwrite`, a slow process could find the model process 0 had
+  just written and raise "exists" while process 0 waited at the barrier: a barrier now follows the check; (2) the old
+  model was deleted before the new one took its place, so a failure or a kill in between left part of it: the old
+  model is now renamed aside, put back if the rename of the new one fails, and deleted last (`_move_into_place`).
