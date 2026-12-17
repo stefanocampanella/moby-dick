@@ -81,15 +81,15 @@ def test_skipna_ignores_missing_points(truth):
 
 
 def test_climatology_reference_of_the_target_days(truth):
-  """The climatology of each target's day of year, on the target times and levels."""
-  day_of_year = np.arange(1, 367)
+  """The climatology of each target's day, from a 365-day climatology with time bins 0-364 as published (Feb 29
+  takes Feb 28's bin, later days shift back), on the target times and levels."""
   climatology = xr.Dataset(
-    {"t": (("dayofyear", "level", "lat", "lon"), np.broadcast_to(day_of_year[:, None, None, None], (366, 3, 4, 4)))},
-    coords={"dayofyear": day_of_year, "level": [0, 1, 2], "lat": LAT, "lon": LON},
+    {"t": (("time", "level", "lat", "lon"), np.broadcast_to(np.arange(365.0)[:, None, None, None], (365, 3, 4, 4)))},
+    coords={"time": np.arange(365), "level": [0, 1, 2], "lat": LAT, "lon": LON},
   )
-  reference = validation.get_climatology_ref(climatology, truth)
+  targets = truth.assign_coords(time=pd.date_range("2020-02-28", periods=3, freq="D").values)
+  reference = validation.get_climatology_ref(climatology, targets)
 
-  np.testing.assert_array_equal(reference["time"].values, TIME)
+  np.testing.assert_array_equal(reference["time"].values, targets["time"].values)
   np.testing.assert_array_equal(reference["level"].values, LEVEL)
-  assert "dayofyear" not in reference.coords
-  np.testing.assert_array_equal(reference["t"].isel(level=0, lat=0, lon=0).values, [30, 31, 32])
+  np.testing.assert_array_equal(reference["t"].isel(level=0, lat=0, lon=0).values, [58, 58, 59])

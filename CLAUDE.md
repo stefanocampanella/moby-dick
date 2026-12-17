@@ -166,7 +166,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   pytest is in the `dev` dependency group, and `[tool.pytest.ini_options]` collects `tests/` and imports `src/`, not
   the package copy installed in the image). The image installs the `dev` group (since 27 Oct 2026; the recipe
   upgrades pip, as the base image's pip 24 cannot install dependency groups): run
-  `apptainer run moby-dick.sif python -m pytest` from the repository root (789 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
+  `apptainer run moby-dick.sif python -m pytest` from the repository root (794 tests on 17 Dec 2026, ~4 min on a login node when it is not busy, ~3 min on a booster node with `sbatch` (a 30-minute 1-node job runs `apptainer run moby-dick.sif python -m pytest` from the checkout), CPU
   only, also on compute nodes; `run`, like training, goes through NVIDIA's entrypoint, see "CUDA forward
   compatibility on JUPITER"). Add `--cov` for coverage (93 % on 7 Nov 2026, ~4.7 min; `fail_under = 80`). The tests set
   `JAX_PLATFORMS=cpu` and 4 host devices (`tests/conftest.py`). Tests use synthetic data (small Zarr stores in
@@ -260,8 +260,10 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   to be deleted there), was computed with arco-make's `diff_std` step, which is expensive: keep it. `moby-dick
   compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` (`data.download.tendency_std`,
   `TendencyStdConfig`; `download.sh`/`download.slurm --tendency-std`) recomputes it from a standardized store,
-  in float64, with Dask chunks of 256 days of one depth level. A std of 0 is written as NaN (`zero_as_missing`);
-  training fills NaN with 1 and clips at 1e-16. Full recomputation (28 Oct 2026, booster node, 32 threads): 34.6 min,
+  in float64, with Dask chunks of 256 days of one depth level. A std of 0 stays 0 (constant series, out of the loss:
+  convention 6); training rejects missing or negative values (`stores.get_tendency_std`). Since 17 Dec 2026
+  `TendencyStdConfig.period` (inclusive dates, in the output's `period` attribute) limits the differences to some
+  days: the shipped config takes the training years (1993-01-01 to 2019-06-30) and the five targets. Full recomputation (28 Oct 2026, booster node, 32 threads): 34.6 min,
   `$FSCRATCH/graphcast/data/anomalies/tendency_std_recomputed`. Comparison with the copy, all 27 variables and levels
   (scripts and CSV in `$PROJECT/claude-work/5ec59923-bcb3-483e-a402-cd793d0e8df5/tendency_report*`); every difference
   has one of four causes:
@@ -301,13 +303,13 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
      a z-score of 0 whatever the anomaly_std (constant series such as deep salinity, zero river discharge; without it
      z is a ratio of rounding errors, e.g. ±1).
   5. Anomaly_std floor, per variable (and level): its smallest positive in-sample value inside the mask, so in-sample
-     z-scores (and the heavy tails of `dis24`, `so`, `tp`) are unchanged; for data outside 1993–2023, |z| is also
-     capped at the variable's in-sample maximum. Smallest positive values: `siconc` 4e-12, `dis24` 1.5e-11, `sithick`
+     z-scores (and the heavy tails of `dis24`, `so`, `tp`) are unchanged (until 17 Dec 2026, |z| outside 1993–2023 was
+     also capped at the variable's in-sample maximum, `reference_period`: removed, z is written as it is). Smallest positive values: `siconc` 4e-12, `dis24` 1.5e-11, `sithick`
      8e-11, `tp` 1.5e-8, `so_bottom` 2.7e-6, `so` (level 49) 1.4e-5, `swh` 2e-5; ERA5 forcings ≥ 0.04; `uo`/`vo` at
      level 49 are 0 at all 16,664 sea points.
   6. A point whose series is constant (after 4) has tendency_std 0, and is excluded from the loss for that variable
      (no clipping of tendency_std); predictions there keep the input value (also outside the masks, where it is 0).
-  7. Sea-ice variables (`siconc`, `sithick`, `usi`, `vsi`): tendency_std is the std of the non-zero differences only
+  7. (Gone with the sea ice, 17 Dec 2026.) Sea-ice variables (`siconc`, `sithick`, `usi`, `vsi`): tendency_std is the std of the non-zero differences only
      (their differences are zero-inflated), with no minimum number of them.
   8. Data outside their source's static mask are 0: GLORYS `glorys_mask` (3D for `thetao`, `so`, `uo`, `vo`; level 0
      for `zos`, sea ice, `thetao_bottom`, `so_bottom`), WAVERYS `waverys_mask` (`swh`, `mwp`, `mwd`, `usd`, `vsd`),
@@ -323,7 +325,8 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
      points by 6 and 8); per-variable masks in `losses`, averaging over valid points per level before depth weights;
      residuals divided only where tendency_std > 0; `Mask` per variable, keeping the input at excluded points. Targets
      are the ocean variables.
-  Normalization statistics over 1993–2023 include the held-out period after `split_date`: accepted for now.
+  Normalization statistics over 1993–2023 include the validation years (2019-07 to 2023-12), not the test period
+  (2024-01 to 2026-06, since 17 Dec 2026): accepted.
 - **ARCO-OCEAN v2 variables** (17 Dec 2026, PR "arco-ocean-v2-variables"; maintainer's answers): v2 renamed and dropped
   variables (`mslp` for `msl`, `deptho` for `glorys_deptho`, `sivol`, `usic`, `vsic` for the sea ice; no waves,
   rivers, bottom fields, `uparea` or masks other than `seafrac`), has 49 levels, values NaN exactly where `seafrac`
@@ -388,6 +391,25 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     rule in the store's `history`. The shipped training configs add `tp`, `tp_wet` and `toa_incident_solar_radiation`
     to the forcings. `standardize(dataset, climatology, anomaly_std, probability, configs)`: the probabilities are
     read only with `hurdle`.
+- **Periods and splits** (17 Dec 2026, PR "periods-splits"; maintainer's answers: a test period, `tendency_std` over
+  the training years, `train_end`/`validation_end`, no `tendency_std` floor before measuring it):
+  - `[grain_dataset]` `train_end` (was `split_date`, no alias; a date, inclusive) ends the training windows and
+    `validation_end` (optional, inclusive) the validation windows, which start the day after `train_end`; the days
+    after it are a test period that neither reads. Shipped: train ≤ 2019-06-30, validate 2019-07-01 → 2023-12-31,
+    test 2024-01 → 2026-06 (outside the statistics' period, in GLORYS's interim production). Windows lie entirely in
+    their period (`StandardizedAnomalySource` slices the store by dates).
+  - `TendencyStdConfig.period`: see "tendency_std" above; `variables` = the targets in the shipped config.
+  - **Small values of tendency_std, measured before deciding on a floor** (1°, 2018 only, the five targets; script in
+    `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/v2-prD/`): `zos`, `uo`, `vo` and the upper levels of
+    `thetao` and `so` stay above 0.01 (smallest 0.013–0.13); deep `thetao` and `so` (levels 20–48) go down to 3–8e-4,
+    with 10–50 % of their sea points below 0.01 (deep water changes little from day to day against its anomaly_std:
+    slow, not noisy). Exactly 0 (constant series, out of the loss): 8 surface and 3 level-20 points of `uo`/`vo`.
+    Series whose one-step differences are mostly exactly 0 (the risky case: rare jumps over a small std) are few:
+    2–8 points per level of deep `so`, none elsewhere. No floor set (decision pending on these numbers).
+  - No cap on z (`DownloadConfig.reference_period` and its test are gone; convention 5): z after 2023 is written as it
+    is; the anomaly_std floor stays (it keeps z finite where σ = 0). The tails are to be checked on the first stores.
+  - `training.validation.get_climatology_ref` (used only by its tests) looks the climatology up by
+    `climatology_index` in time bins 0–364, as published (before, by a `dayofyear` dimension 1–366).
 - **Residual connection was disabled from 27 Mar to 28 Oct 2026** (commit 21edee5): `normalization.InputsAndResiduals`
   (since split into `InputNormalization` and `OutputNormalization`) took its residual branch only
   `if self._residual_locations is not None`, always `None`, so training predicted the standardized targets directly and `tendency_std` was loaded but unused; models trained in that period are direct
@@ -412,7 +434,7 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   (3D with `zos`) feature next to the bathymetry (`glorys_deptho`), and loss level weights come from layer
   thicknesses H·Δσ instead of the 1D `depth` coordinate.
 - Training data path: `data.stores.get_dataset` opens the store lazily with xarray-tensorstore and selects
-  `task.levels` (`data.source.select_levels`); `StandardizedAnomalySource` stores only the path, levels, `split_date`
+  `task.levels` (`data.source.select_levels`); `StandardizedAnomalySource` stores only the path, levels, its dates
   and
   `dataset.io_threads` and reopens the store in each process (`__getstate__` drops it), so Grain workers never pickle
   TensorStore objects. A window is read with `xarray_tensorstore.read(...).compute()`. `tendency_std` and the mask
@@ -464,8 +486,7 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   value of the boolean mask store, so that every sea point read as missing); xarray decodes `time` to datetime64 (no
   cftime). The standardized store (compute-tendency-std, a local path, training) with xarray-tensorstore
   (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`). Until 17 Dec 2026 the inputs were read with
-  xarray-tensorstore too, metadata through fsspec. `period` and `reference_period` cannot both be set (the cap would
-  be taken over the period's days only; the cap goes in a later PR of the v2 stack).
+  xarray-tensorstore too, metadata through fsspec.
 - Writing: `to_zarr(compute=False)` writes metadata and coordinates, then `dask.array.store` into TensorStore arrays
   (`zarr3` driver, `lock=False`). Dask chunks are shards (8 timesteps with depth, 256 without), with an explicit
   `ShardingCodec`; chunks are one timestep and level, in lexicographic order within a shard (by time, then depth).

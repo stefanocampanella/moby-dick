@@ -94,7 +94,7 @@ def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
       "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n",
     ),
     (r"^io_threads = \d+", "io_threads = 2"),
-    (r"^split_date = .*?$", 'split_date = "2020-02-28"'),
+    (r"^train_end = .*?$", "train_end = 2020-02-28"),
     (r"^local_batch_size = \d+", "local_batch_size = 4"),
     (r"^warmup_steps = [\d_]+", "warmup_steps = 1"),
     (r"^decay_steps = [\d_]+", "decay_steps = 10"),

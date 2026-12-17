@@ -15,6 +15,7 @@
 """Tests of the Grain pipeline built from the training config (mobydick.data.pipeline), on the synthetic store
 (`training_configs` and `reference` of conftest.py)."""
 
+import datetime
 import multiprocessing
 import os
 import signal
@@ -61,7 +62,7 @@ def test_map_dataset_yields_inputs_targets_forcings(training_configs):
   [(3, ["2020-03-02", "2020-03-03", "2020-03-04"]), (2, ["2020-03-02", "2020-03-04"])],
 )
 def test_validation_windows_are_held_out_and_evenly_spaced(training_configs, reference, num_samples, first_input_days):
-  """Validation windows start after split_date, spread evenly over the held-out days, and are the same every time."""
+  """Validation windows start after train_end, spread evenly over the validation days, and are the same every time."""
   configs = training_configs
   dataset = stores.get_dataset(configs.dataset, configs.task.levels)
   validation = pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=num_samples)
@@ -77,11 +78,25 @@ def test_validation_windows_are_held_out_and_evenly_spaced(training_configs, ref
     np.testing.assert_allclose(inputs["thetao"].isel(batch=0, time=0).values, expected.values)
 
 
-def test_validation_needs_enough_held_out_windows(training_configs):
-  """More validation windows than the held-out period has are an error, not fewer windows than asked for."""
+def test_validation_needs_enough_windows(training_configs):
+  """More validation windows than the validation period has are an error, not fewer windows than asked for."""
   dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
-  with pytest.raises(ValueError, match="held-out period has 3"):
+  with pytest.raises(ValueError, match="validation period has 3"):
     pipeline.get_validation_dataset(**_sections(training_configs, dataset), num_samples=4)
+
+
+def test_validation_ends_before_the_test_period(training_configs, reference):
+  """With validation_end, no validation window reaches the test days after it: two windows (inputs on 2020-03-02 and
+  03-03, targets up to 03-04), not the third, whose target is on 03-05."""
+  grain_dataset = training_configs.grain_dataset.model_copy(update={"validation_end": datetime.date(2020, 3, 4)})
+  configs = training_configs.model_copy(update={"grain_dataset": grain_dataset})
+  dataset = stores.get_dataset(configs.dataset, configs.task.levels)
+  validation = list(pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=2))
+  assert len(validation) == 2
+  expected = select_levels(reference, list(configs.task.levels))["thetao"].sel(time="2020-03-03")
+  np.testing.assert_allclose(validation[-1][0]["thetao"].isel(batch=0, time=0).values, expected.values)
+  with pytest.raises(ValueError, match="validation period has 2"):
+    pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=3)
 
 
 @pytest.mark.parametrize("num_workers", [0, 1])

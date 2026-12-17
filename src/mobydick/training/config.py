@@ -117,8 +117,9 @@ class ValidationConfig(BaseModel):
   )
   num_samples: PositiveInt = Field(
     default=128,
-    description="Held-out windows (after grain_dataset.split_date), evenly spaced over the held-out period; rounded "
-    "up to a multiple of the global batch size. The same windows at every validation and in every run.",
+    description="Validation windows (after grain_dataset.train_end, up to validation_end), evenly spaced over the "
+    "validation period; rounded up to a multiple of the global batch size. The same windows at every validation and in "
+    "every run.",
   )
   read_threads: PositiveInt = Field(
     default=1,

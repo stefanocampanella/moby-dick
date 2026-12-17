@@ -14,6 +14,7 @@
 # limitations under the License.
 """Tests of the settings of the preprocessing commands (download_config.py) and of the shipped configs."""
 
+import datetime
 import pathlib
 
 import click
@@ -21,7 +22,13 @@ import pydantic
 import pytest
 
 from mobydick.config import read_configs
-from mobydick.data.config import DownloadConfig, MaskDownloadConfig, TendencyStdConfig, ToaConfig
+from mobydick.data.config import (
+  DownloadConfig,
+  GrainDatasetConfig,
+  MaskDownloadConfig,
+  TendencyStdConfig,
+  ToaConfig,
+)
 
 CONFIG_DIR = pathlib.Path(__file__).parents[1] / "configs" / "download"
 
@@ -49,14 +56,15 @@ def test_defaults():
     {"compressor": {"cname": "gzip"}},
     {"compressor": {"clevel": 10}},
     {"storage_options": {"anon": True}},
+    {"reference_period": ["1993-01-01", "2023-12-31"]},
     {"hurdle": {"tp": 0.0}},
     {"toa": {"scale": 0}},
     {"toa": {"integration_period": "1h"}},
   ],
 )
 def test_invalid_settings(settings):
-  """Out-of-range or unknown settings are rejected, those of the removed Zarr v2 and colexicographic layouts and of
-  static_variables included."""
+  """Out-of-range or unknown settings are rejected, those of the removed Zarr v2 and colexicographic layouts, of
+  static_variables and of the cap outside the reference period included."""
   with pytest.raises(pydantic.ValidationError):
     DownloadConfig.model_validate(settings)
 
@@ -70,7 +78,7 @@ def test_shipped_config_is_valid():
   assert not {"siconc", "sivol", "usic", "vsic"} & set(configs.variables)
   assert configs.masks == {"seafrac": ["thetao", "so", "uo", "vo", "zos", "deptho"]}
   assert configs.unnormalized == ["seafrac", "areacello", "volcello"]
-  assert configs.equal_tolerance == 4.0 and configs.reference_period is None
+  assert configs.equal_tolerance == 4.0
   assert configs.hurdle == {"tp": 0.001} and configs.zero_below_climatology == {"ssrd": 1.0e4}
   assert configs.toa == ToaConfig()
 
@@ -80,9 +88,7 @@ def test_shipped_config_is_valid():
   [
     ({"masks": {"a_mask": ["x"], "b_mask": ["x"]}}, "more than one mask"),
     ({"masks": {"a_mask": ["b_mask"], "b_mask": ["x"]}}, "cannot mask each other"),
-    ({"reference_period": ["2023-12-31", "1993-01-01"]}, "start before it ends"),
     ({"period": ["2023-12-31", "1993-01-01"]}, "start before it ends"),
-    ({"period": ["2024-01-01", "2024-12-31"], "reference_period": ["1993-01-01", "2023-12-31"]}, "both be set"),
     ({"equal_tolerance": 0}, "greater than 0"),
     ({"variables": ["zos"], "masks": {"seafrac": ["zos"]}}, "among the variables"),
     ({"variables": ["zos", "seafrac"], "masks": {"seafrac": ["zos", "thetao"]}}, "among the variables"),
@@ -95,8 +101,7 @@ def test_shipped_config_is_valid():
   ],
 )
 def test_invalid_mask_and_tolerance_settings(settings, message):
-  """Overlapping masks, inverted periods, a period with a reference period (whose cap would be taken over the
-  period's days only), a zero tolerance, variables of the masks or encodings left out of `variables`, more than one
+  """Overlapping masks, an inverted period, a zero tolerance, variables of the masks or encodings left out of `variables`, more than one
   hurdle variable (there is one wet-day probability) and a hurdle variable with another rule are rejected."""
   with pytest.raises(pydantic.ValidationError, match=message):
     DownloadConfig.model_validate(settings)
@@ -130,17 +135,48 @@ def test_shipped_mask_config_is_valid():
 
 
 def test_shipped_tendency_std_config_is_valid():
-  """The shipped tendency_std config validates."""
+  """The shipped tendency_std config validates: the five targets over the training years of the training configs."""
   configs = read_configs(CONFIG_DIR / "tendency_std.toml", schema=TendencyStdConfig)
-  assert configs.variables is None
+  assert configs.variables == ["zos", "thetao", "so", "uo", "vo"]
+  assert configs.period == (datetime.date(1993, 1, 1), datetime.date(2019, 6, 30))
+  training = read_configs(CONFIG_DIR.parent / "training" / "production_run.toml")
+  assert configs.period[1] == training["grain_dataset"]["train_end"]
+  assert configs.variables == training["task"]["target_variables"]
   assert "title" in configs.attrs
 
 
 @pytest.mark.parametrize(
   "settings",
-  [{"time_chunk": 0}, {"attrs": {"title": 1}}, {"subchunk_order": "lexicographic"}, {"zero_inflated": ["siconc"]}],
+  [
+    {"time_chunk": 0},
+    {"attrs": {"title": 1}},
+    {"subchunk_order": "lexicographic"},
+    {"zero_inflated": ["siconc"]},
+    {"period": ["2019-06-30", "1993-01-01"]},
+  ],
 )
 def test_invalid_tendency_std_settings(settings):
-  """Invalid tendency_std settings are rejected (zero_inflated was removed with sea ice)."""
+  """Invalid tendency_std settings are rejected (zero_inflated was removed with sea ice; a period must not be
+  inverted)."""
   with pytest.raises(pydantic.ValidationError):
     TendencyStdConfig.model_validate(settings)
+
+
+@pytest.mark.parametrize(
+  ("settings", "valid"),
+  [
+    ({"train_end": "2019-06-30", "validation_end": "2023-12-31"}, True),
+    ({"train_end": "2019-06-30"}, True),
+    ({"train_end": "2019-06-30", "validation_end": "2019-06-30"}, False),
+    ({"split_date": "2019-06-30"}, False),
+  ],
+)
+def test_split_settings(settings, valid):
+  """Training ends at train_end and validation at validation_end (optional), after it; split_date is gone."""
+  settings = {"target_lead_times": "1D", **settings}
+  if valid:
+    configs = GrainDatasetConfig.model_validate(settings)
+    assert configs.train_end == datetime.date(2019, 6, 30)
+  else:
+    with pytest.raises(pydantic.ValidationError):
+      GrainDatasetConfig.model_validate(settings)

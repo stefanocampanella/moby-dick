@@ -83,10 +83,10 @@ def get_map_dataset(
   """Build the shuffled, batched and extracted MapDataset of the store, opened with the task levels (get_dataset)."""
   resolved = task.resolve(dataset.level.values)
 
-  # Split the dataset "causally": train on dates up to split_date, later ones are held out for evaluation. The source
-  # reopens the store in each Grain worker, with the same levels and split.
+  # Split the dataset "causally": train on windows up to train_end, later ones are held out for validation and testing.
+  # The source reopens the store in each Grain worker, with the same levels and split.
   datasource = _get_source(
-    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, end_date=grain_dataset.split_date
+    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, end_date=str(grain_dataset.train_end)
   )
 
   map_dataset = (
@@ -110,7 +110,7 @@ def get_init_sample(
   on their values or the batch size."""
   resolved = task.resolve(dataset.level.values)
   source = _get_source(
-    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, end_date=grain_dataset.split_date
+    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, end_date=str(grain_dataset.train_end)
   )
   return _extract(source[0], grain_dataset.target_lead_times, resolved)
 
@@ -147,7 +147,8 @@ def get_validation_dataset(
   dataset: xr.Dataset,
   num_samples: int,
 ) -> grain.MapDataset:
-  """Held-out batches after grain_dataset.split_date: num_samples windows, evenly spaced, in order.
+  """Validation batches after grain_dataset.train_end, up to validation_end (inclusive; the end of the store without
+  it): num_samples windows, evenly spaced, in order. The days after validation_end are a test period, never read here.
 
   The windows depend only on the store and the settings (not on the seed or mesh), so validation losses of different
   runs are comparable. Each process gets every process_count-th window; the number of windows is rounded up to a
@@ -155,16 +156,23 @@ def get_validation_dataset(
   """
   resolved = task.resolve(dataset.level.values)
   times = dataset["time"].values
-  held_out = times[times > np.datetime64(pd.Timestamp(grain_dataset.split_date))]
+  held_out = times[times >= np.datetime64(pd.Timestamp(grain_dataset.train_end) + pd.Timedelta(days=1))]
   if held_out.size == 0:
-    raise ValueError(f"No timesteps after split_date {grain_dataset.split_date}")
+    raise ValueError(f"No timesteps after train_end {grain_dataset.train_end}")
+  end_date = None if grain_dataset.validation_end is None else str(grain_dataset.validation_end)
   datasource = _get_source(
-    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, start_date=str(held_out[0])
+    store,
+    task.levels,
+    dataset,
+    resolved,
+    grain_dataset.target_lead_times,
+    start_date=str(held_out[0]),
+    end_date=end_date,
   )
   global_batch_size = jax.process_count() * grain_dataset.local_batch_size
   num_samples = -(-num_samples // global_batch_size) * global_batch_size
   if num_samples > len(datasource):
-    raise ValueError(f"{num_samples} validation windows requested, the held-out period has {len(datasource)}")
+    raise ValueError(f"{num_samples} validation windows requested, the validation period has {len(datasource)}")
   indices = np.linspace(0, len(datasource) - 1, num_samples).round().astype(int)
   map_dataset = (
     grain.MapDataset.source(_FlatSource(_Subset(datasource, indices.tolist())))

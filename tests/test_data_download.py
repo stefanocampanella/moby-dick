@@ -247,19 +247,6 @@ class TestStandardize:
       unmasked = DownloadConfig(variables=["thetao", "zos"])
       download.standardize(dataset, climatology, anomaly_std, probability, unmasked).compute()
 
-  def test_reference_period_caps_z_outside(self, opened_inputs, download_settings):
-    """Outside the reference period |z| is capped at its in-period maximum."""
-    configs = DownloadConfig.model_validate({**download_settings, "reference_period": ["2020-02-20", "2020-02-28"]})
-    capped = download.standardize(*opened_inputs, configs).compute()
-    plain = download.standardize(*opened_inputs, DownloadConfig.model_validate(download_settings)).compute()
-    inside = plain["zos"].sel(time=slice(None, "2020-02-28"))
-    cap = abs(inside).max()
-    outside = plain["zos"].sel(time=slice("2020-02-29", None))
-    xr.testing.assert_allclose(capped["zos"].sel(time=slice(None, "2020-02-28")), inside)
-    xr.testing.assert_allclose(capped["zos"].sel(time=slice("2020-02-29", None)), outside.clip(-cap, cap))
-    # The zero-anomaly_std point of 2020-03-01 is out of range: capped.
-    assert abs(outside).max() > cap
-
   @pytest.mark.parametrize(
     "settings",
     [
@@ -655,6 +642,18 @@ class TestTendencyStd:
     assert list(result.data_vars) == ["zos"]
     with pytest.raises(ValueError, match="deptho"):
       download.tendency_std(standardized, TendencyStdConfig(variables=["zos", "deptho"]))
+
+  def test_period(self, standardized):
+    """With a period, only the differences between its days count (inclusive), and the period is recorded."""
+    configs = TendencyStdConfig(variables=["zos"], period=("2020-02-25", "2020-03-01"))
+    result = download.tendency_std(standardized, configs).compute()
+    source = xarray_tensorstore.read(standardized["zos"].sel(time=slice("2020-02-25", "2020-03-01"))).values
+    assert source.shape[0] == 6
+    np.testing.assert_allclose(result["zos"].values, self._expected(source), rtol=1e-6)
+    assert result.attrs["period"] == ["2020-02-25", "2020-03-01"]
+    assert "2020-02-25 to 2020-03-01" in result.attrs["history"]
+    with pytest.raises(ValueError, match="Fewer than two timesteps"):
+      download.tendency_std(standardized, TendencyStdConfig(period=("2030-01-01", "2030-12-31")))
 
   def test_attributes(self, standardized):
     """Configured attributes and the history are written."""

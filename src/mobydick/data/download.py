@@ -315,7 +315,6 @@ def standardize(
 
   - z = (x - climatology) / max(anomaly_std, floor), with the floor of `_anomaly_std_floor`; z = 0 where x equals the
     climatology within `equal_tolerance` float32 epsilons, whatever the anomaly_std (constant series).
-  - Outside `reference_period`, if set, |z| is capped at its largest value inside it, per variable and level.
   - z = 0 where the climatology is below the value of `zero_below_climatology`.
   - `hurdle` variables are written as two features instead (`gamma_normal_score` and `<name>_wet`, the wet-day
     indicator minus `wet_day_probability` of probability).
@@ -353,14 +352,6 @@ def standardize(
   aligned_wet = None
   if configs.hurdle and probability is not None:
     aligned_wet = probability[configs.wet_day_probability].isel(time=index).assign_coords(time=dataset["time"])
-  if configs.reference_period is None:
-    in_period = None
-  else:
-    start, end = (np.datetime64(day, "ns") for day in configs.reference_period)
-    in_period = (dataset["time"] >= start) & (dataset["time"] <= end + np.timedelta64(1, "D") - np.timedelta64(1, "ns"))
-    if bool(in_period.all()):
-      in_period = None
-
   standardized = {}
   for name, values in dataset.data_vars.items():
     inside = masks.get(name)
@@ -396,10 +387,6 @@ def standardize(
       result = xr.where(equal, 0.0, result)
       if name in configs.zero_below_climatology:
         result = xr.where(mean < configs.zero_below_climatology[str(name)], 0.0, result)
-      if in_period is not None:
-        reduced = [dim for dim in result.dims if dim != "depth"]
-        cap = abs(result.where(in_period)).max(reduced)
-        result = xr.where(in_period, result, result.clip(-cap, cap))
     if inside is not None:
       result = result.where(inside, 0.0)
     standardized[name] = _check_finite(result.astype(np.float32), name)
@@ -541,7 +528,8 @@ def get_mask(dataset: xr.Dataset, configs: MaskDownloadConfig) -> xr.DataArray:
 
 
 def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dataset:
-  """Return the standard deviation of the one-step differences of the time-dependent variables (lazily).
+  """Return the standard deviation of the one-step differences of the time-dependent variables (lazily), over the
+  days of `period` (all of them without it).
 
   The mean of the differences is taken as zero: it is (x_N - x_1) / (N - 1), a telescopic sum, negligible for long
   series. Constant series have 0 (training excludes them from the loss). Squares are accumulated in float64; the result
@@ -552,6 +540,11 @@ def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dat
   unknown = [name for name in names if name not in time_dependent]
   if unknown:
     raise ValueError(f"Not time-dependent variables of the dataset: {unknown}")
+  if configs.period is not None:
+    start, end = (np.datetime64(day, "D") for day in configs.period)
+    standardized = standardized.sel(time=slice(start, end + np.timedelta64(1, "D") - np.timedelta64(1, "ns")))
+    if standardized.sizes["time"] < 2:
+      raise ValueError(f"Fewer than two timesteps in the period {configs.period[0]} to {configs.period[1]}")
   result = {}
   for name in names:
     # One depth level per chunk, as in the store: chunks along time only would hold all levels.
@@ -561,10 +554,13 @@ def tendency_std(standardized: xr.Dataset, configs: TendencyStdConfig) -> xr.Dat
     variance = (diffs * diffs).mean("time")
     result[name] = xr.ufuncs.sqrt(variance).astype(np.float32).assign_attrs(standardized[name].attrs)
   dataset = xr.Dataset(result, attrs=standardized.attrs).drop_encoding()
+  days = "all days" if configs.period is None else f"the days from {configs.period[0]} to {configs.period[1]}"
   dataset.attrs["history"] = (
-    f"{standardized.attrs.get('history', '')}\nStandard deviation of the one-step differences, assuming zero mean "
-    "(moby-dick compute-tendency-std)."
+    f"{standardized.attrs.get('history', '')}\nStandard deviation of the one-step differences over {days}, assuming "
+    "zero mean (moby-dick compute-tendency-std)."
   ).strip()
+  if configs.period is not None:
+    dataset.attrs["period"] = [str(day) for day in configs.period]
   dataset.attrs.update(configs.attrs)
   return dataset
 

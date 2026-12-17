@@ -2333,3 +2333,22 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   (2) The hurdle score built float64 temporaries of whole 256-day shards, about 29 GB per Dask task at 0.25°
   (measured 3.6 GB per 32 days): it now works in blocks of 2²² values on the wet days only, with `scipy.special`
   directly, 0.1 GB and 18 s per 32 days instead of 76 s, scores equal bit for bit on the 1° days.
+
+## 2026-12-17 20:50: PR D of the ARCO-OCEAN v2 stack, periods and splits
+
+- PR C published as #32 (stacked on #31), CI green.
+- PR D, `feature/periods-splits` (stacked on PR C). Maintainer's answers: keep 2024-01 → 2026-06 as a test period;
+  tendency_std over the training years; `train_end` and `validation_end`; no tendency_std floor before measuring it.
+  - `[grain_dataset]`: `train_end` (was `split_date`) ends the training windows, `validation_end` (optional) the
+    validation windows; the test days after it are read by neither. Shipped: ≤ 2019-06-30, 2019-07 → 2023-12.
+  - `TendencyStdConfig.period` (recorded in the output's attributes); `tendency_std.toml`: the five targets over
+    1993-01-01 → 2019-06-30 (a test checks them against `production_run.toml`).
+  - No cap on z: `reference_period` and the cap are gone (the anomaly_std floor stays).
+  - `get_climatology_ref` looks the climatology up in time bins 0–364 with `climatology_index`.
+  - CLAUDE.md: the outdated "training fills NaN with 1 and clips at 1e-16" corrected (training rejects missing values;
+    0 marks constant series), conventions 5 and 7 marked as gone.
+- Small values of tendency_std (1°, 2018, five targets; 9.9 min and 7.4 GB peak to standardize the year from S3,
+  11 GB, deleted after; 13 s for tendency_std): deep `thetao` and `so` reach 3–8e-4 with 10–50 % of their sea points
+  below 0.01, everything else stays above 0.01; series with mostly zero differences: 2–8 points per level of deep
+  `so`. Numbers in CLAUDE.md; floor left to the maintainer. Tests: 794 passed, bats 35, every hook.
+
