@@ -2089,3 +2089,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Points with neither encoder nor decoder edges: 4,002–5,602 (0.58–0.81 %) on the meshes of 16 Dec, 4,829 on
   `uniform_50km`, against 673 on the 27 Nov hierarchy; half north of 60° N, in fjords, channels and archipelagos the
   20 km coastline leaves out. The mesh size at the coast sets the count more than the coastline. Details in CLAUDE.md.
+
+## 2026-12-16 17:26: undecoded grid points out of the loss; ties in the decoder
+
+- The maintainer asked for a PR stacked on #21: grid points without decoder edges leave the loss (predicted as their
+  input), and the tie between faces at the mesh's boundary (the TODO of the previous entry) is resolved.
+- `ModelGraphs.decoded_grid_mask` (grid points with decoder edges from the finest mesh) is combined into
+  `get_loss_masks`; training logs how many points it leaves out (5,830 on `uniform_50km` with the tie rule). Points
+  with encoder but no decoder edges leave too: their output does not see the mesh either.
+- Ties: when the closest point is a vertex or on an edge, the node is kept if any face containing it passes the
+  cutoff, decoded from the one with the shortest longest edge among those (`break_ties`). The first version took the
+  face of the nearest circumcircle; the review found that it favours large faces, whose far vertices make long
+  decoder edges in Leviathan (which ignores the weights). On the meshes of 16 Dec: 9–15 more grid points kept, none
+  lost, another face for 55–82 kept points, the longest decoder edge unchanged; 0.2 s per grid decoder.

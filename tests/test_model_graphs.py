@@ -15,6 +15,8 @@
 """Tests of the graphs of a model (`mobydick.model_graphs`): the encoders (radius query) and the decoders (closest face,
 with the barycentric weights: the linear basis functions of the mesh at the receivers)."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 from scipy import sparse
@@ -82,8 +84,14 @@ def test_decoder_weights_are_the_linear_interpolation_in_the_closest_face(mesh, 
     grid_latitude=LAT, grid_longitude=LON, mesh=mesh, mask=mask
   )
   np.testing.assert_array_equal(np.repeat(np.arange(num_valid), 3), np.searchsorted(np.flatnonzero(mask), receivers))
+  # Where the closest point is a vertex or on an edge, any face containing it is as close, and the decoder may take
+  # another one (`model_graphs.break_ties`): it then holds the weighted vertices.
   for row, face in enumerate(senders.reshape(-1, 3)):
-    assert set(basis.indices[basis.indptr[row] : basis.indptr[row + 1]]) == set(face)
+    row_vertices, row_weights = (
+      array[basis.indptr[row] : basis.indptr[row + 1]] for array in (basis.indices, basis.data)
+    )
+    if set(row_vertices) != set(face):
+      assert set(row_vertices[row_weights > model_graphs.TIE_WEIGHT_TOLERANCE]) <= set(face)
   # The weighted vertices are the closest point of the face: the offset to the grid point is normal to the face where
   # the closest point is inside it (all weights positive).
   closest = basis @ mesh.vertices
@@ -288,6 +296,43 @@ def test_decoder_leaves_out_points_far_from_the_mesh():
   assert decoder.weights is not None
   np.testing.assert_allclose(decoder.weights.reshape(-1, 3), [[1 / 3] * 3, [0.0, 0.5, 0.5]], atol=1e-12)
   np.testing.assert_array_equal(model_graphs.decoder(mesh, points, np.inf).receivers, np.repeat([0, 1, 2], 3))
+
+
+@pytest.mark.parametrize("faces", [[[0, 1, 2], [0, 3, 4]], [[0, 3, 4], [0, 1, 2]]], ids=["large first", "small first"])
+@pytest.mark.parametrize(("distance", "face"), [(1e4, {0, 1, 2}), (1e3, {0, 3, 4})], ids=["10 km", "1 km"])
+def test_decoder_breaks_ties_within_the_cutoff_by_the_smallest_face(faces, distance, face):
+  """A point outside the mesh whose closest point is a vertex shared by a large and a small face is equally close to
+  both, and the closest-face query returns the small one whatever the order of the faces. At 10 km from the vertex the
+  point lies beyond the small face's cutoff (1.58 circumradii) but within the large one's (1.05): it is kept, decoded
+  from the large face (before, whether it was kept depended on the face the query returned). At 1 km it is within
+  both, and the small face is taken: the model's decoder edges come from all 3 vertices, so a large face would add long
+  edges. Either way the weight is 1 on the shared vertex."""
+  vertices = np.array([[0.0, 0.0, 0.0], [2e5, 0.0, 0.0], [0.0, 2e5, 0.0], [0.0, -2e4, 0.0], [2e4, -2e4, 0.0]])
+  mesh = TriangleMesh(vertices=vertices, faces=np.array(faces))
+  point = np.array([[-distance, 0.0, 0.0]])
+  query_face, _, _ = basis_utils.barycentric_coordinates(mesh, point)
+  assert set(mesh.faces[query_face[0]]) == {0, 3, 4}
+  decoder = model_graphs.decoder(mesh, point, 1.5)
+  np.testing.assert_array_equal(decoder.receivers, [0, 0, 0])
+  assert set(decoder.senders) == face and decoder.weights is not None
+  np.testing.assert_allclose(decoder.weights[decoder.senders == 0], 1.0)
+  np.testing.assert_allclose(decoder.weights[decoder.senders != 0], 0.0)
+
+
+def test_decoded_grid_mask_is_the_grid_points_with_decoder_edges(mask):
+  """The decoded grid mask holds the grid points that receive decoder edges from the finest mesh, on the (lat, lon)
+  grid: the points left out of the loss are those the decoder leaves out (and those outside the grid mask)."""
+  graphs = model_graphs.build([icosahedral_mesh.get_multi_mesh_data(2)], Grid(lat=LAT, lon=LON, mask=mask), 0.6, 1.5)
+  np.testing.assert_array_equal(graphs.decoded_grid_mask(), mask)
+  decoder = graphs.decoders[0]
+  kept = decoder.receivers != 5
+  assert decoder.weights is not None
+  partial = model_graphs.Bipartite(
+    senders=decoder.senders[kept], receivers=decoder.receivers[kept], weights=decoder.weights[kept]
+  )
+  expected = mask.copy()
+  expected.reshape(-1)[graphs.grid_points[5]] = False
+  np.testing.assert_array_equal(dataclasses.replace(graphs, decoders=[partial]).decoded_grid_mask(), expected)
 
 
 def test_build_connects_every_pair_of_consecutive_levels(mask):

@@ -24,7 +24,10 @@ mesh. Between each level and the next (the grid and mesh 0, mesh l-1 and mesh l)
   node whose projection onto the plane of that face is farther from the face's circumcentre than
   `decoder_circumradius_factor` circumradii gets no decoder edges: a node far outside the mesh, e.g. in a basin that a
   coarser mesh leaves out, is not decoded from a distant face (in a hierarchy the finer mesh keeps its own state there;
-  a grid node gets only the update of its own state).
+  a grid node gets only the update of its own state, and is left out of the loss: `ModelGraphs.decoded_grid_mask`).
+  When the closest point is a vertex or lies on an edge, every face containing it is equally close: the node is kept if
+  any of them passes the cutoff, decoded from the one with the shortest longest edge among those that do, so that
+  neither depends on which of them the closest-face query returns.
 The processor of each mesh is its edges (`MeshGraph.edges`).
 """
 
@@ -33,6 +36,7 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
+from scipy import sparse
 
 from mobydick.basis_utils import barycentric_coordinates, circumcircle_distances
 from mobydick.dataloader_utils import Grid
@@ -106,6 +110,14 @@ class ModelGraphs:
     """The index of each grid node in the flattened (row-major) grid: the unmasked points."""
     return np.flatnonzero(np.asarray(self.grid.mask, dtype=bool).reshape(-1))
 
+  def decoded_grid_mask(self) -> np.ndarray:
+    """The grid points (a boolean (lat, lon) array) that receive decoder edges from the finest mesh: the grid nodes
+    whose predictions see the mesh. The others are too far from the mesh to be decoded (`decoder`) and are predicted
+    from their own input only."""
+    mask = np.zeros(np.size(self.grid.mask), dtype=bool)
+    mask[self.grid_points[np.unique(self.decoders[0].receivers)]] = True
+    return mask.reshape(np.shape(self.grid.mask))
+
 
 def grid_node_positions(grid: Grid) -> np.ndarray:
   """Earth-centred coordinates (metres) of the grid nodes [num_grid_nodes, 3], from the float32 grid coordinates the
@@ -123,20 +135,86 @@ def encoder(points: np.ndarray, mesh: Mesh, radius_query_fraction_edge_length: f
   return Bipartite(senders=senders, receivers=receivers)
 
 
+# Barycentric weights at most this are taken as 0: the closest point then lies on the opposite edge (or at a vertex).
+TIE_WEIGHT_TOLERANCE = 1e-6
+
+
 def decoder(mesh: Mesh, points: np.ndarray, circumradius_factor: float) -> Bipartite:
   """Edges from the 3 vertices of the face of `mesh` closest to each point [num_points, 3] to that point, receiver by
   receiver, with the barycentric weights of the closest point in the face; none to a point whose projection onto the
-  face's plane is more than `circumradius_factor` circumradii from the face's circumcentre."""
+  face's plane is more than `circumradius_factor` circumradii from the face's circumcentre. When several faces contain
+  the closest point (a vertex or an edge), the point is kept if any of them is within the cutoff (`break_ties`)."""
   face, weights, _ = barycentric_coordinates(mesh, points)
+  vertices = np.asarray(mesh.vertices, np.float64)
+  face, weights, distances = break_ties(np.asarray(mesh.faces), vertices, points, face, weights, circumradius_factor)
   faces = np.asarray(mesh.faces)[face]
-  distances = circumcircle_distances(np.asarray(mesh.vertices, np.float64)[faces], points)
-  # TODO: ties at the mesh's boundary. A point outside the mesh whose closest point is a boundary vertex is equally
-  # close to every face sharing that vertex; the query returns one of them, and the cutoff is measured against that
-  # face's circumcircle only, so whether such a point is kept can depend on the face picked (deterministically, for a
-  # given mesh). Take the smallest distance over the faces sharing the vertex (a vertex-to-face lookup).
   # Written as "not beyond", so that a degenerate face (NaN) keeps its point, with the weights it got.
   kept = np.flatnonzero(~(distances > circumradius_factor))
   return Bipartite(senders=faces[kept].reshape(-1), receivers=np.repeat(kept, 3), weights=weights[kept].reshape(-1))
+
+
+def break_ties(
+  faces: np.ndarray,
+  vertices: np.ndarray,
+  points: np.ndarray,
+  face: np.ndarray,
+  weights: np.ndarray,
+  circumradius_factor: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+  """Among the faces containing each point's closest point on the mesh, those within the decoder's cutoff, and of
+  these the one with the shortest longest edge.
+
+  The closest point of a point outside the mesh is often a vertex on its boundary, or a point on an edge, which every
+  face containing it shares: all those faces are equally close, and the closest-face query returns any of them. The
+  cutoff (`circumcircle_distances` at most `circumradius_factor`; a degenerate face, NaN, passes) depends on the face,
+  so the point is kept if any of them passes; it is decoded from the smallest of those that do, by the longest edge,
+  as the model's decoder edges come from all 3 vertices whatever their weights (a large face passes more easily, its
+  circumradius being larger, but its far vertices would make long decoder edges). Without a face within the cutoff,
+  the point keeps the query's face, and is left out.
+
+  Args:
+    faces: Faces of the mesh [num_faces, 3].
+    vertices: Vertices of the mesh [num_vertices, 3].
+    points: Points [num_points, 3].
+    face: The closest face of each point [num_points].
+    weights: Barycentric coordinates of the closest point in it [num_points, 3].
+    circumradius_factor: The decoder's cutoff, in circumradii.
+
+  Returns:
+    The face of each point, the barycentric coordinates of the same closest point in it, and its circumcircle distance.
+  """
+  on_point = weights > TIE_WEIGHT_TOLERANCE  # The vertices the closest point lies on (all 3 inside a face).
+  rows = np.flatnonzero(on_point.sum(axis=1) < 3)
+  if rows.size:
+    # The faces containing every vertex the closest point lies on: those of its first vertex and of its last (the same
+    # vertex when it lies on one).
+    corners = faces[face[rows]]
+    first = corners[np.arange(rows.size), on_point[rows].argmax(axis=1)]
+    last = corners[np.arange(rows.size), 2 - on_point[rows, ::-1].argmax(axis=1)]
+    incidence = sparse.csr_matrix(
+      (np.ones(faces.size, dtype=np.int8), (faces.reshape(-1), np.repeat(np.arange(len(faces)), 3))),
+      shape=(len(vertices), len(faces)),
+    )
+    candidates = incidence[first].multiply(incidence[last]).tocoo()
+    row, candidate = candidates.row, candidates.col
+    corners_of_candidates = vertices[faces[candidate]]
+    beyond = circumcircle_distances(corners_of_candidates, points[rows[row]]) > circumradius_factor
+    longest = np.linalg.norm(corners_of_candidates - np.roll(corners_of_candidates, 1, axis=1), axis=-1).max(axis=1)
+    # Per point, the candidates within the cutoff first, then by the longest edge: the first of each point. With none
+    # within the cutoff, the query's face stays (the point is left out anyway).
+    order = np.lexsort((longest, beyond, row))
+    first_of_row = order[np.r_[True, row[order][1:] != row[order][:-1]]]
+    passing = ~beyond[first_of_row]
+    rows, corners, chosen = rows[passing], corners[passing], candidate[first_of_row][passing]
+    # The same closest point in the chosen face: the weights of the vertices it lies on, 0 on the others.
+    old_weights = np.where(on_point[rows], weights[rows], 0.0)
+    matches = faces[chosen][:, :, None] == corners[:, None, :]
+    face, weights = face.copy(), weights.copy()
+    face[rows] = chosen
+    weights[rows] = (matches * old_weights[:, None, :]).sum(axis=-1)
+    weights[rows] /= weights[rows].sum(axis=1, keepdims=True)
+  distances = circumcircle_distances(vertices[faces[face]], points)
+  return face, weights, distances
 
 
 def build(

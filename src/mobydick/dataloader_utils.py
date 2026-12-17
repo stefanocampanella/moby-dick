@@ -91,17 +91,22 @@ def get_tendency_std(configs: TrainingConfig) -> xr.Dataset:
   return tendency_std
 
 
-def get_loss_masks(tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str]) -> xr.Dataset:
-  """Points of each target variable (and level) that count in the loss: grid nodes whose series is not constant.
+def get_loss_masks(
+  tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str], decoded: np.ndarray
+) -> xr.Dataset:
+  """Points of each target variable (and level) that count in the loss: grid nodes that are decoded from the mesh
+  (`decoded`, a boolean (lat, lon) array: `ModelGraphs.decoded_grid_mask`) and whose series is not constant.
 
   Constant points (tendency_std 0) include those outside the masks of the variables (0 in the standardized store),
-  e.g. land below the surface of ocean columns.
+  e.g. land below the surface of ocean columns. Grid nodes too far from the mesh to be decoded are predicted from their
+  own input only: they are left out, and predicted as their input (`mask.Mask`).
   """
   missing = [name for name in target_variables if name not in tendency_std]
   if missing:
     raise ValueError(f"No tendency_std for the target variables {missing}")
   check_grid_coordinates("tendency_std", tendency_std, grid)
-  grid_mask = xr.DataArray(grid.mask, dims=("lat", "lon"), coords={"lat": grid.lat, "lon": grid.lon})
+  points = np.asarray(grid.mask, dtype=bool) & np.asarray(decoded, dtype=bool)
+  grid_mask = xr.DataArray(points, dims=("lat", "lon"), coords={"lat": grid.lat, "lon": grid.lon})
   # For volume variables (thetao, so, ...) `tendency_std[name] > 0` is a (level, lat, lon) array, so each level gets
   # its own mask; `&` broadcasts the 2D grid mask over the levels. Surface variables get (lat, lon) masks.
   return xr.Dataset({name: (tendency_std[name] > 0) & grid_mask for name in target_variables})

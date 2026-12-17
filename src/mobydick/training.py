@@ -141,8 +141,14 @@ def train(
   dataloader_utils.check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
   task_config = dataloader_utils.get_task_config(configs, dataset)
   tendency_std = dataloader_utils.get_tendency_std(configs)
-  # Per target variable and level: grid points whose series is not constant (tendency_std > 0).
-  loss_masks = dataloader_utils.get_loss_masks(tendency_std, grid, task_config.target_variables)
+  # Per target variable and level: grid points decoded from the mesh whose series is not constant (tendency_std > 0).
+  decoded = graphs.decoded_grid_mask()
+  if undecoded := int(np.sum(np.asarray(grid.mask, dtype=bool) & ~decoded)):
+    logger.info(
+      f"{undecoded} grid nodes are too far from the mesh to be decoded: they are left out of the loss and predicted as "
+      "their input"
+    )
+  loss_masks = dataloader_utils.get_loss_masks(tendency_std, grid, task_config.target_variables, decoded)
   if outside := dataloader_utils.points_outside_the_grid_mask(tendency_std, grid, task_config.target_variables):
     logger.warning(
       f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
