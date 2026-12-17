@@ -2199,3 +2199,40 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   just written and raise "exists" while process 0 waited at the barrier: a barrier now follows the check; (2) the old
   model was deleted before the new one took its place, so a failure or a kill in between left part of it: the old
   model is now renamed aside, put back if the rename of the new one fails, and deleted last (`_move_into_place`).
+
+## 2026-12-17 11:11: TODO.md revised
+
+- Maintainer's request: repeated items, items done but not marked, moot items, one way to mark completion.
+- Completion: one **Done** section, newest first, each entry one line starting with the date it was finished (from
+  the commit that struck the item out in TODO.md, or of the change itself), then what was done and the PR or report;
+  no strikethrough or **DONE** marks. The two sections "Done" and "Completed tasks" are merged.
+- Merged repeats: the five notebook items (fix, technical notes, mesh-generation notebooks, papermill, "not updated");
+  the two documentation items (Sphinx, "missing or outdated"); "Implement hierarchical graph model" (long-term) into
+  the long-range edges item, now "Hierarchical processor"; the JUPITER rebuilds of the licensing item and of the
+  16 Dec mesh configs, with the coastline check, into one JUPITER item; in Done, the standardized store (twice), the
+  multiprocessing dataloader, restart from checkpoints with the dataloader state.
+- Done but still open: seamsh fork features (seeds and per-level coastline coarsening, 27 Nov, #14; nodes in no
+  triangle moot with no `.msh` reader); icosahedral meshes on WGS84 usable for training (`make-icosahedral-mesh`, 6 Nov); mesh
+  and grid nodes with the same number of features (padding dropped, 6 Nov); checkpointing the rng (not checkpointed
+  since 18 Mar 2026, 6765d43); a `models` module (8 Nov: `mobydick.leviathan`, `mobydick.models`); a serializable saved model (#25, #26; mesh info decided
+  out); mesh quality metrics (graph-statistics, 8 Nov; volume-length dropped 15 Dec); pytest, image and CI (Oct–Nov);
+  README (rewritten 8 Nov); retraining on a finer mesh (mesh study, 29–30 Oct: 50 km × 16 in production).
+- Moot, removed: logging settings in the training TOML (every command takes `--log-level`); running the notebooks "on
+  Leonardo" (kept as papermill runs, without the cluster).
+- `/code-review high`: two Done dates corrected (per-level coarsening 27 Nov, #14; the models registry 8 Nov), and the
+  grid points no mesh decodes kept as open work.
+- Rewritten to their open part: the Black Sea item (since 16 Dec the enclosed seas are separate pieces: connect them;
+  the grid points too far from the mesh stay open),
+  licensing (GLORYS meshes are now `bathymetry_*` and `lambrechts`), the encoder/decoder inspection (graph-statistics
+  gives statistics; plots missing), "logged twice in training.py" (now `training/loop.py`), protobuf (the commented
+  `PYTHONWARNINGS` in `.env`).
+- Maintainer's notes on #27: the notebooks and the boundary GNN are medium priority; ARCO-OCEAN v2 is a much larger
+  refactoring than the `msl` rename and of extreme priority (the item now lists the breaking changes found in the
+  review of 14 Dec 2026: Icechunk inputs, renamed variables and `seafrac`, 49 levels, conditional statistics, data
+  beyond the reference period); the undecoded grid points are already out of the loss since #22, as if out of the
+  training mask, so only bringing them into the mesh domain stays open.
+- Maintainer's notes on #27, second round: the SharedMemoryArray failure is done (its `jax.device_get` workaround was
+  dropped on 18 Mar 2026, 6765d43, and the failure has not come back with Grain workers); large batch sizes medium;
+  the hierarchical processor, an interpolating (projection) decoder (replacing the long-term ICLR25 item: the graph
+  stores hold the decoders' barycentric weights) and memory optimizations are high-priority Core items; the
+  compilation time with more processes is low priority; the accumulated variables are consistent in ARCO-OCEAN v2.
