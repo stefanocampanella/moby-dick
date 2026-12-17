@@ -15,6 +15,21 @@ starting with the date it was finished, followed by what was done and, when know
     of zero-inflated variables needs a decision.
   * The data run to 2026-06-30, beyond the 1993–2023 reference period of the statistics: periods, splits and caps.
   * Then regenerate the stores, the mask, tendency_std and the graph stores, and retrain.
+* Hierarchical processor on multiple meshes (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass
+  messages over long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over
+  50 km × 16 (8 Nov 2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs
+  and the graphs between levels exist (#19, #21; CLAUDE.md, Meshes); Leviathan still refuses a hierarchy.
+  **HIGH PRIORITY**
+* Interpolating (projection) decoder: predictions on the grid interpolated from the mesh with the barycentric weights
+  of the decoders, which the graph stores hold (`weights`), instead of the mesh2grid GNN; with routines to fit fields
+  on the meshes and project them back to the grid, and the reconstruction errors (the ideas of the ICLR25 proposal).
+  **HIGH PRIORITY**
+* Memory optimizations. First break down GPU memory by component (encoder, processor, decoder), e.g. with the xprof
+  memory profile, and record reference numbers. Indirect numbers from the memfit sweep (XLA plan against message passing
+  steps, 50 levels, `results/2026-10-29-memfit-alllevels`): up to 70 km the plan is flat at 50-57 GiB whatever the
+  steps; edge chunks cut the step-independent part from ~54 to ~35 GiB on the 120 km mesh (grid-mesh edge updates of
+  encoder and decoder); the processor costs ~1.2 GiB per step at 50 km, ~2 GiB at 35-40 km (with chunks), 5.6-5.8 GiB on
+  the fine mesh. **HIGH PRIORITY**
 * Fix the notebooks. (Medium priority)
   * They import the module paths from before the subpackages refactoring (16 Dec 2026, #23: `mobydick.mesh_graph`,
     `dataloader_utils`, …) and have not followed the library since; `mesh_comparison.ipynb` goes OOM.
@@ -53,26 +68,12 @@ starting with the date it was finished, followed by what was done and, when know
     Mediterranean, Baltic, Black Sea, Sea of Azov and Sea of Marmara are separate pieces of the uniform meshes: their
     points have mesh vertices, but no message passes between them and the ocean (before, the Black Sea was 28–30 steps
     from the Aegean through the 3 km elements of the refined straits). Options: long-range edges across the straits,
-    or the hierarchy of the next item.
+    or the hierarchical processor (Core).
   * Bring into the mesh domain the grid points too far from the mesh to be decoded (5,100–6,200 per uniform mesh:
     coastal channels, fjords, ice-shelf fronts). Since #22 (16 Dec 2026) they are out of the loss and predicted as
     their input, as if out of the training mask.
-* Hierarchical processor (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass messages over
-  long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over 50 km × 16 (8 Nov
-  2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs and the graphs
-  between levels exist (#19, #21; CLAUDE.md, Meshes); Leviathan still refuses a hierarchy. **HIGH PRIORITY**
-* Investigate bug resulting in the release of SharedMemoryArrays when using multiple workers in Grain and
-  checkpointing parameters as pytree in Orbax. **HIGH PRIORITY**
-* Investigate training using large batch sizes, determine new learning rate. **HIGH PRIORITY**
-* Investigate why the compilation time increase with the number of JAX processes. **HIGH PRIORITY**
-* Break down GPU memory by component (encoder, processor, decoder), e.g. with the xprof memory profile, and record
-  reference numbers. Indirect numbers from the memfit sweep (XLA plan against message passing steps, 50 levels,
-  `results/2026-10-29-memfit-alllevels`): up to 70 km the plan is flat at 50-57 GiB whatever the steps; edge chunks
-  cut the step-independent part from ~54 to ~35 GiB on the 120 km mesh (grid-mesh edge updates of encoder and
-  decoder); the processor costs ~1.2 GiB per step at 50 km, ~2 GiB at 35-40 km (with chunks), 5.6-5.8 GiB on the
-  fine mesh. **HIGH PRIORITY**
-* Check that accumulated variables in ARCO-OCEAN are consistent (e.g. they use the (t-24h, t) convention).
-  **HIGH PRIORITY**
+* Investigate training using large batch sizes, determine new learning rate. (Medium priority)
+* Investigate why the compilation time increase with the number of JAX processes. (Low priority)
 * Run the Grain profiler (execution summary per stage) for the store layouts (zarr v2, v3, their SquashFS images) and
   add it to the benchmark reports. The loader no longer limits training, so this is for comparison, not tuning.
   (Low priority)
@@ -132,8 +133,6 @@ starting with the date it was finished, followed by what was done and, when know
   hyperparameters, mesh-size, and input normalizations in a controlled experiment.
 * Experiment with typed graphs, especially for coastline boundary conditions (i.e., use a typed graph connecting
   GLOFAS only to processor graph boundary nodes). (Low priority)
-* Experiment with ideas contained in ICLR25 proposal, add routines to fit on meshes and project back to Cartesian
-  grids, perform experiments on reconstruction errors. (Low priority)
 * Create a similar model for Mediterranean sea biogeochemistry, it should require minimal changes to download scripts
   and model code. However, more thinking is needed on how to deal with open boundaries. (Low priority)
 * Implement pipeline-parallelism for the autoregressive predictor. (Medium priority)
@@ -145,6 +144,8 @@ starting with the date it was finished, followed by what was done and, when know
 
 * 17 Dec 2026: saved models hold the model's settings and parameters (#25; Zarr v3 since #26); the graphs stay in
   their graph store and the residual scales in tendency_std (decided).
+* 30 Nov 2026: accumulated variables consistent in ARCO-OCEAN v2 (the ERA5 accumulation offset of v1 is gone): in
+  use once moby-dick moves to v2.
 * 27 Nov 2026: seamsh v0.6.0+fork's features adopted: seeds, lost-seed warnings, `optimize`, and hierarchy configs
   with each level's own coastline coarsening and seeds (#14; since 16 Dec 2026 one coastline per config, #21); nodes in
   no triangle need no removal: there is no `.msh` reader, and `make-ocean-mesh` writes only the nodes of the
@@ -200,6 +201,9 @@ starting with the date it was finished, followed by what was done and, when know
 * 24 Mar 2026: mask and artifacts moved to GPU memory once.
 * 24 Mar 2026: training code moved to `training_utils.py`.
 * 24 Mar 2026: Grain's `Dataset` interface instead of `Dataloader`, with performance autotuning against OOM.
+* 18 Mar 2026: parameters checkpointed as they are, without the `jax.device_get` that worked around Grain workers
+  failing on released SharedMemoryArrays (6765d43); the failure has not come back, with Grain workers in every run
+  since (e.g. the mesh study, the preemption tests).
 * 18 Mar 2026: the random key is no longer checkpointed (6765d43; since 6 Nov 2026 the keys come from the seed and the
   step, `jax.random.fold_in`).
 * 6 Mar 2026: checked that checkpointing the dataloader state does not dump large datasets on disk.

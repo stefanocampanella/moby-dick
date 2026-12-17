@@ -2231,3 +2231,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   review of 14 Dec 2026: Icechunk inputs, renamed variables and `seafrac`, 49 levels, conditional statistics, data
   beyond the reference period); the undecoded grid points are already out of the loss since #22, as if out of the
   training mask, so only bringing them into the mesh domain stays open.
+- Maintainer's notes on #27, second round: the SharedMemoryArray failure is done (its `jax.device_get` workaround was
+  dropped on 18 Mar 2026, 6765d43, and the failure has not come back with Grain workers); large batch sizes medium;
+  the hierarchical processor, an interpolating (projection) decoder (replacing the long-term ICLR25 item: the graph
+  stores hold the decoders' barycentric weights) and memory optimizations are high-priority Core items; the
+  compilation time with more processes is low priority; the accumulated variables are consistent in ARCO-OCEAN v2.
