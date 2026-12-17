@@ -181,3 +181,15 @@ def test_only_earth_centred_metres_are_written(tmp_path):
   graphs = model_graphs.build(meshes, _grid(), 0.6, np.inf)
   with pytest.raises(ValueError, match="Earth-centred WGS84"):
     graph_store.write_graph_store(tmp_path / "unit.zarr", graphs)
+
+
+def test_a_link_to_a_graph_store_is_replaced_and_its_target_kept(hierarchy, tmp_path):
+  """With overwrite, an output that is a link to a graph store becomes the new store, and the store it pointed to (e.g.
+  a shared copy) is kept."""
+  graph_store.write_graph_store(tmp_path / "shared.zarr", hierarchy)
+  (tmp_path / "graphs.zarr").symlink_to(tmp_path / "shared.zarr")
+  single = model_graphs.build([icosahedral.get_multi_mesh_data(1)], _grid(), 0.6, 1.5)
+  graph_store.write_graph_store(tmp_path / "graphs.zarr", single, overwrite=True)
+  assert not (tmp_path / "graphs.zarr").is_symlink()
+  assert graph_store.read_graph_store(tmp_path / "graphs.zarr").num_levels == 1
+  assert graph_store.read_graph_store(tmp_path / "shared.zarr").num_levels == hierarchy.num_levels

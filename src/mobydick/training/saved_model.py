@@ -75,12 +75,12 @@ def is_saved_model(path: pathlib.Path) -> bool:
 
 
 def _on_host(value) -> np.ndarray:
-  """A host copy of a parameter: one replica of a replicated global array, gathered from every process otherwise
-  (a collective: every process calls it, in the same order)."""
+  """A host copy of a parameter. Across processes, training replicates the parameters, so each process holds whole
+  copies: one is taken."""
   if isinstance(value, jax.Array) and not value.is_fully_addressable:
-    if value.is_fully_replicated:
-      return np.asarray(value.addressable_data(0))
-    return np.asarray(multihost_utils.process_allgather(value, tiled=True))
+    if not value.is_fully_replicated:
+      raise ValueError(f"Parameters must be replicated over the processes, got the sharding {value.sharding}")
+    value = value.addressable_data(0)
   return np.asarray(value)
 
 
@@ -153,10 +153,7 @@ def load_model(path: pathlib.Path) -> SavedModel:
   """Load a saved model, its parameters as numpy arrays on the host."""
   root = zarr.open_group(path, mode="r")
   params: dict[str, dict[str, np.ndarray]] = {}
-  group = root[PARAMS_GROUP]
-  if not isinstance(group, zarr.Group):
-    raise TypeError(f"{path / PARAMS_GROUP} is not a group of parameters")
-  for array_path, node in group.members(max_depth=None):
+  for array_path, node in zarr.open_group(path, mode="r", path=PARAMS_GROUP).members(max_depth=None):
     if isinstance(node, zarr.Array):
       # Parameter names have no "/": the rest is the module's path.
       module, name = array_path.rsplit("/", 1)

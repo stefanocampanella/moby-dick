@@ -130,6 +130,25 @@ def test_a_link_to_a_saved_model_is_replaced_and_its_target_kept(configs, tmp_pa
   assert sorted(path.name for path in tmp_path.iterdir()) == ["model", "previous"]
 
 
+def test_a_previous_model_that_cannot_be_deleted_is_left_aside(configs, tmp_path, monkeypatch, caplog):
+  """The new model is in place before the previous one is deleted: if that fails, the save still succeeds, with a
+  warning naming the leftover directory, rather than failing a finished training run."""
+  params = _replicated_params()
+  save_model(tmp_path / "model", configs, configs.task.resolve([0]), params)
+  rmtree = saved_model.shutil.rmtree
+
+  def failing_rmtree(path):
+    if ".old-" in pathlib.Path(path).name:
+      raise PermissionError("read-only")
+    rmtree(path)
+
+  monkeypatch.setattr(saved_model.shutil, "rmtree", failing_rmtree)
+  save_model(tmp_path / "model", configs, configs.task.resolve([1]), params, overwrite=True)
+  assert load_model(tmp_path / "model").settings.task.levels == (1,)
+  assert "could not be deleted" in caplog.text
+  assert len([path for path in tmp_path.iterdir() if ".old-" in path.name]) == 1
+
+
 def test_saved_settings_are_validated(configs, tmp_path):
   """The settings are JSON that loading validates: a task whose levels are a selection ("all", a slice) instead of the
   depth positions the model was trained on, or an unknown key, is refused rather than loaded into a wrong model."""
