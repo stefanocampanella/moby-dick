@@ -118,7 +118,8 @@ def write(
     for name in names
   ]
   dask.array.store(
-    [dataset[name].data for name in names],
+    # Scalars have no chunks, and are not Dask arrays.
+    [dask.array.asarray(dataset[name].data) for name in names],
     [target.result() for target in targets],
     lock=False,
   )
@@ -129,11 +130,16 @@ def write_store(dataset: xr.Dataset, output_path: pathlib.Path, configs: Layout,
 
   The store is written beside output_path, with `.partial` added to its name, and renamed when complete: one whose
   writing was interrupted opens like a complete one, with missing values where nothing was written. With overwrite, the
-  store replaced is deleted first (there may be no room for two).
+  store replaced is deleted first (there may be no room for two). Without it, an unfinished store is an error too:
+  another run may be writing it.
   """
+  partial = output_path.with_name(output_path.name + ".partial")
   if output_path.exists() and not overwrite:
     raise FileExistsError(f"{output_path} exists")
-  partial = output_path.with_name(output_path.name + ".partial")
+  if partial.exists() and not overwrite:
+    raise FileExistsError(
+      f"{partial} exists: another run is writing it, or was interrupted (then delete it, or pass --overwrite)"
+    )
   for path in (partial, output_path):
     if path.exists():
       shutil.rmtree(path)

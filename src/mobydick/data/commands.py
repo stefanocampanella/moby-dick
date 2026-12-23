@@ -61,15 +61,20 @@ def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeC
   schema: type[Config],
   config_path: pathlib.Path | None,
   output_path: pathlib.Path,
+  inputs: tuple[str, ...],
   overwrite: bool,
   overrides: tuple[str, ...],
   log_level: str,
 ) -> Config:
-  """Configure logging, read the settings (defaults without a config file, `--set` applied) and check the output path."""
+  """Configure logging, read the settings (defaults without a config file, `--set` applied) and check that the output
+  path is free, or may be replaced: it must not hold one of the (local) inputs."""
   options.configure_logging(log_level)
   configs = read_configs(config_path, schema=schema, overrides=overrides)
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
+  for path in inputs:
+    if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
+      raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
   logger.info(f"Using settings: {configs!r}")
   return configs
 
@@ -97,7 +102,7 @@ def download(
   the mask and the statistics from the copy. The snapshot copied and the settings are in its attributes. Settings:
   mobydick.data.config.DownloadConfig (defaults without a config file: everything).
   """
-  configs = _set_up(DownloadConfig, config_path, output_path, overwrite, overrides, log_level)
+  configs = _set_up(DownloadConfig, config_path, output_path, (dataset_path,), overwrite, overrides, log_level)
   write_local_copy(dataset_path, output_path, configs, overwrite, ref=dataset_ref)
 
 
@@ -121,7 +126,7 @@ def compute_mask(
   DATASET is the local copy written by moby-dick download. The mask variable and level come from the settings
   (mobydick.data.config.MaskConfig); the snapshot of the copy is in the attributes.
   """
-  configs = _set_up(MaskConfig, config_path, output_path, overwrite, overrides, log_level)
+  configs = _set_up(MaskConfig, config_path, output_path, (dataset_path,), overwrite, overrides, log_level)
   write_mask_store(dataset_path, output_path, configs, overwrite)
 
 
@@ -170,7 +175,7 @@ def compute_tendency_std(
   STANDARDIZED is a local store written by moby-dick standardize. The output (tendency_std of the training configs)
   normalizes the residuals predicted by the model and keeps the attributes of STANDARDIZED (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
   """
-  configs = _set_up(TendencyStdConfig, config_path, output_path, overwrite, overrides, log_level)
+  configs = _set_up(TendencyStdConfig, config_path, output_path, (standardized_path,), overwrite, overrides, log_level)
   write_tendency_std_store(standardized_path, output_path, configs, overwrite)
 
 
@@ -206,7 +211,9 @@ def standardize(
   holds the climatology and anomaly_std groups (and the probabilities, for `hurdle`). The snapshots read are in the
   attributes of OUTPUT. Settings: mobydick.data.config.StandardizeConfig (defaults without a config file).
   """
-  configs = _set_up(StandardizeConfig, config_path, output_path, overwrite, overrides, log_level)
+  configs = _set_up(
+    StandardizeConfig, config_path, output_path, (dataset_path, statistics_path), overwrite, overrides, log_level
+  )
   # The TOA radiation is computed with JAX: on the CPU whatever the environment selects (e.g. JAX_PLATFORMS=cuda
   # in a container started without GPUs, where JAX would fail instead of falling back to the CPU).
   import jax

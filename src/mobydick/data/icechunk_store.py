@@ -17,6 +17,7 @@
 import logging
 
 import icechunk
+import numpy as np
 import xarray as xr
 
 logger = logging.getLogger(__name__)
@@ -53,12 +54,13 @@ def open_input(session: icechunk.Session, group: str | None = None) -> xr.Datase
 
   Data variables are undecoded (e.g. masks keep their integer type); coordinates are decoded by xarray. Undecoded
   variables keep their `_FillValue` among the attributes, where it would become the fill value of the outputs (a NaN
-  fill of a float mask turns into `True` in the boolean mask store, so that every sea point reads as missing): it is
-  dropped, as missing values are NaN in the floats read and the outputs set their own encoding.
+  fill of a float mask turns into `True` in the boolean mask store, so that every sea point reads as missing): that of
+  floats, whose missing values are NaN, is dropped. That of integers says which value is missing, and is kept.
   """
   dataset = xr.open_zarr(session.store, group=group, consolidated=False, mask_and_scale=False, chunks=None)
   for variable in dataset.variables.values():
-    variable.attrs.pop("_FillValue", None)
+    if np.issubdtype(variable.dtype, np.floating):
+      variable.attrs.pop("_FillValue", None)
   return dataset
 
 

@@ -106,9 +106,10 @@ def test_overrides_apply_in_order():
   assert apply_overrides({}, ["steps=1", "steps=2"]) == {"steps": 2}
 
 
-@pytest.mark.parametrize("override", ["steps", "=1", "model..x=1", "name.x=1"])
+@pytest.mark.parametrize("override", ["steps", "=1", "model..x=1", "name.x=1", "rate=.001", "rate=1.e-3", "flag=True"])
 def test_malformed_overrides_are_click_errors(override):
-  """An override without a value or a key, or into a setting that is no table, is reported with the override."""
+  """An override without a value or a key, or into a setting that is no table, is reported, and so is a number or a
+  boolean that TOML does not know: as text, it would reach the settings that accept any value (an optimizer's)."""
   with pytest.raises(click.ClickException, match="--set"):
     apply_overrides({"name": "a"}, [override])
 
