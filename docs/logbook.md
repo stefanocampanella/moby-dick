@@ -2487,3 +2487,18 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   0.3 at most.
 - **Experiment:** El Niño 2023–24 at 1°: the reconstruction reaches 1.61 of the observed 2.10 °C; the conclusions of the
   ARCO-OCEAN version hold.
+
+## 2026-12-23: the full 1° run, reviews and documentation (PR O)
+
+- **Experiment** (1°, 1993–2026, bjoe): local copy (92 min, 344 GB), mask, climatology (27 min), store of anomalies (64 min,
+  391 GB), scales (44 min), a 200 km graph store, 60 training steps on CPU and the evaluation of the model. The anomalies
+  equal a recomputation to float32 rounding, the levels have mean 0, the validation loss falls from 0.1153 to 0.1119.
+- **Request** (maintainer): a high-effort code review of every PR. Reviews of #36–#41 found 12 problems, all but one
+  fixed on the PR they belong to: a second download deleted the unfinished store of the first; `--overwrite` could
+  delete the input; numbers that TOML does not know passed `--set` as text; `--continue` forgot `--set` silently; the
+  climatology accepted missing days and periods too short for its terms; scales of another dataset were accepted; saved
+  models did not hold their scales. The other, cells of constant salinity with a huge loss weight between PRs I and J, is
+  solved by J.
+- A review of the PRs of arco-make and ARCO-OCEAN found that the animation script failed on Python 3.14; fixed.
+- **Change** (PR O, `docs/normalization`): CLAUDE.md's section on the z-score stores, 300 lines, replaced by what holds
+  now; TODO.md.

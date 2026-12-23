@@ -320,314 +320,98 @@ predicts the daily change / diff_std.
   the daily changes of raw fields, below 2^-7 of the std on 17 of 49 levels of `so` and 11 of `thetao`: train on raw
   fields with `[policy] bfloat16 = false` to tell the effect of the precision from that of the representation.
 
-## Standardized anomaly stores (until 23 Dec 2026)
+## The years after training (notebooks, 23 Dec 2026, 1°)
 
-The stores before then were z-scores with the climatology and standard deviation of each cell, written by `moby-dick
-download` (then `standardize`, removed). What follows describes them and the measurements made with them.
+`notebooks/out_of_distribution.py`, `climatology_harmonics.py` and `zero_inflated_anomalies.py` hold the measurements:
 
+- With the trend removed and a scale per level, 2 to 4 % of the inputs are beyond 3 std in 2019–2026, as in training
+  (1.3–2.3 %); z-scores per cell reached 8 to 16 % below 2,000 m. The mean of `zos` drifts by 0.11 std in 2019–2023 and 0.20
+  in 2024–2026 (0.65 and 0.86 without a trend), that of the surface temperature by 0.13 and 0.32.
+- **Not solved by any normalization of the mean:** below 2,000 m the cells shift by 0.8 to 1.5 of their own std, and near the
+  bottom the trend makes it worse; for salinity it makes no difference.
+- **The currents become 5 to 11 % more variable below the surface between 2018 and 2020,** and below 1,000 m also in
+  2004–2005; the wind does not. GLORYS12's forcing changed from ERA-Interim to ERA5 in 2019, its assimilation in 2004: a
+  likely cause, not shown. Training ends in June 2019: expect larger errors of the currents after it, for persistence too.
+- After 2019 the Gamma score of precipitation reached 38 and the log anomaly 5.9 std.
 
-`moby-dick standardize` (`data/standardize.py`, `moby-dick download` until 23 Dec 2026, settings in `data/config.py`) standardizes the raw
-dataset once
-(climatology alignment, filling, clipping, z-scores, min-max static fields, float32) and writes one local store;
-training reads it with `data.source.StandardizedAnomalySource`, which adds the batch dimension, the `datetime`
-coordinate and relative time (the previous `ARCOTimeseriesSource` did all of this per sample from the raw dataset,
-climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick compute-mask` (`download-mask` until 23 Dec 2026) writes the training mask: the
-mask variable where positive (`name`, default `seafrac`, the sea fraction of ARCO-OCEAN v2; `glorys_mask` of v1
-until 17 Dec 2026) at one depth position (`level`), as a single boolean `(lat, lon)`
-DataArray (`configs/data/mask.toml`); the mesh commands read it (`geometry.grid.get_grid`: lat, lon, mask) and
-store it in the graph store, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
+## Data: variables, periods, reading and writing
 
-- `tendency_std` (residual normalization in training) is the zero-mean standard deviation of the one-step differences
-  of the standardized anomalies over the whole series, per variable and point (no time dimension). The copy in use,
-  `/e/scratch/training2647/graphcast_data/zarr_v2/tendency_std` (also `s3://ogs-arco-ocean/tendency_std/res=0p25`,
-  to be deleted there), was computed with arco-make's `diff_std` step, which is expensive: keep it. `moby-dick
-  compute-tendency-std STANDARDIZED OUTPUT --config configs/data/tendency_std.toml` (`data.standardize.tendency_std`,
-  `TendencyStdConfig`; `data.sh`/`data.slurm compute-tendency-std`) recomputes it from a standardized store,
-  in float64, with Dask chunks of 256 days of one depth level. A std of 0 stays 0 (constant series, out of the loss:
-  convention 6); training rejects missing or negative values (`stores.get_tendency_std`). Since 17 Dec 2026
-  `TendencyStdConfig.period` (inclusive dates, in the output's `period` attribute) limits the differences to some
-  days: the shipped config takes the training years (1993-01-01 to 2019-06-30) and the five targets. Full recomputation (28 Oct 2026, booster node, 32 threads): 34.6 min,
-  `$FSCRATCH/graphcast/data/anomalies/tendency_std_recomputed`. Comparison with the copy, all 27 variables and levels
-  (scripts and CSV in `$PROJECT/claude-work/5ec59923-bcb3-483e-a402-cd793d0e8df5/tendency_report*`); every difference
-  has one of four causes:
-  1. Feb 29: arco-make converted to a 365-day calendar, dropping it; the store keeps it. Median relative difference
-     3–6e-4 everywhere; without Feb 29 the recomputation matches the copy within 1e-7 (float32), including the few
-     points of clean series more than 5% apart (an extreme day around Feb 29 carries 11–18% of the sum of squares).
-  2. Days with anomaly_std exactly 0 (value = climatology = 0): arco-make's z is 0/0 = NaN there and skipped, the
-     store's is 0 and counted, so the new values are smaller (0.65–0.9). Sea-ice variables (`siconc`, `sithick`,
-     `usi`, `vsi`: 37–42% of their finite points > 5% apart), the five wave variables (11%: ARCO-OCEAN's `masked_fill`
-     wrote 0 where WAVERYS has no waves, under sea ice, inside the static `waverys_mask`), `dis24` (12%), `so` at
-     levels 45–47 (130 points), `so_bottom` (31), `lsm` (332).
-  3. Constant series with a defined z-score (`z` and `lsm`, ERA5 fields constant in time; 9–10 deep `so` points): the
-     climatology and anomaly_std differ from the value by float32 rounding, so z is a constant ratio of rounding
-     errors (about ±1); the copy has exactly 0 (590,566 `z`, 143,162 `lsm` points), the recomputation NaN. The
-     standardized `z` and `lsm` themselves are such rounding noise (0, ±1, ±1.41), not geopotential or land fraction.
-  4. Statistics undefined on all days at points with data on some days: copy NaN, recomputation finite (the store
-     filled climatology with 0, anomaly_std with 1, so z is the raw value). Wave variables outside the static
-     `waverys_mask` (version 202311 bathymetry; the dynamic fields are 202411): 319 points with data only on
-     1993-01-01 (48–80°N; 268 NaN mismatches for `swh`, 191–319 for the other wave variables), plus 82 coastal points
-     with data only from 2013-01-01 (50 every day, 32 intermittently; after 2013 the daily NaN count of the wave
-     fields varies, before it equals the static land count exactly), which are finite in both but ~0.6 of the copy.
-  The four target variables (`thetao`, `so`, `uo`, `vo`), `zos`, ERA5 forcings other than `z`/`lsm`, `tp`,
-  `thetao_bottom` only have cause 1 (and the few `so` points of causes 2–3).
-- Conventions for the standardized store and tendency_std (decided and implemented on 28 Oct 2026, commit 5b7026c:
-  `DownloadConfig.masks`, `static_variables`, `equal_tolerance`, `reference_period`, `TendencyStdConfig.zero_inflated`,
-  `training.loss_masks.get_loss_masks`, per-variable `Mask` and losses). The stores, their SquashFS images and
-  tendency_std in `$FSCRATCH/graphcast/data/anomalies` were recomputed with them on 28 Oct 2026 (see Outputs); the
-  anomaly_std floors take ~2 min to compute:
-  1. Feb 29 is kept, standardized with Feb 28's climatology and anomaly_std (they vary smoothly), and its differences
-     count in tendency_std (as now; arco-make's copy dropped them).
-  2. `z` and `lsm` are static: excluded from climatology/anomaly_std, min-max normalized to 0–1, no tendency_std.
-     They should be constant; ARCO-OCEAN has glitches: `z` changes on 2022-10-01 at the two polar rows (lat ±90, all
-     1440 longitudes, ~6×), `lsm` differs on 1998-05-04 and 2014-04-05 at 532 points (18–24°S). Take a glitch-free
-     day.
-  3. Wave variables under sea ice are 0 (already so inside `waverys_mask`, via ARCO-OCEAN's `masked_fill`).
-  4. Values equal to the climatology within a relative tolerance, `|x − c| ≤ 4·eps·max(|x|, |c|)` (float32 eps), have
-     a z-score of 0 whatever the anomaly_std (constant series such as deep salinity, zero river discharge; without it
-     z is a ratio of rounding errors, e.g. ±1).
-  5. Anomaly_std floor, per variable (and level): its smallest positive in-sample value inside the mask, so in-sample
-     z-scores (and the heavy tails of `dis24`, `so`, `tp`) are unchanged (until 17 Dec 2026, |z| outside 1993–2023 was
-     also capped at the variable's in-sample maximum, `reference_period`: removed, z is written as it is). Smallest positive values: `siconc` 4e-12, `dis24` 1.5e-11, `sithick`
-     8e-11, `tp` 1.5e-8, `so_bottom` 2.7e-6, `so` (level 49) 1.4e-5, `swh` 2e-5; ERA5 forcings ≥ 0.04; `uo`/`vo` at
-     level 49 are 0 at all 16,664 sea points.
-  6. A point whose series is constant (after 4) has tendency_std 0, and is excluded from the loss for that variable
-     (no clipping of tendency_std); predictions there keep the input value (also outside the masks, where it is 0).
-  7. (Gone with the sea ice, 17 Dec 2026.) Sea-ice variables (`siconc`, `sithick`, `usi`, `vsi`): tendency_std is the std of the non-zero differences only
-     (their differences are zero-inflated), with no minimum number of them.
-  8. Data outside their source's static mask are 0: GLORYS `glorys_mask` (3D for `thetao`, `so`, `uo`, `vo`; level 0
-     for `zos`, sea ice, `thetao_bottom`, `so_bottom`), WAVERYS `waverys_mask` (`swh`, `mwp`, `mwd`, `usd`, `vsd`),
-     GLOFAS `glofas_mask` (`dis24`); ERA5 has no mask. Wave values that are 0 inside the GLORYS mask (different grids)
-     are accepted. GLORYS values outside the 3D mask (6,315 points at level 10, 13,206 at level 40, close to the
-     neighbouring sea) are not relevant and become 0. Raw values outside the masks today: sea-ice variables are 0;
-     `glorys_deptho` 0 or NaN (and 3 points ≤ 1.3e-7); `waverys_deptho` 0; `uparea` NaN (min-max over the mask maps
-     its smallest river point to 0, like land).
-  9. Loss masks per target variable and level, replacing the single surface mask: today `Mask` and
-     `losses._mean_preserving_batch` broadcast the 2D surface `glorys_mask` over all levels and variables, so land
-     below the surface of ocean columns is in the loss (targets 0, tendency_std NaN → 1) and is predicted, and the mean
-     counts masked points as zeros. Plan: mask = grid mask ∧ `tendency_std > 0` (zero outside masks and at constant
-     points by 6 and 8); per-variable masks in `losses`, averaging over valid points per level before depth weights;
-     residuals divided only where tendency_std > 0; `Mask` per variable, keeping the input at excluded points. Targets
-     are the ocean variables.
-  Normalization statistics over 1993–2023 include the validation years (2019-07 to 2023-12), not the test period
-  (2024-01 to 2026-06, since 17 Dec 2026): accepted.
-- **ARCO-OCEAN v2 variables** (17 Dec 2026, PR "arco-ocean-v2-variables"; maintainer's answers): v2 renamed and dropped
-  variables (`mslp` for `msl`, `deptho` for `glorys_deptho`, `sivol`, `usic`, `vsic` for the sea ice; no waves,
-  rivers, bottom fields, `uparea` or masks other than `seafrac`), has 49 levels, values NaN exactly where `seafrac`
-  is 0, and `z`, `lsm` without time. What changed in the conventions above:
-  - **Sea ice is dropped** (`siconc`, `sivol`, `usic`, `vsic` stay in the dataset, not in the store): with it
-    `TendencyStdConfig.zero_inflated` (7) is gone, and the wave rules (3) and the GLOFAS/WAVERYS masks (8) are moot.
-  - **Masks are `seafrac > 0`** (8): one mask, `masks = {seafrac = [thetao, so, uo, vo, zos, deptho]}`; a partly sea
-    cell is sea. `_as_bool` takes every mask where it is positive (NaN false), no threshold setting.
-  - **`static_variables` is gone** (2): `z` and `lsm` are static in v2 (still min-max normalized, like `deptho`).
-  - **`variables`** selects what the store holds (the shipped config: the ocean state, seven ERA5 forcings, `deptho`,
-    `seafrac`, `z`, `lsm`, `areacello`, `volcello`, and `tp` since the next PR); the variables of the masks and of the
-    encodings below must be among them (validated). Without it every variable is written, and those without
-    statistics fail.
-  - **The cell geometry is kept** as published: `unnormalized` static variables are written as they are, not min-max
-    normalized (`seafrac`, `areacello` in m², `volcello` in m³, for the area and volume weights of a later PR), and the
-    store keeps the dataset's coordinates, the bounds `lat_bnds`, `lon_bnds`, `depth_bnds` (dimension `bnds`)
-    included; training ignores them (`select_levels` selects `depth_bnds` with the levels). At 1° `areacello` is
-    finite everywhere (land too), `volcello` 0 on land, `deptho` 0 on land (19,832 cells).
-  - **The v1 stores no longer train:** the shipped training configs (and with them `train.slurm`, `mesh_study.sh`
-    and JUBE) name v2's variables, while `clusters/jupiter/.env` and JUBE still point at the v1 stores, until v2
-    stores are written on JUPITER (KeyError on `mslp`, `deptho`, `seafrac`).
-  - **One layout, Zarr v3 lexicographic** (`zarr_v3_lexi.toml`): `zarr_format` and `subchunk_order` are gone from
-    `DownloadConfig` with `zarr_v2.toml`, `zarr_v3_colexi.toml` and the transpose codec (the benchmarks of 29 Oct
-    2026 found the layouts within a few percent). The mask and tendency_std keep `zarr_format` (default 2).
-- **Forcing encodings** (17 Dec 2026, PR "forcing-encodings"; maintainer's answers: no factor on `tp_wet`, night
-  threshold 1e4, flat settings), from the v2 plan's analysis of the 1° statistics (untracked
-  `moby-dick-arco-ocean-v2-plan.md`, 3.3):
-  - **`tp` as a hurdle** (`DownloadConfig.hurdle = {tp = 0.001}`, at most one variable; the threshold is that of
-    v2's statistics, 1 mm, stated in their attributes' text only): v2's `climatology.tp` and `anomaly_std.tp` are over
-    wet days (tp ≥ 1 mm, NaN in bins without any) and `probability/wet_day` (group `probability_group`, variable
-    `wet_day_probability`) is their probability. The store gets `tp_wet` = 1{tp ≥ τ} − p (in [−1, 1], std 0.41 at
-    1°; no factor, and no division by √(p(1 − p)), which reaches 23 where p is small) and `tp` = Φ⁻¹(F(tp − τ)) on
-    wet days, F the Gamma distribution fitted by moments (shape (m/σ)², scale σ²/m, m = c − τ), 0 on dry days and
-    where c is NaN, σ ≤ 0 or m ≤ 0 (`standardize.gamma_normal_score`; no clip). Computed with `scipy.special.ndtri_exp`
-    of the log of `gammainc` below the median and minus that of `gammaincc` above; these (like scipy 1.18's
-    `gamma.logcdf`/`logsf`, logs of the CDF and SF) underflow beyond about 700 scale units, or for an excess near 0
-    with shapes ≥ 1, so the leading terms k log x − lnΓ(k+1) and (k−1) log x − x − lnΓ(k) replace them there: finite
-    for every positive excess, equal to the `norm.ppf`/`isf` form wherever that is finite (tests). In blocks of 2²²
-    values, in float64 for the wet days with a distribution only: a first version on whole shards with
-    `scipy.stats` took 3.6 GB above the inputs and 76 s per 32 days at 0.25° (about 29 GB per 256-day Dask task),
-    the blocked one 0.1 GB and 18 s (about 0.55 µs per value, 2 core-hours for the record), with equal scores (the 1°
-    check, bit for bit). Drizzle below 1 mm is lost.
-  - **Night rule** (`zero_below_climatology = {ssrd = 1.0e4}`): z = 0 where the climatology is below 1e4 J m⁻² (a
-    daily mean of 0.12 W m⁻²; 7.4 % of the 1° cell-days, polar night, where `ssrd` and its σ are numerical noise and
-    z had a std of 0.9). Not combinable with `hurdle` (validated).
-  - **TOA** (`[toa]`, `ToaConfig`: `name` `toa_incident_solar_radiation`, `scale` 1361 × 86,400 = 1.17590·10⁸ J m⁻²,
-    values in [0, 0.45]): written into the store by the downloader (time, lat, lon; one Dask chunk per shard), not
-    standardized, as the sum over [time, time + 1 day), the window of ARCO-OCEAN's daily sums stamped at 00:00, with
-    ERA5's TSI (`solar_radiation`, table 1951–2034), by the trapezoidal rule over 96 bins of 15 minutes
-    (`windows.TOA_INTEGRATION_BINS`): against 30-second bins the error is at most 1.2e-4 of the scale (360 bins
-    1.4e-5, 24 bins 1.8e-3), below the bfloat16 resolution of the values, and a day at 0.25° takes 0.22 s on bjoe (360
-    bins 0.6 s, about 2 h for the record). The data pipeline uses the stored variable (`add_tisr_var` returns when it
-    is in the window); without it, `add_tisr_var` and `extract_inputs_targets_forcings` compute it with the same
-    function (`windows.toa_incident_solar_radiation`, default `ToaConfig`; before, a window ending at the timestamp,
-    1 h by default, in J m⁻²). `solar_radiation.get_toa_incident_solar_radiation_for_xarray` was removed (unused).
-    `moby-dick standardize` sets JAX's platform to the CPU (`clusters/jupiter/.env` exports `JAX_PLATFORMS=cuda`, and
-    `data.sh` starts the container without GPUs, where JAX fails instead of falling back).
-    Window checked at 1° (5 days in February and September 2020): `ssrd` > TOA where TOA > 1e5 J m⁻² never with the
-    same day's window, 370–566 cell-days with the day before or after in September; below 1e5 J m⁻² (the polar-night
-    edge) some cell-days exceed it, likely cell means against TOA at the cell centre.
-  - The rules and constants are recorded: thresholds and comments in the variables' attributes (TOA: `scale`), every
-    rule in the store's `history`. The shipped training configs add `tp`, `tp_wet` and `toa_incident_solar_radiation`
-    to the forcings. `standardize(dataset, climatology, anomaly_std, probability, configs)`: the probabilities are
-    read only with `hurdle`.
-- **Periods and splits** (17 Dec 2026, PR "periods-splits"; maintainer's answers: a test period, `tendency_std` over
-  the training years, `train_end`/`validation_end`, no `tendency_std` floor before measuring it):
-  - `[grain_dataset]` `train_end` (was `split_date`, no alias; a date, inclusive) ends the training windows and
-    `validation_end` (optional, inclusive) the validation windows, which start the day after `train_end`; the days
-    after it are a test period that neither reads. Shipped: train ≤ 2019-06-30, validate 2019-07-01 → 2023-12-31,
-    test 2024-01 → 2026-06 (outside the statistics' period, in GLORYS's interim production). Windows lie entirely in
-    their period (`StandardizedAnomalySource` slices the store by dates).
-  - `TendencyStdConfig.period`: see "tendency_std" above; `variables` = the targets in the shipped config.
-  - **Small values of tendency_std, measured before deciding on a floor** (1°, 2018 only, the five targets; script in
-    `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/v2-prD/`): `zos`, `uo`, `vo` and the upper levels of
-    `thetao` and `so` stay above 0.01 (smallest 0.013–0.13); deep `thetao` and `so` (levels 20–48) go down to 3–8e-4,
-    with 10–50 % of their sea points below 0.01 (deep water changes little from day to day against its anomaly_std:
-    slow, not noisy). Exactly 0 (constant series, out of the loss): 8 surface and 3 level-20 points of `uo`/`vo`.
-    Series whose one-step differences are mostly exactly 0 (the risky case: rare jumps over a small std) are few:
-    2–8 points per level of deep `so`, none elsewhere. No floor set (decision pending on these numbers).
-  - No cap on z (`DownloadConfig.reference_period` and its test are gone; convention 5): z after 2023 is written as it
-    is; the anomaly_std floor stays (it keeps z finite where σ = 0). The tails are to be checked on the first stores.
-  - `training.validation.get_climatology_ref` (used only by its tests) looks the climatology up by
-    `climatology_index` in time bins 0–364, as published (before, by a `dayofyear` dimension 1–366).
-- **1° smoke test of the v2 stack** (17 Dec 2026, bjoe, the code of #35; scripts and logs in
-  `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/smoke/`, data in `data/arco_ocean_v2/smoke/`): the mask
-  (3.5 s), `uniform_200km` with it (53 s; 76,533 vertices; 2,010 of the 45,328 1° grid points, 4.4 %, too far from
-  the mesh to be decoded), January 2020 with the shipped config (7.4 min, 6.6 GB peak, 1.0 GB), tendency_std
-  over 2020-01-01 → 01-24 (5 s), and 30 CPU training steps of a `demo_5000` derivative (latent 32, 2 steps, 1.2 s per
-  step, 7.6 GB peak; validation loss 0.159 → 0.149 → 0.149 at steps 9, 19, 29; the saved model loads). Training
-  outside Slurm needs a runner that initializes `jax.distributed` with one local process first, as
-  `tests/test_training_run.py` does (`smoke/train_local.py`).
-  **z after 2023 (5 days of January 2025 against January 2020, uncapped):** the atmosphere, `zos` and `tp` stay in
-  range (max |z| ≤ 7.4); the ocean's 3D variables shift at every depth, more with depth: the share of |z| > 3 goes
-  from 0.3–0.6 % to 1–9 % (`thetao` 9 % at 2,900 m), mean |z| +15–50 %, max |z| 82 (`so`), 43 (`uo`), 37 (`thetao`,
-  `vo`), 2,300 / 560 / 1,400 / 1,600 values above 10 (5 / 0 / 18 / 6 in all of January 2020), 196 of the `so` ones in
-  cells with `seafrac` < 0.1. Drift beyond the 1993–2023 normal (and maybe GLORYS's interim production): the test
-  period's inputs are out of distribution at depth; to be measured over the whole record before deciding on caps or
-  a trend correction (TODO.md).
-- **Residual connection was disabled from 27 Mar to 28 Oct 2026** (commit 21edee5): `normalization.InputsAndResiduals`
-  (since split into `InputNormalization` and `OutputNormalization`) took its residual branch only
-  `if self._residual_locations is not None`, always `None`, so training predicted the standardized targets directly and `tendency_std` was loaded but unused; models trained in that period are direct
-  predictors. Fixed on 28 Oct 2026: the branch tests `_residual_scales` (residuals when `tendency_std` is given, direct
-  prediction otherwise, as the docstring says; `tests/test_predictors_normalization.py`). Experiment (28 Oct 2026,
-  `exp_src` in
-  claude-work, `GRAPHCAST_EXP_RESIDUALS`): direct vs residual without output normalization vs residual /
-  tendency_std, 2000 steps each, with the state error (z-score units) of predictions, persistence and climatology
-  logged per step. Results (state error / persistence, steps 1900–2000): direct 0.56, residual unscaled 0.51,
-  residual / tendency_std 0.53; all learn. Per variable, direct prediction does not beat persistence for `thetao`
-  (1.12) and `so` (1.18), slow variables whose daily changes are near the bfloat16 resolution of the full state;
-  residuals do (unscaled 0.88 / 0.96, normalized 0.83 / 0.92). Unscaled residuals do best on `uo`/`vo` (0.43),
-  normalized ones on `zos`, `thetao` and `so`: output normalization moves capacity to slow variables. One seed,
-  2000 steps, 10 levels.
-- Vertical coordinate: z-levels with per-variable, per-level loss masks for now. Sigma coordinates (all levels valid
-  sea, depth varying per column) would avoid loss masking and are to be reconsidered later. They would need: a sigma
-  level definition (number, stretching, whether the top follows the free surface `zos`); GLORYS level bounds (only
-  centres are in the data) for conservative remapping and partial bottom cells; a bottom condition for `uo`/`vo`
-  (`thetao_bottom`/`so_bottom` exist, no velocity bottom values); a rule for shallow columns with 1–2 z-levels;
-  standardizing before (interpolate z-scores, cheap) or after (recompute climatology/anomaly_std on sigma levels)
-  remapping; the inverse remapping for evaluation on z-levels. In the model: the depth of each level becomes a 2D
-  (3D with `zos`) feature next to the bathymetry (`glorys_deptho`), and loss level weights come from layer
-  thicknesses H·Δσ instead of the 1D `depth` coordinate.
-- Training data path: `data.stores.get_dataset` opens the store lazily with xarray-tensorstore and selects
-  `task.levels` (`data.source.select_levels`); `StandardizedAnomalySource` stores only the path, levels, its dates
-  and
-  `dataset.io_threads` and reopens the store in each process (`__getstate__` drops it), so Grain workers never pickle
-  TensorStore objects. A window is read with `xarray_tensorstore.read(...).compute()`. `tendency_std` and the mask
-  are small and stay on `xarray.open_dataset`. Grain workers return shared-memory arrays (`xarray_jax.unwrap` to get
-  the numpy array; xarray operations reject them), and tests that use Grain must call `flags.FLAGS.mark_as_parsed()`
-  (absl), as the CLI does.
-- Equivalence (28 Oct 2026): training samples (inputs, targets, forcings after extraction) of the new pipeline on
-  `zarr_v2` are bit-identical to those of the old pipeline on the raw local copies (3 samples, 112 arrays); the mask
-  equals the old `get_surface_mask` result (693,039 ocean points of 721 × 1440). Samples took 0.08–0.16 s on a login
-  node with 16 I/O threads.
+Until 23 Dec 2026 the stores were z-scores with a climatology and a standard deviation per cell and day of the year
+(ARCO-OCEAN's `statistics` repositories), with rules for near-constant cells, floors, caps, a night rule and a Gamma score
+for precipitation. The logbook and the git history of this file (section "Standardized anomaly stores") keep them, with
+the comparison of the `tendency_std` of arco-make. Models and stores from before then cannot be used with the present
+code. ARCO-OCEAN no longer publishes statistics.
 
-- Entry points: `scripts/data.sh` is portable (inherited environment, `APPTAINER_IMAGE` defaulting to
-  `PROJECT_DIR/moby-dick.sif`); `clusters/jupiter/slurm/data.slurm` sources `clusters/jupiter/.env` (or
-  `--env-file`) and runs it. Paths are CLI arguments; the TOML holds settings only (Zarr format, v3 shard sizes,
-  order of chunks within shards, Blosc, `num_workers` Dask threads, `io_threads` TensorStore concurrency).
-- **Permanent copies** (3 Nov 2026), in `$PROJECT/data` (`/e/project1/e-dev-2026d09-119/data`; provenance and
-  restore commands in its `README.md`):
-  - `arco-ocean/{dataset,climatology,anomaly_std}`: raw ARCO-OCEAN as zarr v3, shards of 8 days × 50 levels,
-    lexicographic. Converted from the zarr v2 copies on 21 Oct, and verified equal to them array by array on 3 Nov.
-  - `anomalies/{zarr_v3_lexi,tendency_std,glorys_mask}`: copied from fscratch and verified (empty `rsync` dry run,
-    identical windows).
-  - **Working copies** for training and benchmarks stay on fscratch. `$FSCRATCH` purges files not modified or
-    accessed for 30 days (and empty directories after 3 days; JUPITER user documentation): restore them from
-    `$PROJECT/data` with `rsync` (8 parallel `rsync` on a login node: about 2.6 GiB/s).
-  - The other copies in `$PROJECT` were deleted on 3 Nov 2026:
-    - `zarr_v2` (raw zarr v2 plus the arco-make tendency_std);
-    - `zarr_v3/tendency_std`;
-    - `squashfs` (images of the raw data);
-    - `graphcast_backup`;
-    - `graphcast/data/dataset` (except `glorys12_static_res-0p0625_levels-10`, the bathymetry of the `bathymetry_*`
-      and `lambrechts` mesh configs) and `graphcast/data/stats` (2025, 10 levels).
-- Inputs (since 17 Dec 2026, ARCO-OCEAN v2): Icechunk repositories, `s3://ogs-arco-ocean/historical/res=<res>`
-  (the dataset, at the root) and `s3://ogs-arco-ocean/statistics/res=<res>` (groups `climatology`, `anomaly_std`,
-  `probability`; `DownloadConfig.climatology_group`, `anomaly_std_group`), `res` = `0p25`, `0p5` or `1p0`, read
-  anonymously in `s3_region` (a setting of `DownloadConfig` and `MaskDownloadConfig`, default
-  `eu-south-1`: the S3 client needs a region, and fails without one where the environment sets none), or local copies (an S3 prefix copied object by object is a local repository). Each
-  has one branch, `main`, and no tags on 17 Dec 2026; the repositories keep 2 versions. `--dataset-ref` and
-  `--statistics-ref` (default `main`) take a branch, a tag or a snapshot id; the outputs record `input_dataset`,
-  `input_statistics` and their `_snapshot` ids in their attributes (the mask too; tendency_std keeps those of its
-  store). `DownloadConfig.period` (inclusive dates) standardizes part of the record. Before then the inputs were the
-  v1 consolidated Zarr stores (`s3://ogs-arco-ocean/{datasets,climatology,anomaly_std}/res=0p25`, local copies in
-  `/e/fscratch/e-dev-2026d09-119/ogs-arco-ocean-50{,_climatology,_anomaly_std}` and `$PROJECT/data/arco-ocean`),
-  which the downloader no longer reads.
-- Reading: the inputs with zarr-python and Icechunk (`xr.open_zarr(session.store, group=..., consolidated=False,
-  mask_and_scale=False, chunks=None)`, lazily indexed, without Dask: `standardize` chunks them as written; with
-  `chunks={}` a Dask chunk is a Zarr chunk, one day and level in v2, and the v3 shards, which follow the Dask chunks,
-  would hold one level): masks stay integers (cast, not normalized), float masks (`seafrac`) are True where non-zero
-  and not NaN; `_FillValue` is dropped from the attributes of the undecoded variables (a NaN fill became the fill
-  value of the boolean mask store, so that every sea point read as missing); xarray decodes `time` to datetime64 (no
-  cftime). The standardized store (compute-tendency-std, a local path, training) with xarray-tensorstore
-  (`open_zarr(..., context=, mask_and_scale=False, consolidated=True)`). Until 17 Dec 2026 the inputs were read with
-  xarray-tensorstore too, metadata through fsspec.
-- Writing: `to_zarr(compute=False)` writes metadata and coordinates, then `dask.array.store` into TensorStore arrays
-  (`zarr3` driver, `lock=False`). Dask chunks are shards (8 timesteps with depth, 256 without), with an explicit
-  `ShardingCodec`; chunks are one timestep and level, in lexicographic order within a shard (by time, then depth).
-- Chunk order within v3 shards (until 17 Dec 2026): colexicographic (by depth, then time) was a `transpose` codec (time
-  and depth swapped) before the `ShardingCodec`. TensorStore filled shards in lexicographic order of the transposed
-  grid and still read single chunks, while zarr-python read whole shards of such arrays ("Combining a
-  `sharding_indexed` codec disables partial reads"). Morton order (zarr-python writer only) was dropped: 2 h to write,
-  no faster to read. Only the lexicographic layout is left.
-- Leap years: `data.calendar.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
-  `_handle_leap_years` gave Feb 26 and 27 the same day).
-- S3 credentials: none for the inputs since 17 Dec 2026 (public, read anonymously). Until then they came from the
-  environment, never from configs (profiles are user-specific): on JUPITER `AWS_PROFILE=xarray-s3-writer` (a
-  `credential_process` with `aws_signing_helper` in `~/.local/bin`, which `scripts/download.sh` put on the
-  container's path), or `FSSPEC_S3_ANON=true`. The default profile is an expired `aws login` session
-  (`LoginRefreshRequired`). TensorStore cannot run a `credential_process`, so `get_aws_credentials` (removed with the
-  v1 inputs) resolved the keys with botocore and exported them. URLs in the training settings are still read through
-  fsspec (s3fs, with `botocore[crt]` for `aws login` sessions) or TensorStore's default credential chain.
-- TensorStore auth: `aws_credentials` is a context resource (`ts.Context({"aws_credentials": {"type": ...}})`, passed
-  to `xarray_tensorstore.open_zarr(..., context=...)`); types `default` (environment → `~/.aws/credentials` profile →
-  web identity → IMDS, then anonymous), `anonymous`, `environment`, `profile`, `imds`, `ecs`; no key fields in specs.
-  Concurrency is set by the `data_copy_concurrency`, `file_io_concurrency` and `s3_request_concurrency` resources.
-- Dependencies added: `xarray-tensorstore`, `fsspec`, `s3fs >= 2026.9.0` (without the bound, pip falls back to s3fs
-  0.4), `botocore[crt]` (for `aws login` sessions); `icechunk` (17 Dec 2026, 2.4.2 on the laptop: the inputs; the
-  image must be rebuilt).
-- Verification: `tests/` compares the downloader and the dataloader with a direct reference computation on synthetic
-  data (`tests/conftest.py`); throwaway scripts compared real subsets (20 days around 29 Feb 2020, local and S3 inputs) and windows of the full stores (agreement
-  within 1e-6).
-- Full 10.5 TB (5.1 TB on disk) on booster nodes: v3 lexicographic 34 min and v2 2 h (three jobs at once), v3
-  colexicographic 32 min alone; login node (use 8 Dask and 16 I/O threads): v3 lexicographic ~1 h. Outputs (28 Oct
-  2026, with the conventions above; three booster jobs at once: `zarr_v2` 2 h 4 min, `zarr_v3_lexi` 54 min,
-  `zarr_v3_colexi` 60 min; identical to an in-memory standardization over windows with Feb 29):
-  `/e/fscratch/e-dev-2026d09-119/graphcast/data/anomalies/{zarr_v2,zarr_v3_lexi,zarr_v3_colexi}`, `tendency_std`
-  (from `zarr_v2`, 31 min on a booster node; 25 variables, finite, 0 outside the masks) and the mask `glorys_mask`
-  (from the local raw copy with `configs/download/mask.toml`, 9 s). The earlier stores (including the morton
-  `zarr_v3`) and the arco-make tendency_std copy are incompatible with the conventions and were deleted (the copy
-  remains in `/e/scratch/training2647/graphcast_data/zarr_v2/tendency_std` and on S3).
-- Training check (28 Oct 2026, job 2568724, 60 steps, 1 node): residuals / tendency_std with per-variable loss masks
-  train (loss 0.73 → 0.49, every target variable −30–40%); data wait 0.021 s, compute 0.385 s per step; XLA memory
-  49.2 GiB per GPU (47.1 GiB with the single mask: per-variable masks are larger arrays).
-- Training check at 50 levels with the `production_run.toml` (then `full.toml`) variables (29 Oct 2026, job 2576513, 60 steps, 1 node, 4 Grain
-  workers x 2 threads): loss 0.259 → 0.146; volume variables report ~0.03 (level-weighted), surface ones 1.0–2.1, and
-  with the 0.02 weights both groups contribute about equally (0.14 / 0.12). Data 0.041 s, compute 0.397 s per step
-  (10 levels: 0.385 s); XLA memory 54.2 GiB per GPU; MaxRSS 18 GB per task.
+- **ARCO-OCEAN v2** (since 17 Dec 2026): Icechunk repositories `s3://ogs-arco-ocean/historical/res=<res>`, `res` = `0p25`,
+  `0p5` or `1p0`, read anonymously (`s3_region`, default `eu-south-1`: the S3 client fails without a region where the
+  environment sets none), or local copies of a repository. One branch, `main`; `--dataset-ref` takes a branch, a tag or
+  a snapshot id. 49 levels; values are NaN exactly where `seafrac` is 0; `z`, `lsm`, `deptho`, `seafrac`, `areacello`
+  and `volcello` have no time. Records: `mslp` (not `msl`), `deptho`, no waves, rivers or bottom fields.
+- **In the training store:** the ocean state (`zos`, `thetao`, `so`, `uo`, `vo`), seven ERA5 forcings and `tp`, the
+  static fields and the cell geometry (`areacello` in m², `volcello` in m³ and the bounds, as published). Sea ice
+  (`siconc`, `sivol`, `usic`, `vsic`) stays in the dataset only (maintainer, 17 Dec 2026). A cell with any sea is sea
+  (`seafrac > 0`); 45,328 at 1° at the surface, 37.5 % of them partly land.
+- **Splits** (`[grain_dataset]`): training windows up to `train_end` (2019-06-30), validation windows after it up to
+  `validation_end` (2023-12-31); 2024-01 → 2026-06 is a test period neither reads. Windows lie entirely in their
+  period. The climatology, its trend and the scales are fitted on the training years only.
+- **TOA radiation** (`[toa]`): the sum over [time, time + 1 day), as ERA5's daily sums stamped at 00:00, ERA5's total solar
+  irradiance, trapezoidal rule over 96 bins (error at most 1.2e-4 of the scale, 1361 × 86,400 J m⁻²). `ssrd` never
+  exceeds it with this window (checked at 1°); with the day before or after it does. `make-training-store` computes it with
+  JAX on the CPU, whatever `JAX_PLATFORMS` says.
+- **Leap years:** `data.calendar.climatology_index` maps February 29 to February 28 (precipitation only; the harmonics are
+  functions of time).
+- **Reading:** the repositories with zarr-python and Icechunk, lazily, without Dask (with `chunks={}` a Dask chunk would be
+  one day and level, and the shards, which follow the Dask chunks, would hold one level); local stores with
+  xarray-tensorstore (`data.source.open_store`), 5–8 times faster than zarr-python. xarray keeps `_FillValue` among the
+  attributes of undecoded variables, where it becomes the fill value of what is written (a boolean mask then reads as
+  missing at every sea point): it is dropped for floats.
+- **Writing** (`data/zarr_store.py`): xarray writes metadata and coordinates, `dask.array.store` the data into TensorStore
+  arrays. A Dask chunk is a shard (8 days × all levels, or 256 days), a chunk one day and level, lexicographic. Written
+  to `<name>.partial`, renamed when complete. Of the layouts tried in Oct 2026 (Zarr v2, colexicographic and Morton shards)
+  none was faster by more than a few percent.
+- **Training path:** `data.stores.get_dataset` opens the store lazily and selects `task.levels`; `TrainingStoreSource` holds
+  the path, levels, dates and `io_threads` only, and reopens the store in each process, so Grain workers never pickle
+  TensorStore objects. Grain workers return shared-memory arrays (`xarray_jax.unwrap` gives the numpy array; xarray
+  operations reject them), and tests that use Grain must call `flags.FLAGS.mark_as_parsed()` (absl), as the CLI does.
+- **TensorStore authentication** (URLs in the training settings): the context resource `aws_credentials` with the types
+  `default`, `anonymous`, `environment`, `profile`, `imds`, `ecs`; no key fields in specs, and no `credential_process`.
+  Concurrency: `data_copy_concurrency`, `file_io_concurrency`, `s3_request_concurrency`.
+- **Entry points:** `scripts/data.sh COMMAND …` is portable; `clusters/jupiter/slurm/data.slurm` sources
+  `clusters/jupiter/.env` and runs it. Booster nodes have no internet: `download` runs on a login node.
+- **On JUPITER** `$FSCRATCH` purges files not accessed for 30 days: working copies there, permanent ones in `$PROJECT/data`
+  (`rsync`, 8 at a time from a login node: about 2.6 GiB/s). The stores of v1 in both places are obsolete; the raw
+  `glorys12_static_res-0p0625_levels-10` in `$PROJECT/graphcast/data/dataset` is still needed by the `bathymetry_*` and
+  `lambrechts` meshes.
+- **1° run, full record** (23 Dec 2026, bjoe, 32 cores, one disk of about 220 MB/s, other jobs at the same time;
+  `/data/moby-dick/data/arco_ocean_v2/1p0`):
+
+  | Command | Time | Peak memory | Size on disk |
+  |---|---|---|---|
+  | `download` (from S3) | 92 min | not measured | 344 GB |
+  | `compute-climatology` | 27 min | not measured | 0.45 GB |
+  | `make-training-store` | 64 min | 13 GB | 391 GB |
+  | `compute-scales` | 44 min | 5 GB | under 1 MB |
+
+  Checked: the coefficients equal a direct solver's; the stored anomalies equal a recomputation within 2.4e-6 psu and
+  2e-6 °C; the means of the levels are at most 3e-6 of their std; land is 0. Standard deviations of the anomalies: `so`
+  0.31 psu at the surface to 0.004 at depth, `thetao` 1.06 to 0.024 °C, `zos` 0.074 m, currents 0.13 to 0.024 m/s; the
+  daily change is 4 % (deep `so`) to 50 % (currents) of them. 60 CPU training steps on it (latent 32, 2 steps,
+  `uniform_200km`; 1.2 s each): validation loss 0.1153, 0.1121, 0.1119; `moby-dick evaluate` gives errors within 1 % of
+  persistence, as expected of so short a run.
+- **Residuals** (28 Oct 2026, 10 levels, 2000 steps, one seed): direct prediction does not beat persistence for `thetao` and
+  `so`, slow variables whose daily changes are near the bfloat16 resolution of the state; residuals do. Models trained
+  between 27 Mar and 28 Oct 2026 were direct predictors by mistake (commit 21edee5). Dividing residuals by their scale
+  moves capacity from the currents to the slow variables.
+- **Vertical coordinate:** z-levels with loss masks per variable and level. Sigma coordinates (all levels valid sea, depth
+  varying per column) are to be reconsidered later. They would need: a sigma level definition; conservative remapping
+  with the level bounds; a bottom condition for `uo`/`vo`; a rule for columns with 1–2 levels; the climatology on sigma
+  levels; the inverse remapping for evaluation; in the model, the depth of each level as a field, and level weights
+  from the layer thickness.
+- **Training on one node** (29 Oct 2026, 50 levels, 120 km mesh × 8): data 0.041 s and compute 0.397 s per step, 54 GiB
+  per GPU, 18 GB of host memory per task; with the 1/49 weights surface and volume variables contribute about equally.
+
+## Studies
+
 - Mesh × message passing study (29–30 Oct 2026, `runs/mesh_msg/REPORT.md`, copy in
   `docs/jupiter-hackathon/results/mesh_msg-2026-10-29`):
   - **Setup:** demo_5000 (8 nodes, 5000 steps ≈ 17 epochs), 5 meshes × 8/12/16 steps × 2 seeds, 384 node-h.
@@ -747,7 +531,7 @@ surface to 448 m at the bottom, weights 1.9e-4 to 0.081; `level_weights_decreasi
 **Weights within a level: sea area** (17 Dec 2026, PR "cell-geometry-weights"; maintainer's answer: the default, no
 setting): every point of the loss and of the validation scores weighs `areacello × seafrac` of its level (the cell's
 sea area; a partly sea cell by its share, land 0), replacing GraphCast's `cos(lat)` over the mask
-(`losses.normalized_latitude_weights`, removed). `training.loss_masks.get_sea_area` reads them from the standardized
+(`losses.normalized_latitude_weights`, removed). `training.loss_masks.get_sea_area` reads them from the training
 store at all its levels (surface weights at the first level for the variables without levels, volume weights at the
 task's levels, scaled to a mean of 1 over the sea surface, with `thickness` as a coordinate); training passes them,
 with the loss masks, through `Mask` to the loss (`area`); without them (tests) points count equally. The volume array
@@ -847,7 +631,7 @@ geodesic edge features use `geometry/gis.py`.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
-the standardized anomaly store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
+the training store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
 workers; inputs and residuals are normalized with the scales, and the boolean surface mask (from `moby-dick compute-mask`) comes
 from the graph store. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
