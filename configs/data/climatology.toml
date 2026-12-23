@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# Climatology of the local copy of the dataset (moby-dick compute-climatology): at each cell, a constant, a linear trend
+# and annual harmonics fitted together by least squares.
+# The training years (grain_dataset.train_end), so that neither the validation nor the test days enter it.
+period = [1993-01-01, 2019-06-30]
+# In cross-validation by years 2 to 6 harmonics are within 1 % of the best for the ocean; the forcings need 4 near the
+# poles.
+harmonics = 4
+# All but the currents, whose trends are not significant: extrapolated, they make the later years worse.
+trend = ["zos", "thetao", "so", "2t", "2d", "10u", "10v", "mslp", "ssrd", "strd"]
+# Levels fitted at the same time, each holding 256 days (1 GB at 0.25 degrees, twice that in float64).
+num_workers = 8
+io_threads = 32
+
+# Precipitation: the probability of a wet day (at least 1 mm, the threshold of the ETCCDI indices) and the mean logarithm
+# of the amount on wet days, per day of the year, over a Gaussian window.
+[precipitation]
+variable = "tp"
+threshold = 0.001
+window = 29
+window_scale = 7.0
+prior_days = 2.0

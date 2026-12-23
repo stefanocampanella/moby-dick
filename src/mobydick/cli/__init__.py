@@ -30,6 +30,7 @@ from mobydick.config import DATA_DIR_ENVVAR, DATA_DIR_KEY
 
 # Every command: name -> (module, attribute, extra that provides its dependencies or None).
 COMMANDS = {
+  "compute-climatology": ("mobydick.data.commands", "compute_climatology", None),
   "compute-mask": ("mobydick.data.commands", "compute_mask", None),
   "compute-tendency-std": ("mobydick.data.commands", "compute_tendency_std", None),
   "download": ("mobydick.data.commands", "download", None),
