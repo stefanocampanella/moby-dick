@@ -817,7 +817,8 @@ and come from the Claude Code session transcripts, git commits and `sacct`. Each
 
 Session directory: `claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`. All jobs on `training2647`.
 
-- **Request (12:00):** plan the training-loop PR from the guide of 31 Oct (`claude-work/5ec59923-.../PR_GUIDE_training_loop.md`).
+- **Request (12:00):** plan the training-loop PR from the guide of 31 Oct
+  (`claude-work/5ec59923-.../PR_GUIDE_training_loop.md`).
 
   **Decisions (asked):**
   - keep the sequential loop and drop the `deferred` variant (2.5 % gain, harder logging, more code);
@@ -1439,10 +1440,11 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   pre-commit hooks, bug fixes, comments, self-documenting names; PR into its `develop`), with the end goal of meshing
   disconnected domains (basins cut off by unresolved straits); include moby-dick's mesh files, a validation script
   and a PR guide. No moby-dick code changes.
-- **Kit:** `$PROJECT/claude-work/ed336b51-7c1c-4db2-b3ca-b6880ad836fd/seamsh-refactoring-kit{,.tar.gz}`: `PR_GUIDE.md`, `NOTES_seamsh.md`, `validation/validate_seamsh.py` (standalone: seamsh, gmsh,
-  GDAL, numpy, scipy; `coarsen` and `mesh` subcommands, probe basins, mesh statistics, comparison with a reference
-  mesh), `validation/make_references.sh` and `validation/reference/` (current seamsh), Natural Earth coastlines,
-  moby-dick's mesh code, configs, tests and CLAUDE.md excerpt.
+- **Kit:** `$PROJECT/claude-work/ed336b51-7c1c-4db2-b3ca-b6880ad836fd/seamsh-refactoring-kit{,.tar.gz}`:
+  `PR_GUIDE.md`, `NOTES_seamsh.md`, `validation/validate_seamsh.py` (standalone: seamsh, gmsh, GDAL, numpy, scipy;
+  `coarsen` and `mesh` subcommands, probe basins, mesh statistics, comparison with a reference mesh),
+  `validation/make_references.sh` and `validation/reference/` (current seamsh), Natural Earth coastlines, moby-dick's
+  mesh code, configs, tests and CLAUDE.md excerpt.
 - **Findings** (fork `develop` `f1ab87d`, read in a clone in the session directory, and measured):
   - The coarsening keeps only the water reachable from one seed (C `color_triangles`: flood fill across Delaunay edges
     longer than the coarsening size). Lost basins with the 1:10m coastline: Black Sea, Sea of Azov at 10 km;
@@ -1489,7 +1491,11 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 
 ## 2026-11-12 09:00: rerun of the ocean cases with the edge fixes
 
-- Rerun with both fixes (two-way edges, encoder radius from the longest triangle edge; meshes without the Black Sea; study `edge_fixes`, jobs 2841380–2841383, 46 node-h): validation loss 120 km × 8 0.08382 → 0.08373 (−0.10 %), 50 km × 16 0.07524 → 0.07494 (−0.39 %), within the seed spread (0.04–0.40 %), every variable within ±1.1 %; XLA memory +1.1 GiB (120 km, 54.9 GiB) and +0.8 GiB (50 km, 74.8 GiB); step time +8 % / +3.5 %, within the run-to-run variation. No measurable effect on skill.
+- Rerun with both fixes (two-way edges, encoder radius from the longest triangle edge; meshes without the Black Sea;
+  study `edge_fixes`, jobs 2841380–2841383, 46 node-h): validation loss 120 km × 8 0.08382 → 0.08373 (−0.10 %), 50 km
+  × 16 0.07524 → 0.07494 (−0.39 %), within the seed spread (0.04–0.40 %), every variable within ±1.1 %; XLA memory
+  +1.1 GiB (120 km, 54.9 GiB) and +0.8 GiB (50 km, 74.8 GiB); step time +8 % / +3.5 %, within the run-to-run
+  variation. No measurable effect on skill.
 - Per variable (50 km × 16): zos −0.9 %, thetao −0.4 %, so −0.2 %, uo/vo −0.3 %, siconc −0.7 %, sithick −1.1 %,
   usi/vsi +0.4 %. Script `compare_edge_fixes.py`, tables `edge_fixes_runs.csv`, `edge_fixes_curves.csv` in the session
   directory.
@@ -1688,12 +1694,14 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   regions derived from the IHO Sea Areas.
 - **Wording:** report, CLAUDE.md and artifact say that the hierarchy's 14–15 steps are on each of its two meshes (28–30
   in all, as on one mesh: both contain the refined straits).
-- **License:** the IHO Sea Areas v3 (Flanders Marine Institute (2018), IHO Sea Areas, version 3, https://www.marineregions.org/, https://doi.org/10.14284/323, CC BY-NC-SA 4.0) are CC BY-NC-SA 4.0 according to their dataset record (marineinfo.org
-  dataset 5444), not CC BY 4.0 as the entry of 18:30 says (Marine Regions products are CC BY only since 2019). Asked
-  the maintainer, who chose a separate file: the 23 adapted regions are in `configs/analysis/iho_regions.toml`
-  (CC BY-NC-SA 4.0, attribution and changes in its header, `LICENSES/CC-BY-NC-SA-4.0.txt`), read through the new
-  setting `region_files` (`cli.read_settings` adds their regions before validation); `graph_statistics.toml` keeps the
-  drawn regions and stays Apache-2.0. Same 42 regions and 30 connections, so the results are unchanged.
+- **License:** the IHO Sea Areas v3 (Flanders Marine Institute (2018), IHO Sea Areas, version 3,
+  https://www.marineregions.org/, https://doi.org/10.14284/323, CC BY-NC-SA 4.0) are CC BY-NC-SA 4.0 according to
+  their dataset record (marineinfo.org dataset 5444), not CC BY 4.0 as the entry of 18:30 says (Marine Regions
+  products are CC BY only since 2019). Asked the maintainer, who chose a separate file: the 23 adapted regions are in
+  `configs/analysis/iho_regions.toml` (CC BY-NC-SA 4.0, attribution and changes in its header,
+  `LICENSES/CC-BY-NC-SA-4.0.txt`), read through the new setting `region_files` (`cli.read_settings` adds their regions
+  before validation); `graph_statistics.toml` keeps the drawn regions and stays Apache-2.0. Same 42 regions and 30
+  connections, so the results are unchanged.
 
 ## 2026-11-13 21:00: the regions file is an argument of graph-statistics
 
@@ -2206,11 +2214,12 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   16 Dec mesh configs, with the coastline check, into one JUPITER item; in Done, the standardized store (twice), the
   multiprocessing dataloader, restart from checkpoints with the dataloader state.
 - Done but still open: seamsh fork features (seeds and per-level coastline coarsening, 27 Nov, #14; nodes in no
-  triangle moot with no `.msh` reader); icosahedral meshes on WGS84 usable for training (`make-icosahedral-mesh`, 6 Nov); mesh
-  and grid nodes with the same number of features (padding dropped, 6 Nov); checkpointing the rng (not checkpointed
-  since 18 Mar 2026, 6765d43); a `models` module (8 Nov: `mobydick.leviathan`, `mobydick.models`); a serializable saved model (#25, #26; mesh info decided
-  out); mesh quality metrics (graph-statistics, 8 Nov; volume-length dropped 15 Dec); pytest, image and CI (Oct–Nov);
-  README (rewritten 8 Nov); retraining on a finer mesh (mesh study, 29–30 Oct: 50 km × 16 in production).
+  triangle moot with no `.msh` reader); icosahedral meshes on WGS84 usable for training (`make-icosahedral-mesh`, 6
+  Nov); mesh and grid nodes with the same number of features (padding dropped, 6 Nov); checkpointing the rng (not
+  checkpointed since 18 Mar 2026, 6765d43); a `models` module (8 Nov: `mobydick.leviathan`, `mobydick.models`); a
+  serializable saved model (#25, #26; mesh info decided out); mesh quality metrics (graph-statistics, 8 Nov;
+  volume-length dropped 15 Dec); pytest, image and CI (Oct–Nov); README (rewritten 8 Nov); retraining on a finer mesh
+  (mesh study, 29–30 Oct: 50 km × 16 in production).
 - Moot, removed: logging settings in the training TOML (every command takes `--log-level`); running the notebooks "on
   Leonardo" (kept as papermill runs, without the cluster).
 - `/code-review high`: two Done dates corrected (per-level coarsening 27 Nov, #14; the models registry 8 Nov), and the
@@ -2435,8 +2444,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Experiment** (1°, fitted to 30 June 2019, scored on the wet days after it): shrinking the log mean of precipitation by 2
   wet days' weight does better than a threshold of 5 wet days in sparse windows (rms 0.68 against 0.77 with 1 to 5 wet
   days) and equals it elsewhere.
-- **Experiment** (1°, the published climatology fitted with K harmonics): near the poles the misfit of `2t` falls from 0.18 to
-  0.13 of the level std from K = 3 to 4, that of `ssrd` from 0.09 to 0.05: K = 4.
+- **Experiment** (1°, the published climatology fitted with K harmonics): near the poles the misfit of `2t` falls from
+  0.18 to 0.13 of the level std from K = 3 to 4, that of `ssrd` from 0.09 to 0.05: K = 4.
 
 ## 2026-12-23: the training store, anomalies or raw fields (PR I)
 
@@ -2467,14 +2476,18 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 
 ## 2026-12-23: notebooks on the climatology and the distribution shift (PR M)
 
-- **Change** (PR M, `docs/climatology-notebooks`): `climatology_harmonics.py` and `out_of_distribution.py`, on the full 1° record.
+- **Change** (PR M, `docs/climatology-notebooks`): `climatology_harmonics.py` and `out_of_distribution.py`, on the
+  full 1° record.
 - **Experiment:** 4 harmonics are within 0.5 % of the best choice for every variable and level (cross-validation by years). A
   trend from 1993 brings the bias of July 2019 to 2023 from 2.0 to 0.7 interannual standard deviations for `zos` and from
   1.1 to 0.7 for the surface temperature; it does nothing for salinity above 1,000 m, and a little harm for the velocities.
-- **Experiment:** scaled per level, 2 to 4 % of the inputs are beyond 3 standard deviations in any year; as z-scores up to 16 %
-  below 2,000 m in 2024–2026. The deep ocean still shifts by 0.8 to 1.5 standard deviations of the cells.
-- **Insight:** below the surface the anomalies of the currents become 5 to 11 % larger between 2018 and 2020, when the forcing
-  of GLORYS12 changed to ERA5, and below 1,000 m also in 2004–2005 (Argo). The wind does not. Training ends just before.
+- **Experiment:** scaled per level, 2 to 4 % of the inputs are beyond 3 standard deviations in any year; as z-scores
+  up to 16 % below 2,000 m in 2024–2026. The deep ocean still shifts by 0.8 to 1.5 standard deviations of the cells.
+- **Experiment:** the variability of the currents within each year does not grow at the surface. Below 1,000 m it
+  jumps by 10 to 15 % in 2004–2005 (Argo in the assimilation), falls back in some ten years, and rises by 3 to 5 %
+  between 2015–2018 and 2020–2025. A first version, with the anomalies from the climatology of the training years, had
+  shown 5 to 11 % after 2018 at every depth: mostly the error of the climatology's extrapolation (found by the
+  review).
 
 ## 2026-12-23: notebooks on the forcings and on El Niño (PR N)
 
@@ -2482,8 +2495,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   anomaly and redone with the climatology of the training years; `enso_ocean_atmosphere.py`, from ARCO-OCEAN, on the
   local copy with moby-dick's climatology fitted on 1993–2022 (the years it forecasts are now unseen by it). The
   `notebooks` group gets scikit-learn and statsmodels.
-- **Experiment:** after June 2019 the Gamma score of precipitation reaches 994 (8.8 in the years fitted), the log anomaly 5.9. (A first version gave 38, where the computation underflowed; found by the review.)
-- **Insight:** in the polar night the anomaly of `ssrd` is the misfit of the harmonics to a flat cycle, not noise: 0.07 std rms,
-  0.3 at most.
+- **Experiment:** after June 2019 the Gamma score of precipitation reaches 994 (8.8 in the years fitted), the log
+  anomaly 5.9. (A first version gave 38, where the computation underflowed; found by the review.)
+- **Insight:** in the polar night the anomaly of `ssrd` is the misfit of the harmonics to a flat cycle, not noise:
+  0.07 std rms, 0.3 at most.
 - **Experiment:** El Niño 2023–24 at 1°: the reconstruction reaches 1.61 of the observed 2.10 °C; the conclusions of the
   ARCO-OCEAN version hold.

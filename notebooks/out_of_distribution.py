@@ -295,18 +295,26 @@ else:
 # The currents have no trend to speak of, but their variability may change: the kinetic energy of the ocean has been
 # reported to grow (Hu et al., 2020, *Science Advances*, 6, eaax7727; Martínez-Moreno et al., 2021, *Nature Climate
 # Change*, 11, 397–403), and that of a reanalysis can also change with its observations (Bengtsson et al., 2004, *J.
-# Geophys. Res.*, 109, D11111). The root mean square of the anomalies of each year, over the sea, relative to its mean
-# over the training years, with the wind above it for comparison:
+# Geophys. Res.*, 109, D11111). Below, for each year, the root mean square over the sea of the departures from the
+# mean and the seasonal cycle of that same year, relative to its mean over the training years, with the wind above it
+# for comparison.
+#
+# The departures from the climatology of the training years would not do: after June 2019 they also contain the error
+# of its extrapolation, which looks like a rise of the variability just when training ends (by 3 to 4 % at the
+# surface, where there is none).
 
 
 # %%
 def yearly_rms(names: tuple[str, str], level: int | None) -> pd.Series:
-  """The root mean square, per year, of the speed of the anomalies of a vector."""
-  total = 0.0
+  """The root mean square, per year, of the speed of the departures of a vector from the year's mean and seasonal cycle
+  (two harmonics)."""
+  total = np.zeros(time.size)
   for name in names:
     x, weights = read(name, level)
-    coefficients = np.linalg.solve(terms[TRAIN].T @ terms[TRAIN], terms[TRAIN].T @ x[TRAIN].astype(np.float64))
-    total = total + ((x - terms @ coefficients) ** 2) @ weights
+    for year in range(1993, 2026):
+      days = dates.year == year
+      cycle, values = terms[days][:, [0, 2, 3, 4, 5]], x[days].astype(np.float64)
+      total[days] += (values - cycle @ np.linalg.lstsq(cycle, values, rcond=None)[0]) ** 2 @ weights
   yearly = pd.Series(total, index=dates).groupby(dates.year).mean()
   return np.sqrt(yearly.loc[1993:2025])
 
@@ -332,23 +340,26 @@ for ax, (name, series) in zip(axes.flat, speeds.items(), strict=False):
   ax.axvline(2019.5, color=GREY, lw=1, ls=":")
   slope, error = growth(series)
   ax.set_title(f"{name}\n{slope:+.1f} ± {error:.1f} % per decade", fontsize=10)
-  print(f"{name}: {slope:+.2f} ± {error:.2f} % per decade; 2024-2025 {relative.loc[2024:].mean():+.1f} %")
+  periods = {
+    f"{first}-{last}": relative.loc[first:last].mean() for first, last in ((1993, 2003), (2005, 2018), (2020, 2025))
+  }
+  print(f"{name}: {slope:+.2f} ± {error:.2f} % per decade;", ", ".join(f"{k} {v:+.1f} %" for k, v in periods.items()))
 axes.flat[-1].axis("off")
 axes[0, 0].set_ylabel("%")
 axes[1, 0].set_ylabel("%")
 fig.suptitle("Yearly rms of the anomalies, relative to 1993 to 2018 (dotted: the end of training)")
 
 # %% [markdown]
-# The anomalies of the currents grow by 1 to 2 % per decade, and by 4 % at 2,225 m, one to two errors except there,
-# where it is three. But the change is not gradual: below the surface the variability steps up by 5 to 11 % between
-# 2018 and 2020, and at 1,000 m and below also in 2004–2005. The wind does not change. The step of 2004–2005 comes
-# when the Argo floats enter the assimilation, that of 2019–2020 after the forcing of GLORYS12 passes from ERA-Interim
-# to ERA5, in 2019. Neither is shown to be the cause here, but a change of the reanalysis seems more likely than one
-# of the ocean.
+# The currents do not become more variable at the surface, and hardly at 78 m (0.6 % per decade). At 454 m and below
+# they do, in steps rather than gradually. In 2004–2005 the variability jumps by 10 to 15 % below 1,000 m, then falls
+# back over some ten years: Argo floats enter the assimilation of GLORYS12 in those years, and the bias correction
+# changes, so this is likely the reanalysis. Between 2015–2018 and 2020–2025 it rises again, by 3 % at 1,062 m and 5 %
+# at 2,225 and 4,833 m, after the forcing of GLORYS12 passed from ERA-Interim to ERA5 in 2019, which is no proof that
+# it is the cause. The wind does not change. The trends, 1 to 3 % per decade, are one to two errors.
 #
-# A climatology with a trend cannot follow it: it is a change of variance. It amounts to a tenth of a standard
-# deviation at most, and since training ends in June 2019, the models meet it for the first time in validation. To be
-# remembered when errors are compared by year: those of the currents should grow after 2019, for persistence as well.
+# For a model trained to June 2019, the deep currents of the validation years are thus a few percent more variable
+# than the last ones of training, but not more than those of 2005–2010. It is little beside the shift of the mean of
+# the deep temperature and salinity (section 1).
 #
 # ## Summary
 #
@@ -358,8 +369,8 @@ fig.suptitle("Yearly rms of the anomalies, relative to 1993 to 2018 (dotted: the
 #   normalization.
 # - Raw fields under the same scaling need float32 to be compared fairly.
 # - Scales per cell would amplify the rounding of the deep salinity.
-# - The currents below the surface are 5 to 10 % more variable after 2019 than in training, probably because the
-#   reanalysis changed.
+# - The variability of the currents does not change at the surface; below 1,000 m it does by a few percent, with the
+#   reanalysis rather than gradually.
 
 # %%
 if "ipykernel" not in sys.modules:
