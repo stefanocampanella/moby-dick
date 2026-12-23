@@ -20,6 +20,7 @@ are. Paths
 given as command arguments (settings files, outputs) are relative to the current directory, as usual.
 """
 
+import contextlib
 import copy
 import logging
 import os
@@ -62,10 +63,16 @@ DataPath = Annotated[str, AfterValidator(_resolve_data_path)]
 
 
 def _parse_value(text: str) -> Any:
-  """A TOML value, or the text itself where it is none (so that names need no quotes)."""
+  """A TOML value, or the text itself where it is none (so that names need no quotes), unless it was meant as a number
+  or a boolean (.001, True): settings that accept any value would take it for a string."""
   try:
     return tomllib.loads(f"value = {text}")["value"]
-  except tomllib.TOMLDecodeError:
+  except tomllib.TOMLDecodeError as error:
+    with contextlib.suppress(ValueError):
+      float(text)
+      raise click.ClickException(f"--set: {text} is not a TOML number (0.001, 1e-3)") from error
+    if text.lower() in ("true", "false"):
+      raise click.ClickException(f"--set: {text} is not a TOML boolean (true, false)") from error
     return text
 
 
