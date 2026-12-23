@@ -12,15 +12,18 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The stores training reads: the training store (opened lazily) and tendency_std, with the task levels."""
+"""The stores training reads: the training store (opened lazily) and its scales, with the task levels."""
 
+import json
 import logging
+from collections.abc import Hashable, Iterable, Mapping
+from typing import Any, NamedTuple
 
-import numpy as np
 import xarray as xr
 
-from mobydick.data.config import SourceConfig, StoreConfig
-from mobydick.data.source import LevelSelection, open_training_store, select_levels
+from mobydick.data.config import StoreConfig
+from mobydick.data.scales import STATISTICS
+from mobydick.data.source import LevelSelection, open_store, open_training_store, select_levels
 from mobydick.task import Levels, LevelSlice
 
 logger = logging.getLogger(__name__)
@@ -40,19 +43,58 @@ def get_dataset(store: StoreConfig, levels: Levels) -> xr.Dataset:
   return open_training_store(store.path, level_selection(levels), io_threads=store.io_threads)
 
 
-def get_tendency_std(source: SourceConfig, levels: Levels) -> xr.Dataset:
-  """Load the tendency_std written by moby-dick compute-tendency-std, with the task levels.
+class Scales(NamedTuple):
+  """The statistics of the training store by which training normalizes, per variable and task level (float32)."""
 
-  It is 0 where a series is constant (including outside the masks of the variables): those points are excluded from
-  the loss (`get_loss_masks`) and predicted as their input. Missing values are an error.
-  """
-  logger.info(f"Loading tendency_std from {source.path}")
-  read_options = source.read.model_dump(exclude_unset=True)
-  tendency_std = xr.open_dataset(source.path, **read_options)
-  tendency_std = select_levels(tendency_std, level_selection(levels)).load()
-  for name, values in tendency_std.data_vars.items():
-    if not np.isfinite(values.values).all() or (values.values < 0).any():
+  mean: xr.Dataset
+  std: xr.Dataset
+  diff_std: xr.Dataset
+
+
+def get_scales(path: str, levels: Levels) -> Scales:
+  """Load the statistics written by moby-dick compute-scales, with the task levels."""
+  logger.info(f"Loading the scales from {path}")
+  scales = select_levels(open_store(path, io_threads=1), level_selection(levels)).load()
+  return Scales(*(scales.sel(statistic=statistic, drop=True) for statistic in STATISTICS))
+
+
+# What the daily changes of a variable depend on, whether it is written as an anomaly or as it is.
+_SAME_DAYS = ("input_dataset_snapshot", "climatology_period")
+
+
+def _provenance(attrs: Mapping[Hashable, Any], names: Iterable[str]) -> dict[str, Any]:
+  """The attributes named, with the settings of the store that change its values ("settings.masks") among them; not
+  those of its layout and of the threads that wrote it."""
+  settings = json.loads(attrs.get("settings", "{}"))
+  return {
+    name: settings.get(name.removeprefix("settings.")) if name.startswith("settings.") else attrs.get(name)
+    for name in names
+  }
+
+
+def _check_provenance(label: str, scales: xr.Dataset, store: xr.Dataset, names: Iterable[str]) -> None:
+  ours, theirs = _provenance(scales.attrs, names), _provenance(store.attrs, names)
+  for name, value in ours.items():
+    if value != theirs[name]:
       raise ValueError(
-        f"tendency_std of {name} has missing or negative values: write it with moby-dick compute-tendency-std"
+        f"The {label} are not those of the training store: {name} is {value!r}, and {theirs[name]!r} in the store. "
+        "Compute them with moby-dick compute-scales"
       )
-  return tendency_std
+
+
+def check_residual_scales(residual_scales: xr.Dataset, store: xr.Dataset, targets: Iterable[str]) -> None:
+  """The daily changes of another store normalize the residuals: it may differ in what is an anomaly, but not in the
+  dataset (another resolution has scales of the same shape) nor in the days; and it has the target variables."""
+  _check_provenance("residual scales", residual_scales, store, _SAME_DAYS)
+  if missing := sorted(set(targets) - set(residual_scales)):
+    raise ValueError(f"No residual scales for the target variables {missing}")
+
+
+def check_scales(scales: Scales, store: xr.Dataset, names: Iterable[str], skip_names: Iterable[str]) -> None:
+  """The scales are those of the training store: anomalies and raw fields have the same variables, and scales that differ
+  by an order of magnitude. And every variable is either normalized or listed as passed as it is: a field in its units (a
+  pressure of 1e5 Pa) must not reach the model unnoticed."""
+  values = ("anomalies", "climatology_settings", "settings.masks", "settings.unnormalized", "settings.toa")
+  _check_provenance("scales", scales.mean, store, (*_SAME_DAYS, *values))
+  if missing := sorted(set(names) - set(skip_names) - set(scales.mean.data_vars)):
+    raise ValueError(f"No scales for {missing}: list the variables to pass as they are in normalization.skip_names")

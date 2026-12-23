@@ -10,11 +10,11 @@ setup() {
     load common
     common_setup
     stub apptainer
-    # A project with an image, a training config and the three data inputs (tendency_std as a SquashFS image). MASK
+    # A project with an image, a training config and the three data inputs (scales as a SquashFS image). MASK
     # is set, as in the site settings, for the mesh commands: training takes the mask from the graph store.
     mkdir -p "${PROJECT}/configs/training" "${PROJECT}/data/dataset" "${PROJECT}/data/mask" "${PROJECT}/data/geometry"
-    touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/tendency_std.sqsh"
-    export DATASET=data/dataset MASK=data/mask TENDENCY_STD="${PROJECT}/data/tendency_std.sqsh" \
+    touch "${PROJECT}/moby-dick.sif" "${PROJECT}/configs/training/demo.toml" "${PROJECT}/data/scales.sqsh"
+    export DATASET=data/dataset MASK=data/mask SCALES="${PROJECT}/data/scales.sqsh" \
         GEOMETRY_DIR=data/geometry
 }
 
@@ -40,7 +40,7 @@ train() {
     assert_success
     run calls
     assert_output --partial "--bind ${PROJECT}/data/dataset:/data/dataset:ro"
-    assert_output --partial "--bind ${PROJECT}/data/tendency_std.sqsh:/data/tendency_std:image-src=/,ro"
+    assert_output --partial "--bind ${PROJECT}/data/scales.sqsh:/data/scales:image-src=/,ro"
     assert_output --partial "--bind ${PROJECT}/data/geometry:/data/geometry:ro"
     refute_output --partial "/data/mask"
 }
