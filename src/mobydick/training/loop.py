@@ -171,6 +171,7 @@ def run(
     start_fresh=not restart_from_previous_checkpoint,
     overwrite=overwrite,
   )
+  checkpoints.record_settings(train_path, configs)
 
   graphs = get_graphs(configs)
   grid = graphs.grid
@@ -181,11 +182,10 @@ def run(
   stores.check_scales(
     scales, dataset, (*task.input_variables, *task.forcing_variables), configs.normalization.skip_names
   )
-  residual_scales = scales.diff_std
   if configs.normalization.residual_scales is not None:
-    residual_scales = stores.get_scales(configs.normalization.residual_scales, configs.task.levels).diff_std
-  if missing := sorted(set(task.target_variables) - set(residual_scales)):
-    raise ValueError(f"No residual scales for the target variables {missing}")
+    residual_scales = stores.get_scales(configs.normalization.residual_scales, configs.task.levels)
+    scales = scales._replace(diff_std=residual_scales.diff_std)
+  stores.check_residual_scales(scales.diff_std, dataset, task.target_variables)
   # Within a level, the loss weighs each point by its sea area (the cell geometry of the store, at all its levels).
   sea_area = get_sea_area(stores.get_dataset(configs.dataset, "all"), dataset.level.values)
   sea_masks = get_sea_masks(sea_area)
@@ -202,9 +202,7 @@ def run(
       f"{outside} sea points of the store are outside the mask of {configs.graph.path}: they are neither "
       "predicted nor in the loss. Was the graph store made with the mask of the dataset?"
     )
-  static_data = xarray_jax.wrap_data(
-    (scales.mean, scales.std, residual_scales, loss_masks, sea_area, sea_masks), to_jax=True, np_contiguous=False
-  )
+  static_data = xarray_jax.wrap_data((*scales, loss_masks, sea_area, sea_masks), to_jax=True, np_contiguous=False)
 
   @hk.transform
   def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, ...]) -> JAXLossAndDiagnostics:
@@ -421,6 +419,7 @@ def run(
     output_path=output_path,
     configs=configs,
     task=task,
+    scales=scales,
     params=restored["params"],
     overwrite=overwrite,
   )
