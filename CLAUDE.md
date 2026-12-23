@@ -309,6 +309,9 @@ predicts the daily change / diff_std.
 - **Cells do not matter one by one:** no floor, no rule for near-constant cells. The loss mask is the sea at each level
   (`seafrac > 0`) and decoded from the mesh (before, `tendency_std > 0` of the cell). At 1° the largest |value| of `so`
   goes from 2e11 (z-scores) to 228.
+- **`asinh`** (none by default) lists inputs and forcings compressed by asinh after the normalization, for ablations: at 1°
+  the kurtosis of the levels of `so` goes from 22 (median) to 4 and the largest value from 228 to 6. The targets, the
+  residuals and the loss stay linear, so losses with and without it can be compared.
 - **`skip_names`** lists the variables passed as they are (static fields, year progress); any other without scales is an error.
 - **`residual_scales`** takes the daily changes from other scales: a model of raw fields with those of the anomalies has the
   same loss as a model of anomalies (an error of the anomaly is the same error of the field).

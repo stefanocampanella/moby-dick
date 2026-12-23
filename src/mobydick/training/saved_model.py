@@ -51,8 +51,10 @@ class SavedModelSettings(BaseModel):
 
   model: LeviathanConfig
   task: Task
-  # Inputs and forcings the model takes as they are; it takes the others normalized by the scales of its training store.
+  # Inputs and forcings the model takes as they are; it takes the others normalized by the scales of its training store,
+  # and those of `asinh` compressed after that.
   skip_names: tuple[str, ...]
+  asinh: tuple[str, ...]
   description: str
   license: str
 
@@ -133,6 +135,7 @@ def save_model(
     model=configs.model,
     task=task,
     skip_names=tuple(configs.normalization.skip_names),
+    asinh=tuple(configs.normalization.asinh),
     description=configs.description,
     license=configs.license,
   )

@@ -157,6 +157,7 @@ def test_saved_settings_are_validated(configs, tmp_path):
       model=configs.model,
       task=configs.task.model_copy(update={"levels": "all"}),
       skip_names=(),
+      asinh=(),
       description="",
       license="",
     )
