@@ -1960,7 +1960,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   locally with a GLORYS surface mask, every encoder and decoder equals the old construction edge for edge, in order
   (`equivalence.py` in the session directory). Times and sizes in CLAUDE.md.
 
-
 ## 2026-12-14: the model reads its graphs (PR B, `feature/model-reads-graphs`)
 
 - Leviathan takes the graphs of a graph file (`_graphs: ModelGraphs`) and refuses a hierarchy; it no longer builds
@@ -1970,7 +1969,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Training reads `[graph] path`, takes the grid from the file and checks that the dataset (and tendency_std) have its
   coordinates.
 - Saved models from before cannot be loaded (accepted: no compatibility yet).
-
 
 ## 2026-12-15 10:55: simpler graph statistics (`feature/simpler-graph-statistics`)
 
@@ -1990,7 +1988,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Request (15 Dec): the JSON output becomes optional, `--json FILE` (as `make-ocean-mesh --msh`); without it the
   command only prints the tables.
 
-
 ## 2026-12-15 12:20: decoder cutoff (`feature/decoder-cutoff`)
 
 - Request: drop the long decoder edges of coarser meshes (basins the mesh leaves out are decoded from distant faces),
@@ -2004,7 +2001,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Hierarchy 50/120/300 km at 1.5: 1,213 grid, 6,343 mesh0 and 1,790 mesh1 nodes undecoded; longest decoder edges 75 /
   186 / 480 km (196 / 1,546 / 2,007 before). Black Sea–Aegean and Gulf of Boothia–Foxe Basin lose their shortcut
   through the coarse decoders (0–4 steps before, 20–29 and 62 after).
-
 
 ## 2026-12-15 16:47: four mesh hierarchies, gmsh files per piece (`feature/mesh-hierarchies`)
 
@@ -2024,7 +2020,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Results (laptop): 50 km 235,505 / 52,441 / 11,014 vertices; 20 km 1,249,314 / 103,791 / 10,641; 50 km coast10
   374,815 / 230,389 / 205,822; 20 km coast10 1,249,314 / 265,183 / 204,745. Details in CLAUDE.md.
 
-
 ## 2026-12-16 11:45: encoder edges across land (parked), coastline version (`docs/coastline-version`)
 
 - Request: study, before any code, dropping encoder edges that cross coastlines (an isthmus or a peninsula between the
@@ -2040,7 +2035,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - Request: is the coastline file the latest, and does it match the documented version? It is the latest (file version
   5.0.0-pre9, the same from release 5.0.0 to 5.1.2 and on `master`); the configs said 4.1.0, the newest entry of the
   bundled README's version history. Fixed in the 20 tracked mesh configs; the JUPITER copy is still to be checked.
-
 
 ## 2026-12-16 15:18: mesh configs with one coastline each, bathymetry meshes (`feature/mesh-configs-coastline`)
 
@@ -2481,3 +2475,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   below 2,000 m in 2024–2026. The deep ocean still shifts by 0.8 to 1.5 standard deviations of the cells.
 - **Insight:** below the surface the anomalies of the currents become 5 to 11 % larger between 2018 and 2020, when the forcing
   of GLORYS12 changed to ERA5, and below 1,000 m also in 2004–2005 (Argo). The wind does not. Training ends just before.
+
+## 2026-12-23: notebooks on the forcings and on El Niño (PR N)
+
+- **Change** (PR N, `docs/forcing-notebooks`): `zero_inflated_anomalies.py`, the maintainer's notebook revised for the log
+  anomaly and redone with the climatology of the training years; `enso_ocean_atmosphere.py`, from ARCO-OCEAN, on the
+  local copy with moby-dick's climatology fitted on 1993–2022 (the years it forecasts are now unseen by it). The
+  `notebooks` group gets scikit-learn and statsmodels.
+- **Experiment:** after June 2019 the Gamma score of precipitation reaches 38 (8.8 in the years fitted), the log anomaly 5.9.
+- **Insight:** in the polar night the anomaly of `ssrd` is the misfit of the harmonics to a flat cycle, not noise: 0.07 std rms,
+  0.3 at most.
+- **Experiment:** El Niño 2023–24 at 1°: the reconstruction reaches 1.61 of the observed 2.10 °C; the conclusions of the
+  ARCO-OCEAN version hold.
