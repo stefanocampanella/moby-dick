@@ -12,7 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The commands that prepare the data: moby-dick download, compute-mask, standardize and compute-tendency-std."""
+"""The commands that prepare the data: moby-dick download, compute-mask, compute-climatology, standardize
+and compute-tendency-std."""
 
 import logging
 import pathlib
@@ -21,7 +22,8 @@ import click
 
 from mobydick.cli import options
 from mobydick.config import read_configs
-from mobydick.data.config import DownloadConfig, MaskConfig, StandardizeConfig, TendencyStdConfig
+from mobydick.data.climatology import write_climatology_store
+from mobydick.data.config import ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeConfig, TendencyStdConfig
 from mobydick.data.download import write_local_copy
 from mobydick.data.mask import write_mask_store
 from mobydick.data.standardize import write_standardized_store, write_tendency_std_store
@@ -55,7 +57,7 @@ _OUTPUT_ARGUMENT = click.argument(
 )
 
 
-def _set_up[Config: (DownloadConfig, MaskConfig, StandardizeConfig, TendencyStdConfig)](
+def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeConfig, TendencyStdConfig)](
   schema: type[Config],
   config_path: pathlib.Path | None,
   output_path: pathlib.Path,
@@ -121,6 +123,31 @@ def compute_mask(
   """
   configs = _set_up(MaskConfig, config_path, output_path, overwrite, overrides, log_level)
   write_mask_store(dataset_path, output_path, configs, overwrite)
+
+
+@click.command()
+@click.argument("dataset_path", metavar="DATASET", type=click.Path(exists=True, file_okay=False))
+@_OUTPUT_ARGUMENT
+@_CONFIG_OPTION
+@_OVERWRITE_OPTION
+@options.SET_OPTION
+@options.LOG_LEVEL_OPTION
+def compute_climatology(
+  dataset_path: str,
+  output_path: pathlib.Path,
+  config_path: pathlib.Path | None = None,
+  overwrite: bool = False,
+  overrides: tuple[str, ...] = (),
+  log_level: str = "info",
+):
+  """Write the climatology of DATASET, with its linear trend, to OUTPUT, a local Zarr store.
+
+  DATASET is the local copy written by moby-dick download. OUTPUT holds the coefficients of a constant, a trend and
+  annual harmonics fitted at each cell, and the statistics of precipitation per day of the year; the snapshot of the
+  copy and the settings are in its attributes. Settings: mobydick.data.config.ClimatologyConfig.
+  """
+  configs = _set_up(ClimatologyConfig, config_path, output_path, overwrite, overrides, log_level)
+  write_climatology_store(dataset_path, output_path, configs, overwrite)
 
 
 @click.command()

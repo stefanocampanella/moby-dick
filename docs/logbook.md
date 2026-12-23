@@ -2433,3 +2433,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (PR G, `feature/local-copy`, on #35): `moby-dick download` writes the local copy; `compute-mask` reads it;
   the standardization becomes `moby-dick standardize` until a later PR replaces it; `--set KEY=VALUE` in every command;
   settings in `configs/data`; `scripts/data.sh COMMAND` and `data.slurm` replace `download.sh` and `download.slurm`.
+
+## 2026-12-23: climatology with a trend (PR H)
+
+- **Change** (PR H, `feature/climatology`, on PR G): `moby-dick compute-climatology`, written anew instead of porting
+  arco-make's package (1,859 lines: remote repositories, two execution paths, events in general, postprocessing).
+- **Experiment** (1°, fitted to 30 June 2019, scored on the wet days after it): shrinking the log mean of precipitation by 2
+  wet days' weight does better than a threshold of 5 wet days in sparse windows (rms 0.68 against 0.77 with 1 to 5 wet
+  days) and equals it elsewhere.
+- **Experiment** (1°, the published climatology fitted with K harmonics): near the poles the misfit of `2t` falls from 0.18 to
+  0.13 of the level std from K = 3 to 4, that of `ssrd` from 0.09 to 0.05: K = 4.
