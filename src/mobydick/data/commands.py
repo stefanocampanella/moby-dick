@@ -75,6 +75,9 @@ def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeC
   for path in inputs:
     if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
       raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
+  for path in inputs:
+    if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
+      raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
   logger.info(f"Using settings: {configs!r}")
   return configs
 
@@ -151,7 +154,7 @@ def compute_climatology(
   annual harmonics fitted at each cell, and the statistics of precipitation per day of the year; the snapshot of the
   copy and the settings are in its attributes. Settings: mobydick.data.config.ClimatologyConfig.
   """
-  configs = _set_up(ClimatologyConfig, config_path, output_path, overwrite, overrides, log_level)
+  configs = _set_up(ClimatologyConfig, config_path, output_path, (dataset_path,), overwrite, overrides, log_level)
   write_climatology_store(dataset_path, output_path, configs, overwrite)
 
 
