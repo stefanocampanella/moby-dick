@@ -78,6 +78,23 @@ class SavedModel:
   params: Params
 
 
+def get_settings(configs: TrainingConfig, task: Task, scales: Scales) -> SavedModelSettings:
+  """The settings to save with a model trained with `configs`, with its task at resolved levels and the scales used."""
+  return SavedModelSettings(
+    model=configs.model,
+    task=task,
+    scales={
+      statistic: {str(name): values.values.tolist() for name, values in dataset.items()}
+      for statistic, dataset in scales._asdict().items()
+    },
+    skip_names=tuple(configs.normalization.skip_names),
+    asinh=tuple(configs.normalization.asinh),
+    bfloat16=configs.policy.bfloat16,
+    description=configs.description,
+    license=configs.license,
+  )
+
+
 def is_saved_model(path: pathlib.Path) -> bool:
   """Whether path is a directory written by save_model (a Zarr group with the settings attribute)."""
   metadata = path / "zarr.json"
@@ -143,19 +160,7 @@ def save_model(
   overwrite). Every process takes part (the parameters are global arrays); the first one writes, into a temporary
   directory beside output_path that takes its place when complete, so that an interrupted save leaves the previous
   model (or none), never a partial one."""
-  settings = SavedModelSettings(
-    model=configs.model,
-    task=task,
-    scales={
-      statistic: {str(name): values.values.tolist() for name, values in dataset.items()}
-      for statistic, dataset in scales._asdict().items()
-    },
-    skip_names=tuple(configs.normalization.skip_names),
-    asinh=tuple(configs.normalization.asinh),
-    bfloat16=configs.policy.bfloat16,
-    description=configs.description,
-    license=configs.license,
-  )
+  settings = get_settings(configs, task, scales)
   # Every process checks (a shared filesystem), so that none waits for a primary that failed; the barrier keeps the
   # primary from writing before all have checked.
   if output_path.exists() and not (overwrite and is_saved_model(output_path)):

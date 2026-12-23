@@ -11,7 +11,7 @@ setup() {
     load common
     common_setup
     copy_into_project clusters/jupiter/slurm/train.slurm clusters/jupiter/slurm/data.slurm \
-        clusters/jupiter/slurm/mesh_study.sh configs/training/demo_5000.toml
+        clusters/jupiter/slurm/mesh_study.sh clusters/jupiter/slurm/representation_study.sh configs/training/demo_5000.toml
     # A site environment like clusters/jupiter/.env, with this test's paths.
     ENV_FILE="${PROJECT}/clusters/jupiter/.env"
     cat > "${ENV_FILE}" <<EOF
@@ -193,5 +193,59 @@ study_demo_5000_120km_msg8_seed1 study_demo_5000_120km_msg8_seed1"
     run "${PROJECT}/clusters/jupiter/slurm/mesh_study.sh" study 1
     assert_failure 1
     assert_output --partial 'no cases given'
+    assert_equal "$(calls)" ''
+}
+
+# --- representation_study.sh --------------------------------------------------------------------------------------
+
+study_stores() {
+    local name
+    for name in DATASET SCALES RAW_DATASET RAW_SCALES; do
+        mkdir -p "${BATS_TEST_TMPDIR}/stores/${name}"
+        echo "${name}=${BATS_TEST_TMPDIR}/stores/${name}" >> "${ENV_FILE}"
+    done
+    stub sbatch 'echo "77;cluster"'
+}
+
+@test "representation_study.sh trains on both stores with the same residual scales, then evaluates each model" {
+    study_stores
+    run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" --account acc --nodes 2 study 1,2 bfloat16,float32 \
+        --set model.gnn_msg_steps=16
+    assert_success
+    run calls
+    assert_equal "${#lines[@]}" 16
+    local slurm="${PROJECT}/clusters/jupiter/slurm/train.slurm" runs="${PROJECT}/runs/study"
+    assert_line --index 0 "sbatch --parsable --account=acc --nodes=2 --time=03:00:00 --job-name=study-anomalies_bfloat16_seed1 \
+${slurm} --env-file ${runs}/anomalies.env --set model.gnn_msg_steps=16 --set seed=1 --set policy.bfloat16=true --tb-dir \
+${BATS_TEST_TMPDIR}/data/tensorboard/study/anomalies_bfloat16_seed1 demo_5000 study_anomalies_bfloat16_seed1 \
+study_anomalies_bfloat16_seed1"
+    # The evaluation: the same settings, one task, after the training job.
+    local raw="--set model.gnn_msg_steps=16 --bind ${BATS_TEST_TMPDIR}/stores/SCALES:/data/anomaly_scales:ro \
+--set normalization.residual_scales=anomaly_scales --set seed=2 --set policy.bfloat16=false"
+    assert_line --index 14 --partial " ${slurm} --env-file ${runs}/raw.env ${raw} --tb-dir "
+    assert_line --index 15 "sbatch --account=acc --nodes=1 --ntasks-per-node=1 --time=01:00:00 --dependency=afterok:77 \
+--job-name=study-raw_float32_seed2-errors ${slurm} --env-file ${runs}/raw.env ${raw} --evaluate demo_5000 \
+study_raw_float32_seed2 study_raw_float32_seed2"
+}
+
+@test "representation_study.sh gives each representation its store, and the code of its own checkout" {
+    study_stores
+    run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" study 1 bfloat16
+    assert_success
+    run bash -c "source ${PROJECT}/runs/study/raw.env; echo \$DATASET \$SCALES \$APPTAINERENV_PYTHONPATH"
+    assert_output "${BATS_TEST_TMPDIR}/stores/RAW_DATASET ${BATS_TEST_TMPDIR}/stores/RAW_SCALES ${PROJECT}/src"
+    run bash -c "source ${PROJECT}/runs/study/anomalies.env; echo \$DATASET \$SCALES"
+    assert_output "${BATS_TEST_TMPDIR}/stores/DATASET ${BATS_TEST_TMPDIR}/stores/SCALES"
+}
+
+@test "representation_study.sh fails on a missing store or an unknown precision, before submitting" {
+    study_stores
+    run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" study 1 float16
+    assert_failure 1
+    assert_output --partial 'unknown precision float16'
+    rmdir "${BATS_TEST_TMPDIR}/stores/RAW_DATASET"
+    run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" study 1 bfloat16
+    assert_failure 1
+    assert_output --partial 'RAW_DATASET'
     assert_equal "$(calls)" ''
 }

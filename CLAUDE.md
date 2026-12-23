@@ -490,6 +490,19 @@ Preliminary (27 Oct 2026, login node with a 20-core quota, short runs, throwaway
   bitshuffle 1.71× and 0.74 GB/s (not worth pursuing); zstd clevel 1 with byte shuffle 2.01×, decode 1.01 GB/s,
   encode 0.49 GB/s.
 
+## Evaluation, and anomalies against raw fields
+
+`moby-dick evaluate CONFIG MODEL OUTPUT` (`training/evaluation.py`, since 23 Dec 2026): the mean squared error of each target,
+in its units, by validation day and level, of the saved model and of persistence, over the points of the loss
+weighted by sea area; one process, one GPU (`scripts/train.sh --evaluate`). It needs the settings of the training, `--set`
+included, and refuses others, scales included. `training/inputs.py` reads what training and evaluation need alike.
+
+`clusters/jupiter/slurm/representation_study.sh STUDY SEEDS PRECISIONS [train options]` trains `demo_5000` on anomalies and
+on raw fields (`DATASET`/`SCALES` and `RAW_DATASET`/`RAW_SCALES` of `.env`) and evaluates each model. Both normalize the
+residuals by the daily changes of the anomalies, so their losses compare; the raw one may lose its daily changes to
+bfloat16, hence the control in float32 (stage 1, at 1°). Compare the models' errors, not their ratios to persistence: that
+of an anomaly follows the seasonal cycle. Not run yet.
+
 ## Architecture
 
 **Code layout** (16 Dec 2026, PR "subpackages"; the README's "Code layout" lists the packages): `mobydick` is split
