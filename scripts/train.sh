@@ -20,6 +20,9 @@ Options override environment defaults; relative host paths use PROJECT_DIR.
   --bind SRC[:DST[:OPTS]]  Additional bind, repeatable; DST must be absolute
   --set KEY=VALUE      Override a setting of the config, repeatable (moby-dick train --set)
   --continue           Continue training
+  --evaluate           Instead of training, write the errors of the model OUTPUT_NAME over the validation days beside
+                       it, to OUTPUT_NAME.errors.zarr (moby-dick evaluate; one task). CONFIG_NAME, --set and --bind
+                       as in its training
   --overwrite          Overwrite destination model
   --log-level LEVEL    debug, info, warning, error, critical (default: info)
   --help               Show help without checking dependencies
@@ -93,6 +96,7 @@ add_data_bind() {
 EXTRA_BINDS=()
 OVERRIDES=()
 CONTINUE=false
+EVALUATE=false
 OVERWRITE=false
 LOG_LEVEL=${LOG_LEVEL:-info}
 
@@ -103,14 +107,14 @@ if [[ $# == 1 && $1 == --help ]]; then
 fi
 
 ARGS=$(getopt --shell bash --options '' \
-    --longoptions 'project-dir:,image:,bind-data-dir:,config-dir:,output-dir:,train-dir:,tb-dir:,bind:,set:,continue,overwrite,log-level:,help' \
+    --longoptions 'project-dir:,image:,bind-data-dir:,config-dir:,output-dir:,train-dir:,tb-dir:,bind:,set:,continue,evaluate,overwrite,log-level:,help' \
     --name train.sh -- "$@") || fail 'unknown option or missing value (see --help); GNU getopt is required'
 eval "set -- $ARGS"
 
 while true; do
     # All options except these switches require a nonempty value.
     case "$1" in
-        --continue|--overwrite|--help|--) ;;
+        --continue|--evaluate|--overwrite|--help|--) ;;
         *)
             [[ -n $2 ]] || fail "empty value for $1"
             [[ $2 != --* ]] || fail "missing value for $1"
@@ -159,6 +163,10 @@ while true; do
             ;;
         --continue)
             CONTINUE=true
+            shift
+            ;;
+        --evaluate)
+            EVALUATE=true
             shift
             ;;
         --overwrite)
@@ -243,6 +251,15 @@ for DIRECTORY in "$PROJECT_DIR" "$CONFIG_DIR" "$OUTPUT_DIR" "$TRAIN_DIR" "$TB_DI
     check_bind_path "$DIRECTORY"
     APPTAINER_ARGS+=(--bind "$DIRECTORY:$DIRECTORY")
 done
+
+if $EVALUATE; then
+    EVALUATE_ARGS=("--log-level=$LOG_LEVEL" ${OVERRIDES[@]+"${OVERRIDES[@]}"})
+    if $OVERWRITE; then
+        EVALUATE_ARGS+=(--overwrite)
+    fi
+    exec apptainer "${APPTAINER_ARGS[@]}" "$APPTAINER_IMAGE" python -m mobydick --data-dir "$DATA_DIR" evaluate \
+        "${EVALUATE_ARGS[@]}" -- "$CONFIG_PATH" "$OUTPUT_PATH" "$OUTPUT_PATH.errors.zarr"
+fi
 
 # Replace the shell so the container's exit status reaches the caller unchanged.
 TRAIN_ARGS=(

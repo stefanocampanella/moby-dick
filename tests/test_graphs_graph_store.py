@@ -193,3 +193,19 @@ def test_a_link_to_a_graph_store_is_replaced_and_its_target_kept(hierarchy, tmp_
   assert not (tmp_path / "graphs.zarr").is_symlink()
   assert graph_store.read_graph_store(tmp_path / "graphs.zarr").num_levels == 1
   assert graph_store.read_graph_store(tmp_path / "shared.zarr").num_levels == hierarchy.num_levels
+
+
+def test_the_digest_of_the_graphs_survives_the_store(tmp_path):
+  """Graphs read from their store have the digest of those built, and graphs of another mesh or mask another one: a saved
+  model is recognized by it as trained on the graphs at hand."""
+  mask = np.ones((9, 18), bool)
+  mask[:, :3] = False
+  grid = Grid(lat=np.linspace(-80, 80, 9), lon=np.arange(0, 360, 20.0), mask=mask)
+  built = model_graphs.build([icosahedral.get_multi_mesh_data(1)], grid, 0.6, 1.5)
+  graph_store.write_graph_store(tmp_path / "graphs.zarr", built)
+  assert graph_store.read_graph_store(tmp_path / "graphs.zarr").digest() == built.digest()
+  finer = model_graphs.build([icosahedral.get_multi_mesh_data(2)], grid, 0.6, 1.5)
+  smaller = model_graphs.build(
+    [icosahedral.get_multi_mesh_data(1)], grid._replace(mask=np.roll(mask, 1, axis=1)), 0.6, 1.5
+  )
+  assert len({built.digest(), finer.digest(), smaller.digest()}) == 3

@@ -2519,3 +2519,11 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - A review of the PRs of arco-make and ARCO-OCEAN found that the animation script failed on Python 3.14; fixed.
 - **Change** (PR O, `docs/normalization`): CLAUDE.md's section on the z-score stores, 300 lines, replaced by what holds
   now; TODO.md.
+
+## 2026-12-23: errors in physical units, and the study of raw fields (PR P)
+
+- **Request** (maintainer): an experiment comparing models of anomalies and of raw fields, normalized in the same way.
+- **Change** (PR P, `feature/raw-fields-experiment`): `moby-dick evaluate` writes the squared errors of a saved model and of
+  persistence, per validation day, variable and level, in the units of the fields; `scripts/train.sh --evaluate`;
+  `clusters/jupiter/slurm/representation_study.sh` trains and evaluates both representations, by precision and seed, with
+  the residual scales of the anomalies. Nothing submitted: the store of raw fields and its scales are to be made first.
