@@ -14,6 +14,8 @@
 # limitations under the License.
 """Tests of the stores training reads (mobydick.data.stores): the scales, with the task levels."""
 
+import json
+
 import numpy as np
 import pytest
 
@@ -51,3 +53,21 @@ def test_scales_of_another_store_are_refused(training_configs, scales_path):
     stores.check_scales(scales, store.assign_attrs(anomalies=[]), ["thetao"], [])
   with pytest.raises(ValueError, match="snapshot"):
     stores.check_scales(scales, store.assign_attrs(input_dataset_snapshot="other"), ["thetao"], [])
+  toa = json.loads(store.attrs["settings"])
+  toa["toa"]["scale"] = 1.0
+  with pytest.raises(ValueError, match="toa"):
+    stores.check_scales(scales, store.assign_attrs(settings=json.dumps(toa)), ["thetao"], [])
+  threads = json.loads(store.attrs["settings"]) | {"num_workers": 99}
+  stores.check_scales(scales, store.assign_attrs(settings=json.dumps(threads)), ["thetao"], [])
+
+
+def test_residual_scales_of_other_data_are_refused(training_configs, scales_path):
+  """The residual scales may come from a store with other anomalies, but not from another dataset (the same variables at
+  another resolution have scales of the same shape) or other days."""
+  scales, store = stores.get_scales(scales_path, "all").diff_std, stores.get_dataset(training_configs.dataset, "all")
+  stores.check_residual_scales(scales, store.assign_attrs(anomalies=[]), ["thetao"])
+  for name in ("input_dataset_snapshot", "climatology_period"):
+    with pytest.raises(ValueError, match=name):
+      stores.check_residual_scales(scales, store.assign_attrs({name: "other"}), ["thetao"])
+  with pytest.raises(ValueError, match="deptho"):
+    stores.check_residual_scales(scales, store, ["deptho"])

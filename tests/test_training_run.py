@@ -31,6 +31,7 @@ import pytest
 from click.testing import CliRunner
 
 from mobydick.data.commands import compute_scales, make_training_store
+from mobydick.data.source import open_store
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.graph_store import write_graph_store
@@ -196,6 +197,16 @@ def test_train_on_raw_fields_in_float32(
   assert run.returncode == 0, run.stderr[-5000:]
   losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", run.stderr)]
   assert len(losses) == 1 and np.isfinite(losses).all()
-  assert all(
-    values.dtype == np.float32 for module in load_model(outputs["model"]).params.values() for values in module.values()
+  model = load_model(outputs["model"])
+  assert all(values.dtype == np.float32 for module in model.params.values() for values in module.values())
+  # What is needed to use the model: its predictions are changes over the residual scales, not over those of its store.
+  assert not model.settings.bfloat16
+  used, inputs, anomalies = (
+    model.settings.scales,
+    open_store(str(data / "scales"), 1),
+    open_store(str(data / "anomaly_scales"), 1),
+  )
+  assert used["diff_std"]["zos"] == float(anomalies["zos"].sel(statistic="diff_std"))
+  assert (
+    used["mean"]["zos"] == float(inputs["zos"].sel(statistic="mean")) != float(anomalies["zos"].sel(statistic="mean"))
   )

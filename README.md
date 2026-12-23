@@ -118,8 +118,8 @@ as they are. Paths given as arguments (settings files, outputs) are relative to 
 
 A saved model is a Zarr directory, like the data and the graph stores: the parameters (group `params`, one array per
 parameter of each Haiku module) and, as JSON attributes of the root group (`settings`), the settings of the model, the
-task at the depth levels it was trained on, its description and license
-(`mobydick.training.saved_model.load_model`). Running it also needs its graph store and scales.
+task at the depth levels it was trained on, the scales of its normalization, its description and license
+(`mobydick.training.saved_model.load_model`). Running it also needs its graph store.
 
 Every command takes `--set KEY=VALUE` (repeatable), which overrides one setting of its TOML file, e.g.
 `--set model.gnn_msg_steps=8`: an ablation needs no copy of the file.
