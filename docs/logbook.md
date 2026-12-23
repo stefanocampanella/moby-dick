@@ -2482,7 +2482,7 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   anomaly and redone with the climatology of the training years; `enso_ocean_atmosphere.py`, from ARCO-OCEAN, on the
   local copy with moby-dick's climatology fitted on 1993–2022 (the years it forecasts are now unseen by it). The
   `notebooks` group gets scikit-learn and statsmodels.
-- **Experiment:** after June 2019 the Gamma score of precipitation reaches 38 (8.8 in the years fitted), the log anomaly 5.9.
+- **Experiment:** after June 2019 the Gamma score of precipitation reaches 994 (8.8 in the years fitted), the log anomaly 5.9. (A first version gave 38, where the computation underflowed; found by the review.)
 - **Insight:** in the polar night the anomaly of `ssrd` is the misfit of the harmonics to a flat cycle, not noise: 0.07 std rms,
   0.3 at most.
 - **Experiment:** El Niño 2023–24 at 1°: the reconstruction reaches 1.61 of the observed 2.10 °C; the conclusions of the
