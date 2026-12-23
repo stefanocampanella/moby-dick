@@ -22,38 +22,33 @@ import xarray as xr
 from mobydick.geometry.grid import Grid, check_grid_coordinates
 
 
-def get_loss_masks(
-  tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str], decoded: np.ndarray
-) -> xr.Dataset:
-  """Points of each target variable (and level) that count in the loss: grid nodes that are decoded from the mesh
-  (`decoded`, a boolean (lat, lon) array: `ModelGraphs.decoded_grid_mask`) and whose series is not constant.
+def get_sea_masks(sea_area: xr.Dataset) -> xr.Dataset:
+  """The points of the sea, as booleans: `surface` for variables without levels, `volume` for the others, from
+  `get_sea_area`."""
+  return sea_area > 0
 
-  Constant points (tendency_std 0) include those outside the masks of the variables (0 in the training store),
-  e.g. land below the surface of ocean columns. Grid nodes too far from the mesh to be decoded are predicted from their
-  own input only: they are left out, and predicted as their input (`mask.Mask`).
+
+def get_loss_masks(sea_masks: xr.Dataset, targets: xr.Dataset, grid: Grid, decoded: np.ndarray) -> xr.Dataset:
+  """Points of each variable of `targets` (and level) that count in the loss: the sea at that level, on the grid nodes
+  that are decoded from the mesh (`decoded`, a boolean (lat, lon) array: `ModelGraphs.decoded_grid_mask`).
+
+  Land below the surface of ocean columns is left out. Grid nodes too far from the mesh to be decoded are predicted from
+  their own input only: they are left out, and predicted as their input (`mask.Mask`).
   """
-  missing = [name for name in target_variables if name not in tendency_std]
-  if missing:
-    raise ValueError(f"No tendency_std for the target variables {missing}")
-  check_grid_coordinates("tendency_std", tendency_std, grid)
+  check_grid_coordinates("the training store", sea_masks, grid)
   points = np.asarray(grid.mask, dtype=bool) & np.asarray(decoded, dtype=bool)
   grid_mask = xr.DataArray(points, dims=("lat", "lon"), coords={"lat": grid.lat, "lon": grid.lon})
-  # For volume variables (thetao, so, ...) `tendency_std[name] > 0` is a (level, lat, lon) array, so each level gets
-  # its own mask; `&` broadcasts the 2D grid mask over the levels. Surface variables get (lat, lon) masks.
-  return xr.Dataset({name: (tendency_std[name] > 0) & grid_mask for name in target_variables})
+  return xr.Dataset(
+    {name: sea_masks["volume" if "level" in values.dims else "surface"] & grid_mask for name, values in targets.items()}
+  )
 
 
-def points_outside_the_grid_mask(tendency_std: xr.Dataset, grid: Grid, target_variables: Iterable[str]) -> int:
-  """The number of grid points outside the grid mask where a target variable is not constant (tendency_std > 0, at
-  any level). Targets are 0 outside their source's mask in the training store, so with the mask of the data this
-  is 0; otherwise the graphs were made with another mask, and these points are neither predicted nor in the loss."""
-  check_grid_coordinates("tendency_std", tendency_std, grid)
-  varying = np.zeros(np.shape(grid.mask), dtype=bool)
-  for name in target_variables:
-    positive = tendency_std[name] > 0
-    other_dims = [dim for dim in positive.dims if dim not in ("lat", "lon")]
-    varying |= positive.any(other_dims).transpose("lat", "lon").values
-  return int((varying & ~np.asarray(grid.mask, dtype=bool)).sum())
+def sea_points_outside_the_grid_mask(sea_masks: xr.Dataset, grid: Grid) -> int:
+  """The number of sea points outside the grid mask. With the mask of the data this is 0; otherwise the graphs were made
+  with another mask, and these points are neither predicted nor in the loss."""
+  check_grid_coordinates("the training store", sea_masks, grid)
+  surface = sea_masks["surface"].transpose("lat", "lon").values
+  return int((surface & ~np.asarray(grid.mask, dtype=bool)).sum())
 
 
 def get_sea_area(dataset: xr.Dataset, levels: Iterable[int]) -> xr.Dataset:

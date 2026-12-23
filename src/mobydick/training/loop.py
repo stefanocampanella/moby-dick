@@ -35,7 +35,12 @@ from mobydick.data.grain_runtime import GrainRuntimeConfig
 from mobydick.geometry.grid import check_grid_coordinates
 from mobydick.training import checkpoints, memory
 from mobydick.training.config import TrainingConfig
-from mobydick.training.loss_masks import get_loss_masks, get_sea_area, points_outside_the_grid_mask
+from mobydick.training.loss_masks import (
+  get_loss_masks,
+  get_sea_area,
+  get_sea_masks,
+  sea_points_outside_the_grid_mask,
+)
 from mobydick.training.optimizer import get_optimizer
 from mobydick.training.parallel import data_parallel, make_batch_mesh, next_batch_on_device
 from mobydick.training.predictor import (
@@ -172,37 +177,49 @@ def run(
   dataset = stores.get_dataset(configs.dataset, configs.task.levels)
   check_grid_coordinates(f"The dataset {configs.dataset.path}", dataset, grid)
   task = configs.task.resolve(dataset.level.values)
-  tendency_std = stores.get_tendency_std(configs.tendency_std, configs.task.levels)
-  # Per target variable and level: grid points decoded from the mesh whose series is not constant (tendency_std > 0).
+  scales = stores.get_scales(configs.normalization.scales, configs.task.levels)
+  stores.check_scales(
+    scales, dataset, (*task.input_variables, *task.forcing_variables), configs.normalization.skip_names
+  )
+  residual_scales = scales.diff_std
+  if configs.normalization.residual_scales is not None:
+    residual_scales = stores.get_scales(configs.normalization.residual_scales, configs.task.levels).diff_std
+  if missing := sorted(set(task.target_variables) - set(residual_scales)):
+    raise ValueError(f"No residual scales for the target variables {missing}")
+  # Within a level, the loss weighs each point by its sea area (the cell geometry of the store, at all its levels).
+  sea_area = get_sea_area(stores.get_dataset(configs.dataset, "all"), dataset.level.values)
+  sea_masks = get_sea_masks(sea_area)
+  # Per target variable and level: sea points decoded from the mesh.
   decoded = graphs.decoded_grid_mask()
   if undecoded := int(np.sum(np.asarray(grid.mask, dtype=bool) & ~decoded)):
     logger.info(
       f"{undecoded} grid nodes are too far from the mesh to be decoded: they are left out of the loss and predicted as "
       "their input"
     )
-  loss_masks = get_loss_masks(tendency_std, grid, task.target_variables, decoded)
-  if outside := points_outside_the_grid_mask(tendency_std, grid, task.target_variables):
+  loss_masks = get_loss_masks(sea_masks, dataset[list(task.target_variables)], grid, decoded)
+  if outside := sea_points_outside_the_grid_mask(sea_masks, grid):
     logger.warning(
-      f"{outside} grid points outside the mask of {configs.graph.path} have varying targets: they are neither "
+      f"{outside} sea points of the store are outside the mask of {configs.graph.path}: they are neither "
       "predicted nor in the loss. Was the graph store made with the mask of the dataset?"
     )
-  # Within a level, the loss weighs each point by its sea area (the cell geometry of the store, at all its levels).
-  sea_area = get_sea_area(stores.get_dataset(configs.dataset, "all"), dataset.level.values)
-  static_data = xarray_jax.wrap_data((tendency_std, loss_masks, sea_area), to_jax=True, np_contiguous=False)
+  static_data = xarray_jax.wrap_data(
+    (scales.mean, scales.std, residual_scales, loss_masks, sea_area, sea_masks), to_jax=True, np_contiguous=False
+  )
 
   @hk.transform
-  def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, xr.Dataset, xr.Dataset]) -> JAXLossAndDiagnostics:
+  def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, ...]) -> JAXLossAndDiagnostics:
     inputs, targets, forcings = data
-    tendency_std, loss_masks, sea_area = static_data
+    mean, std, residual_scales, loss_masks, sea_area, sea_masks = static_data
     predictor = get_predictor(
       configs=configs,
       task=task,
       graphs=graphs,
-      mean_by_level=None,
-      stddev_by_level=None,
+      mean_by_level=mean,
+      stddev_by_level=std,
       loss_masks=loss_masks,
-      diffs_stddev_by_level=tendency_std,
+      diffs_stddev_by_level=residual_scales,
       sea_area=sea_area,
+      sea_masks=sea_masks,
     )
     loss, diagnostics = predictor.loss(inputs=inputs, targets=targets, forcings=forcings)
     assert loss.dims == ("batch",) and all(scalar.dims == ("batch",) for scalar in diagnostics.values())

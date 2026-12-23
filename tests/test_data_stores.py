@@ -12,35 +12,42 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the stores training reads (mobydick.data.stores): tendency_std, with the task levels."""
+"""Tests of the stores training reads (mobydick.data.stores): the scales, with the task levels."""
 
 import numpy as np
 import pytest
-import xarray as xr
 
 from mobydick.data import stores
-from mobydick.data.config import SourceConfig
+from mobydick.data.source import open_store
 
 
-def test_tendency_std_of_the_store(training_configs, tendency_std_path):
-  """moby-dick compute-tendency-std writes what training reads: task levels selected, 0 at constant points."""
-  source = SourceConfig(path=tendency_std_path)
-  tendency_std = stores.get_tendency_std(source, training_configs.task.levels)
-  # Every time-dependent variable of the store, the forcings included.
-  assert set(tendency_std.data_vars) == {"thetao", "zos", "tp", "tp_wet", "ssrd", "toa_incident_solar_radiation"}
-  assert tendency_std["level"].values.tolist() == list(training_configs.task.levels)
-  # Land (outside the mask) is 0 in the store at all times: constant, tendency_std 0.
-  assert float(tendency_std["thetao"].sel(level=2).isel(lat=0, lon=0)) == 0.0
-  assert float(tendency_std["zos"].isel(lat=3, lon=4)) == 0.0
-  assert int((tendency_std["thetao"] == 0).sum()) == 2 + 1  # land column at both levels, land below level 0 at level 2
+def test_scales_at_the_task_levels(training_configs, scales_path):
+  """The scales are those of compute-scales at the task's levels, in their order, one dataset per statistic, so that
+  they broadcast against the inputs by level."""
+  scales = stores.get_scales(scales_path, training_configs.task.levels)
+  written = open_store(scales_path, 1)
+  assert list(training_configs.task.levels) == [2, 0]
+  for index, values in enumerate(scales):
+    assert values["thetao"].dims == ("level",) and values["thetao"]["level"].values.tolist() == [2, 0]
+    np.testing.assert_array_equal(values["thetao"].values, written["thetao"].values[index, [2, 0]])
+    assert values["zos"].ndim == 0
+  assert (scales.std["thetao"] > 0).all() and (scales.diff_std["thetao"] > 0).all()
 
 
-def test_tendency_std_with_missing_values_fails(training_configs, tendency_std_path, tmp_path):
-  """Missing values in tendency_std are an error (no filling at training time)."""
-  broken = xr.open_zarr(tendency_std_path).load()
-  broken["zos"][0, 0] = np.nan
-  path = tmp_path / "broken"
-  broken.drop_encoding().to_zarr(path, zarr_format=2, consolidated=True)
-  source = SourceConfig(path=str(path))
-  with pytest.raises(ValueError, match="zos has missing or negative values"):
-    stores.get_tendency_std(source, training_configs.task.levels)
+def test_variables_without_scales_must_be_listed(training_configs, scales_path):
+  """An input without scales that is not listed as passed as it is stops the training, instead of reaching the model in
+  its units."""
+  scales, store = stores.get_scales(scales_path, "all"), stores.get_dataset(training_configs.dataset, "all")
+  stores.check_scales(scales, store, ["thetao", "deptho"], ["deptho"])
+  with pytest.raises(ValueError, match="deptho.*skip_names"):
+    stores.check_scales(scales, store, ["thetao", "deptho"], [])
+
+
+def test_scales_of_another_store_are_refused(training_configs, scales_path):
+  """The scales of anomalies are refused for a store of raw fields, which has the same variables: raw salinity, about 35
+  psu, over the standard deviation of its anomalies would train without an error."""
+  scales, store = stores.get_scales(scales_path, "all"), stores.get_dataset(training_configs.dataset, "all")
+  with pytest.raises(ValueError, match="anomalies is"):
+    stores.check_scales(scales, store.assign_attrs(anomalies=[]), ["thetao"], [])
+  with pytest.raises(ValueError, match="snapshot"):
+    stores.check_scales(scales, store.assign_attrs(input_dataset_snapshot="other"), ["thetao"], [])

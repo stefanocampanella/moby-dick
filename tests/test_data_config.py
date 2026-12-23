@@ -27,7 +27,6 @@ from mobydick.data.config import (
   DownloadConfig,
   GrainDatasetConfig,
   MaskConfig,
-  TendencyStdConfig,
   ToaConfig,
   TrainingStoreConfig,
 )
@@ -149,34 +148,6 @@ def test_shipped_mask_config_is_valid():
   """The shipped mask config validates."""
   configs = read_configs(CONFIG_DIR / "mask.toml", schema=MaskConfig)
   assert (configs.name, configs.level) == ("seafrac", 0)
-
-
-def test_shipped_tendency_std_config_is_valid():
-  """The shipped tendency_std config validates: the five targets over the training years of the training configs."""
-  configs = read_configs(CONFIG_DIR / "tendency_std.toml", schema=TendencyStdConfig)
-  assert configs.variables == ["zos", "thetao", "so", "uo", "vo"]
-  assert configs.period == (datetime.date(1993, 1, 1), datetime.date(2019, 6, 30))
-  training = read_configs(CONFIG_DIR.parent / "training" / "production_run.toml")
-  assert configs.period[1] == training["grain_dataset"]["train_end"]
-  assert configs.variables == training["task"]["target_variables"]
-  assert "title" in configs.attrs
-
-
-@pytest.mark.parametrize(
-  "settings",
-  [
-    {"time_chunk": 0},
-    {"attrs": {"title": 1}},
-    {"subchunk_order": "lexicographic"},
-    {"zero_inflated": ["siconc"]},
-    {"period": ["2019-06-30", "1993-01-01"]},
-  ],
-)
-def test_invalid_tendency_std_settings(settings):
-  """Invalid tendency_std settings are rejected (zero_inflated was removed with sea ice; a period must not be
-  inverted)."""
-  with pytest.raises(pydantic.ValidationError):
-    TendencyStdConfig.model_validate(settings)
 
 
 @pytest.mark.parametrize(

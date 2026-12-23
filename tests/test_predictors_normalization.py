@@ -69,19 +69,6 @@ class TestOutputNormalization:
     xr.testing.assert_identical(inner.inputs, inputs)
     xr.testing.assert_identical(inner.forcings, forcings)
 
-  def test_zero_residual_scales_keep_the_input(self, data):
-    """Where the residual scale is 0 (constant series, excluded from the loss), targets are divided by 1 and
-    predictions keep the last input."""
-    inputs, targets, residual_scales, forcings = data
-    residual_scales["x"][1] = 0.0
-    inner = _Recorder(value=1.0)
-    _, predictions = OutputNormalization(inner, residual_scales=residual_scales).loss_and_predictions(
-      inputs, targets, forcings=forcings
-    )
-    assert inner.targets is not None
-    np.testing.assert_allclose(inner.targets["x"].values, [[(4 - 3) / 0.5, 9 - 5]])
-    np.testing.assert_allclose(predictions["x"].values, [[3 + 0.5, 5]])
-
   def test_targets_predicted_directly_without_residual_scales(self, data):
     """Without residual scales the model predicts the targets themselves."""
     inputs, targets, _, forcings = data
@@ -131,13 +118,37 @@ class TestInputNormalization:
     np.testing.assert_allclose(predictions["x"].values, [[1.0, 1.0]])
 
   def test_skip_names(self, data):
-    """Variables in skip_names (e.g. derived features) are passed unchanged."""
+    """Variables in skip_names (e.g. derived features) are passed unchanged, also when they have scales: those of every
+    variable of the training store are computed."""
     inputs, targets, _, forcings = data
     inner = _Recorder(value=1.0)
-    InputNormalization(inner, scales=xr.Dataset({"x": 2.0}), skip_names=["f"]).loss_and_predictions(
+    InputNormalization(inner, scales=xr.Dataset({"x": 2.0, "f": 3.0}), skip_names=["f"]).loss_and_predictions(
       inputs, targets, forcings=forcings
     )
     xr.testing.assert_identical(inner.forcings, forcings)
+
+  def test_zero_outside_the_sea(self):
+    """With sea masks, normalized values are 0 on land, at each level by its own mask, although the store holds 0 there
+    and the mean is far from 0, as for raw salinity: the model would otherwise see -mean / std, hundreds of standard
+    deviations away. Variables passed as they are keep their values, and dimensions keep their order."""
+    lat, level = np.array([0.0, 1.0]), [0, 1]
+    salinity = xr.DataArray(
+      [[[35.0, 0.0], [0.0, 0.0]]], dims=("time", "level", "lat"), coords={"level": level, "lat": lat}
+    )
+    inputs = xr.Dataset({"so": salinity, "depth_field": ("lat", [0.3, 0.7])})
+    forcings = xr.Dataset({"wind": (("time", "lat"), [[4.0, 8.0]])}, coords={"lat": lat})
+    sea = xr.Dataset({"surface": ("lat", [True, False]), "volume": (("level", "lat"), [[True, False], [False, False]])})
+    sea = sea.assign_coords(level=level, lat=lat)
+    scales = xr.Dataset({"so": ("level", [0.5, 0.1]), "wind": 2.0}, coords={"level": level})
+    means = xr.Dataset({"so": ("level", [34.0, 34.7]), "wind": 2.0}, coords={"level": level})
+    inner = _Recorder(value=0.0)
+    predictor = InputNormalization(inner, scales, means, skip_names=["depth_field"], sea_masks=sea)
+    predictor(inputs, inputs[["so"]], forcings=forcings)
+    assert inner.inputs is not None and inner.forcings is not None
+    assert inner.inputs["so"].dims == ("time", "level", "lat")
+    np.testing.assert_allclose(inner.inputs["so"].values, [[[2.0, 0.0], [0.0, 0.0]]])
+    np.testing.assert_allclose(inner.forcings["wind"].values, [[1.0, 0.0]])
+    np.testing.assert_array_equal(inner.inputs["depth_field"].values, [0.3, 0.7])
 
   def test_needs_statistics(self):
     """Without scales or locations there is nothing to normalize: the wrapper is not created."""

@@ -55,7 +55,14 @@ def get_graphs(configs: TrainingConfig) -> ModelGraphs:
 
 def get_policy(configs: TrainingConfig) -> Callable:
   return cp.save_and_offload_only_these_names(
-    **configs.policy.model_dump(exclude={"remat_loss", "prevent_cse", "scan", "edge_chunk_size"})
+    **configs.policy.model_dump(
+      include={
+        "names_which_can_be_saved",
+        "names_which_can_be_offloaded",
+        "offload_src",
+        "offload_dst",
+      }
+    )
   )
 
 
@@ -68,10 +75,11 @@ def get_predictor(
   loss_masks: xr.Dataset,
   diffs_stddev_by_level: xr.Dataset | None = None,
   sea_area: xr.Dataset | None = None,
+  sea_masks: xr.Dataset | None = None,
 ) -> Predictor:
   """The model of `[model] architecture` for `task` (with resolved levels), wrapped, outermost first: Mask
   (per-variable loss masks, points weighted by sea_area) -> OutputNormalization (residuals divided by diffs_stddev_by_level) -> InputNormalization
-  (only with mean_by_level or stddev_by_level) -> Bfloat16Cast."""
+  (0 outside sea_masks; only with mean_by_level or stddev_by_level) -> Bfloat16Cast (with `policy.bfloat16`)."""
   # Deeper one-step predictor, the model of `[model] architecture`.
   predictor = MODELS[configs.model.architecture](
     _settings=configs.model,
@@ -85,13 +93,16 @@ def get_predictor(
   )
 
   # Modify inputs/outputs of the model to handle conversion to from/to float32 to/from BFloat16.
-  predictor = Bfloat16Cast(predictor)
+  predictor = Bfloat16Cast(predictor, enabled=configs.policy.bfloat16)
 
-  # Normalization wraps `casting.Bfloat16Cast`, so the casting to/from BFloat16 happens on normalized values. The
-  # training store needs no input normalization: inputs are normalized only if statistics are given.
+  # Normalization wraps `casting.Bfloat16Cast`, so the casting to/from BFloat16 happens on normalized values.
   if mean_by_level is not None or stddev_by_level is not None:
     predictor = InputNormalization(
-      predictor, scales=stddev_by_level, locations=mean_by_level, skip_names=configs.normalization.skip_names
+      predictor,
+      scales=stddev_by_level,
+      locations=mean_by_level,
+      skip_names=configs.normalization.skip_names,
+      sea_masks=sea_masks,
     )
   predictor = OutputNormalization(
     predictor, residual_scales=diffs_stddev_by_level, scales=stddev_by_level, locations=mean_by_level

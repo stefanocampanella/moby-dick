@@ -15,7 +15,7 @@
 """The saved model, written at the end of training: a Zarr v3 directory with consolidated metadata, whose root group
 holds the settings (attribute `settings`, JSON validated by `SavedModelSettings`) and the parameters (group `params`:
 the parameter `name` of the Haiku module `path` is the array `params/<path>/<name>`, one chunk, compressed with Blosc).
-The graphs the model was trained on stay in their graph store, and the residual scales in tendency_std: running the
+The graphs the model was trained on stay in their graph store, and the scales of its normalization in their file: running the
 model needs both."""
 
 import dataclasses
@@ -51,6 +51,8 @@ class SavedModelSettings(BaseModel):
 
   model: LeviathanConfig
   task: Task
+  # Inputs and forcings the model takes as they are; it takes the others normalized by the scales of its training store.
+  skip_names: tuple[str, ...]
   description: str
   license: str
 
@@ -128,7 +130,11 @@ def save_model(
   directory beside output_path that takes its place when complete, so that an interrupted save leaves the previous
   model (or none), never a partial one."""
   settings = SavedModelSettings(
-    model=configs.model, task=task, description=configs.description, license=configs.license
+    model=configs.model,
+    task=task,
+    skip_names=tuple(configs.normalization.skip_names),
+    description=configs.description,
+    license=configs.license,
   )
   # Every process checks (a shared filesystem), so that none waits for a primary that failed; the barrier keeps the
   # primary from writing before all have checked.

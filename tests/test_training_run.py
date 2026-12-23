@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from mobydick.data.commands import compute_tendency_std
+from mobydick.data.commands import compute_scales, make_training_store
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.graph_store import write_graph_store
@@ -68,16 +68,14 @@ def _set(text: str, pattern: str, replacement: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def setup(training_store_path, mask_path, tmp_path_factory) -> dict[str, Any]:
+def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   """The tiny training config, its inputs in a data directory at the paths of the shipped configs (synthetic store,
-  tendency_std, a graph store of the icosahedral mesh on the grid of the synthetic mask), and the output paths."""
+  its scales, a graph store of the icosahedral mesh on the grid of the synthetic mask), and the output paths."""
   root = tmp_path_factory.mktemp("training")
   data = root / "data"
   (data / "geometry").mkdir(parents=True)
   (data / "dataset").symlink_to(training_store_path)
-  tendency_std = data / "tendency_std"
-  result = CliRunner().invoke(compute_tendency_std, [training_store_path, str(tendency_std), "--log-level", "warning"])
-  assert result.exit_code == 0, result.output
+  (data / "scales").symlink_to(scales_path)
   graph = data / "geometry" / "uniform_50km.zarr"
   write_graph_store(graph, model_graphs.build([icosahedral.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))
 
@@ -86,7 +84,10 @@ def setup(training_store_path, mask_path, tmp_path_factory) -> dict[str, Any]:
     (r"^training_steps = [\d_]+", "training_steps = STEPS"),
     (r"^input_variables = \[.*?\]", f"input_variables = {INPUT_VARIABLES}"),
     (r"^target_variables = \[.*?\]", 'target_variables = ["thetao", "zos"]'),
-    (r"^forcing_variables = \[.*?\]", 'forcing_variables = ["year_progress_sin", "year_progress_cos"]'),
+    (
+      r"^forcing_variables = \[.*?\]",
+      'forcing_variables = ["ssrd", "tp", "tp_wet", "year_progress_sin", "year_progress_cos"]',
+    ),
     (r"^latent_size = \d+", "latent_size = 8"),
     (r"^gnn_msg_steps = \d+", "gnn_msg_steps = 2"),
     (
@@ -170,3 +171,31 @@ def test_train_and_continue(setup):
   assert levels == tuple(range(len(levels))) != ()  # The store's, resolved.
   assert model.settings.model.latent_size == 8
   assert model.params
+
+
+def test_train_on_raw_fields_in_float32(
+  setup, local_copy_path, climatology_path, store_settings, write_config, tmp_path
+):
+  """The same settings train a model on raw fields, with only the store, its scales and the precision changed from the
+  command line, and the residual scales of the anomalies, so that the two losses measure the same errors."""
+  data = tmp_path / "data"
+  data.mkdir()
+  for name, target in (("geometry", "geometry"), ("anomaly_scales", "scales")):
+    (data / name).symlink_to((setup["data"] / target).resolve())
+  store = str(data / "dataset")
+  arguments = [local_copy_path, climatology_path, store, "--config", str(write_config(store_settings))]
+  for command, options in (
+    (make_training_store, [*arguments, "--set", "anomalies=[]"]),
+    (compute_scales, [store, str(data / "scales")]),
+  ):
+    result = CliRunner().invoke(command, [*options, "--log-level", "warning"])
+    assert result.exit_code == 0, result.output
+  outputs = {"data": data, **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
+  options = ["--set", "policy.bfloat16=false", "--set", "normalization.residual_scales=anomaly_scales"]
+  run = _train(setup["configs"][TRAINING_STEPS // 2], outputs, *options)
+  assert run.returncode == 0, run.stderr[-5000:]
+  losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", run.stderr)]
+  assert len(losses) == 1 and np.isfinite(losses).all()
+  assert all(
+    values.dtype == np.float32 for module in load_model(outputs["model"]).params.values() for values in module.values()
+  )

@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The commands that prepare the data: moby-dick download, compute-mask, compute-climatology,
-make-training-store and compute-tendency-std."""
+make-training-store and compute-scales."""
 
 import logging
 import pathlib
@@ -23,10 +23,10 @@ import click
 from mobydick.cli import options
 from mobydick.config import read_configs
 from mobydick.data.climatology import write_climatology_store
-from mobydick.data.config import ClimatologyConfig, DownloadConfig, MaskConfig, TendencyStdConfig, TrainingStoreConfig
+from mobydick.data.config import ClimatologyConfig, DownloadConfig, MaskConfig, ScalesConfig, TrainingStoreConfig
 from mobydick.data.download import write_local_copy
 from mobydick.data.mask import write_mask_store
-from mobydick.data.tendency_std import write_tendency_std_store
+from mobydick.data.scales import write_scales_store
 from mobydick.data.training_store import write_training_store
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ _OUTPUT_ARGUMENT = click.argument(
 )
 
 
-def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, TendencyStdConfig, TrainingStoreConfig)](
+def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, ScalesConfig, TrainingStoreConfig)](
   schema: type[Config],
   config_path: pathlib.Path | None,
   output_path: pathlib.Path,
@@ -152,30 +152,6 @@ def compute_climatology(
 
 
 @click.command()
-@click.argument("store_path", metavar="STORE", type=click.Path(exists=True, file_okay=False))
-@_OUTPUT_ARGUMENT
-@_CONFIG_OPTION
-@_OVERWRITE_OPTION
-@options.SET_OPTION
-@options.LOG_LEVEL_OPTION
-def compute_tendency_std(
-  store_path: str,
-  output_path: pathlib.Path,
-  config_path: pathlib.Path | None = None,
-  overwrite: bool = False,
-  overrides: tuple[str, ...] = (),
-  log_level: str = "info",
-):
-  """Write the standard deviation of the one-step differences of STORE to OUTPUT, a local Zarr store.
-
-  STORE is the training store written by moby-dick make-training-store. The output (tendency_std of the training configs)
-  normalizes the residuals predicted by the model and keeps the attributes of STORE (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
-  """
-  configs = _set_up(TendencyStdConfig, config_path, output_path, overwrite, overrides, log_level)
-  write_tendency_std_store(store_path, output_path, configs, overwrite)
-
-
-@click.command()
 @click.argument("dataset_path", metavar="DATASET", type=click.Path(exists=True, file_okay=False))
 @click.argument("climatology_path", metavar="CLIMATOLOGY", type=click.Path(exists=True, file_okay=False))
 @_OUTPUT_ARGUMENT
@@ -205,3 +181,28 @@ def make_training_store(
 
   jax.config.update("jax_platforms", "cpu")
   write_training_store(dataset_path, climatology_path, output_path, configs, overwrite)
+
+
+@click.command()
+@click.argument("store_path", metavar="STORE", type=click.Path(exists=True, file_okay=False))
+@_OUTPUT_ARGUMENT
+@_CONFIG_OPTION
+@_OVERWRITE_OPTION
+@options.SET_OPTION
+@options.LOG_LEVEL_OPTION
+def compute_scales(
+  store_path: str,
+  output_path: pathlib.Path,
+  config_path: pathlib.Path | None = None,
+  overwrite: bool = False,
+  overrides: tuple[str, ...] = (),
+  log_level: str = "info",
+):
+  """Write the statistics that normalize STORE in training to OUTPUT, a small local Zarr store.
+
+  STORE is the training store written by moby-dick make-training-store. Per variable and level, over the sea and the
+  period of the climatology: the mean and standard deviation (of the inputs) and the root mean square daily change (of the
+  predicted changes). OUTPUT keeps the attributes of STORE. Settings: mobydick.data.config.ScalesConfig.
+  """
+  configs = _set_up(ScalesConfig, config_path, output_path, overwrite, overrides, log_level)
+  write_scales_store(store_path, output_path, configs, overwrite)

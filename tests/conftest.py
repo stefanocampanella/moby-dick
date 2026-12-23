@@ -302,14 +302,28 @@ def mask_path(local_copy_path, tmp_path_factory) -> str:
   return str(path)
 
 
+@pytest.fixture(scope="session")
+def scales_path(training_store_path, tmp_path_factory) -> str:
+  """The scales of the training store written by moby-dick compute-scales."""
+  from click.testing import CliRunner
+
+  from mobydick.data.commands import compute_scales
+
+  path = tmp_path_factory.mktemp("scales") / "scales"
+  result = CliRunner().invoke(compute_scales, [training_store_path, str(path), "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  return str(path)
+
+
 @pytest.fixture
-def training_configs(training_store_path) -> "TrainingConfig":
+def training_configs(training_store_path, scales_path) -> "TrainingConfig":
   """The full training config, with the synthetic store and its variables."""
   from mobydick.config import read_configs
   from mobydick.training.config import TrainingConfig
 
   configs = read_configs(pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml")
   configs["dataset"] = {"path": training_store_path, "io_threads": 2}
+  configs["normalization"]["scales"] = scales_path
   configs["task"].update(
     # Static fields are inputs, as in the shipped configs.
     input_variables=["thetao", "zos", "deptho", "seafrac", "lsm", "year_progress_sin", "year_progress_cos"],
@@ -321,19 +335,6 @@ def training_configs(training_store_path) -> "TrainingConfig":
   configs["grain_dataset"]["train_end"] = "2020-03-01"
   configs["grain_dataset"].pop("validation_end")
   return TrainingConfig.model_validate(configs)
-
-
-@pytest.fixture
-def tendency_std_path(training_store_path, tmp_path) -> str:
-  """tendency_std of the synthetic store, written by moby-dick compute-tendency-std."""
-  from click.testing import CliRunner
-
-  from mobydick.data.commands import compute_tendency_std
-
-  output = tmp_path / "tendency_std"
-  result = CliRunner().invoke(compute_tendency_std, [training_store_path, str(output), "--log-level", "warning"])
-  assert result.exit_code == 0, result.output
-  return str(output)
 
 
 @dataclasses.dataclass(frozen=True)

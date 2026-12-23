@@ -48,8 +48,8 @@ The model reads these graphs from a graph store written with the mesh: the grid 
 encoder, processor and decoder edges, so training and analysis run on the same graphs and build none of their own.
 
 It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
-changes (`tendency_std`). The loss has a mask per variable and depth level, weighs each point by its sea area (cell
-area × sea fraction) and levels by depth (or layer thickness), and leaves out land and constant points. `autoregressive.py` and `rollout.py` roll the one-step model out for longer forecasts (no
+changes at that level. The loss has a mask per variable and depth level, weighs each point by its sea area (cell
+area × sea fraction) and levels by depth (or layer thickness), and leaves out land. `autoregressive.py` and `rollout.py` roll the one-step model out for longer forecasts (no
 command for it yet).
 
 **Meshes** are generated from coastline shapefiles with seamsh and gmsh,
@@ -104,14 +104,14 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick compute-mask DATASET OUTPUT --config configs/data/mask.toml` | write the ocean mask of the grid, for the mesh commands, from the local copy |
 | `moby-dick compute-climatology DATASET OUTPUT --config configs/data/climatology.toml` | fit a constant, a linear trend and annual harmonics at each cell of the local copy, and the statistics of precipitation |
 | `moby-dick make-training-store DATASET CLIMATOLOGY OUTPUT --config configs/data/training_store.toml` | write the store training reads: anomalies, or raw fields with `--set 'anomalies=[]'` |
-| `moby-dick compute-tendency-std STORE OUTPUT --config configs/data/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
+| `moby-dick compute-scales STORE OUTPUT` | the mean, standard deviation and daily change of the store per variable and level, by which training normalizes |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.zarr` | the same for the icosahedral multi-mesh (experimental) |
 | `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
 | `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph store (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to the directory `OUTPUT` |
 
-Paths of inputs in the TOML files (the dataset, tendency_std, graph stores, the mask, the coastline, the bathymetry)
+Paths of inputs in the TOML files (the training store, its scales, graph stores, the mask, the coastline, the bathymetry)
 are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
 `MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.zarr`; absolute paths and URLs are used
 as they are. Paths given as arguments (settings files, outputs) are relative to the current directory.
@@ -119,7 +119,7 @@ as they are. Paths given as arguments (settings files, outputs) are relative to 
 A saved model is a Zarr directory, like the data and the graph stores: the parameters (group `params`, one array per
 parameter of each Haiku module) and, as JSON attributes of the root group (`settings`), the settings of the model, the
 task at the depth levels it was trained on, its description and license
-(`mobydick.training.saved_model.load_model`). Running it also needs its graph store and tendency_std.
+(`mobydick.training.saved_model.load_model`). Running it also needs its graph store and scales.
 
 Every command takes `--set KEY=VALUE` (repeatable), which overrides one setting of its TOML file, e.g.
 `--set model.gnn_msg_steps=8`: an ablation needs no copy of the file.
@@ -160,7 +160,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph stores |
 | `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
 | `mobydick.graph_statistics` | statistics of the graphs of a model |
-| `mobydick.data` | the local copy of the dataset, the mask, the climatology, the training store and the training samples (Grain pipeline) |
+| `mobydick.data` | the local copy of the dataset, the mask, the climatology, the training store, its scales and the training samples (Grain pipeline) |
 | `mobydick.gnn` | typed graph networks (from GraphCast) |
 | `mobydick.predictors` | predictor interface, losses, normalization, masks, autoregressive rollouts |
 | `mobydick.leviathan`, `mobydick.models` | the Leviathan model; the registry of models |

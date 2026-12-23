@@ -26,7 +26,7 @@ Options override environment defaults; relative host paths use PROJECT_DIR.
 
 DATA_ROOT defaults to PROJECT_DIR/data.
 Required readable SquashFS files or directories: DATASET (moby-dick make-training-store),
-TENDENCY_STD.
+SCALES (moby-dick compute-scales).
 Required paths: GEOMETRY_DIR (graph stores; the grid mask is in them).
 Bind paths cannot contain ':' or ',' (Apptainer separators).
 Site setup, --env-file and --log-dir belong to the cluster launcher.
@@ -211,7 +211,7 @@ check_bind_path "$DATA_DIR"
 # Data destinations used by the training configs; extra inputs use --bind.
 APPTAINER_ARGS=(run --nv --pwd "$PROJECT_DIR")
 add_data_bind DATASET "${DATASET:-}" dataset
-add_data_bind TENDENCY_STD "${TENDENCY_STD:-}" tendency_std
+add_data_bind SCALES "${SCALES:-}" scales
 add_directory_bind GEOMETRY_DIR "${GEOMETRY_DIR:-}" geometry
 
 # The conditional array expansion supports empty arrays under Bash 3's nounset.

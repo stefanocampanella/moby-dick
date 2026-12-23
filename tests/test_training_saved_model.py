@@ -154,7 +154,11 @@ def test_saved_settings_are_validated(configs, tmp_path):
   depth positions the model was trained on, or an unknown key, is refused rather than loaded into a wrong model."""
   with pytest.raises(ValidationError, match="depth positions"):
     SavedModelSettings(
-      model=configs.model, task=configs.task.model_copy(update={"levels": "all"}), description="", license=""
+      model=configs.model,
+      task=configs.task.model_copy(update={"levels": "all"}),
+      skip_names=(),
+      description="",
+      license="",
     )
   save_model(tmp_path / "model", configs, configs.task.resolve([0]), _replicated_params())
   metadata_path = tmp_path / "model" / "zarr.json"

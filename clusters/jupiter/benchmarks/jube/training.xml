@@ -87,14 +87,14 @@
                 + max($num_workers, 1) * $num_threads * 10.0, 1)
             </parameter>
 
-            <!-- The standardized anomaly store (moby-dick standardize; zarr v3 sharded 8 time x all depths, chunks in
+            <!-- The training store (moby-dick make-training-store; zarr v3 sharded 8 time x all depths, chunks in
                  lexicographic order) and its SquashFS image, both on fscratch, so that only the format differs. -->
-            <parameter name="anomalies_dir">/e/fscratch/e-dev-2026d09-119/graphcast/data/anomalies_v2</parameter>
-            <parameter name="dataset_path" mode="python">{"squashfs_v3_lexi": "$anomalies_dir/squashfs/zarr_v3_lexi.sqsh",
-                "zarr_v3_lexi": "$anomalies_dir/zarr_v3_lexi"}["$format"]
+            <parameter name="anomalies_dir">/e/fscratch/e-dev-2026d09-119/graphcast/data/ocean_v2</parameter>
+            <parameter name="dataset_path" mode="python">{"squashfs_v3_lexi": "$anomalies_dir/squashfs/anomalies.sqsh",
+                "zarr_v3_lexi": "$anomalies_dir/anomalies.zarr"}["$format"]
             </parameter>
             <!-- Small, loaded once (tendency statistics): the same for all formats. -->
-            <parameter name="tendency_std_path">$anomalies_dir/tendency_std</parameter>
+            <parameter name="scales_path">$anomalies_dir/scales</parameter>
         </parameterset>
 
         <parameterset name="execute_set">
@@ -138,7 +138,7 @@
             <sub source="#ENV_FILE#" dest="$env_file"/>
             <sub source="#PROJECT_DIR#" dest="$project_dir"/>
             <sub source="#DATASET#" dest="$dataset_path"/>
-            <sub source="#TENDENCY_STD#" dest="$tendency_std_path"/>
+            <sub source="#SCALES#" dest="$scales_path"/>
             <sub source="#NUM_WORKERS#" dest="$num_workers"/>
             <sub source="#NUM_THREADS#" dest="$num_threads"/>
             <sub source="#PREFETCH_BUFFER_SIZE#" dest="$prefetch_buffer_size"/>
