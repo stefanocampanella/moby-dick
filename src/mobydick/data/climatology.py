@@ -49,6 +49,9 @@ logger = logging.getLogger(__name__)
 DAYS_PER_YEAR = 365.2425
 # Days read at a time of one level.
 _BLOCK = 256
+# Largest condition number of the terms of a fit: it is about 10 for a year or more, and 800 for 250 days with 4
+# harmonics.
+_MAX_CONDITION = 1e3
 
 
 def coefficient_names(harmonics: int) -> list[str]:
@@ -153,14 +156,19 @@ def fit_precipitation(series: xr.DataArray, configs: PrecipitationConfig) -> tup
 
 
 def _period(dataset: xr.Dataset, period: tuple[datetime.date, datetime.date] | None) -> xr.Dataset:
-  """The days of the period (inclusive), which the dataset must cover: else the fit would be of other days."""
-  if period is None:
-    return dataset
-  start, end = (np.datetime64(day, "D") for day in period)
-  first, last = dataset["time"].values[[0, -1]].astype("datetime64[D]")
-  if start < first or end > last:
-    raise ValueError(f"The period {start} to {end} is not covered by the dataset, {first} to {last}")
-  return dataset.sel(time=slice(start, end + np.timedelta64(1, "D") - np.timedelta64(1, "ns")))
+  """The days of the period (inclusive), which the dataset must cover without gaps: else the fit would be of other
+  days."""
+  if period is not None:
+    start, end = (np.datetime64(day, "D") for day in period)
+    first, last = dataset["time"].values[[0, -1]].astype("datetime64[D]")
+    if start < first or end > last:
+      raise ValueError(f"The period {start} to {end} is not covered by the dataset, {first} to {last}")
+    dataset = dataset.sel(time=slice(start, end + np.timedelta64(1, "D") - np.timedelta64(1, "ns")))
+  days = dataset["time"].values
+  if gaps := np.flatnonzero(np.diff(days) != np.timedelta64(1, "D")).tolist():
+    after, before = days[gaps[0] : gaps[0] + 2].astype("datetime64[D]")
+    raise ValueError(f"The dataset is not daily: {len(gaps)} gap(s), the first between {after} and {before}")
+  return dataset
 
 
 def compute(dataset: xr.Dataset, configs: ClimatologyConfig) -> xr.Dataset:
@@ -176,7 +184,8 @@ def compute(dataset: xr.Dataset, configs: ClimatologyConfig) -> xr.Dataset:
   time = dataset["time"]
   epoch = time.values[0] + (time.values[-1] - time.values[0]) / 2
   terms = basis(time, epoch, configs.harmonics)
-  if np.linalg.matrix_rank(terms.values) < terms.sizes["coefficient"]:
+  # The normal equations square the condition number: beyond this one, their solution is rounding errors.
+  if np.linalg.cond(terms.values) > _MAX_CONDITION:
     raise ValueError(f"{time.size} days are too few to tell a trend and {configs.harmonics} harmonics apart")
 
   fields = {name: dataset[name].dims[1:] for name in names if rain is None or name != rain.variable}

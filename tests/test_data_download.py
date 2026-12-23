@@ -15,7 +15,9 @@
 """Tests of the local copy of the dataset (mobydick.data.download): values, layout, attributes and selections."""
 
 import json
+import pathlib
 
+import icechunk
 import numpy as np
 import pytest
 import xarray as xr
@@ -114,12 +116,48 @@ def test_existing_output_requires_overwrite(repository_path, output):
 
 def test_an_interrupted_copy_is_not_taken_for_a_complete_one(repository_path, output, monkeypatch):
   """A copy whose writing fails leaves nothing at OUTPUT, where it would open with missing values in place of the data
-  not yet written; the next run writes it whole."""
+  not yet written; the next run with --overwrite writes it whole."""
   store = zarr_store.dask.array.store
   monkeypatch.setattr(zarr_store.dask.array, "store", lambda *args, **kwargs: 1 / 0)
   assert _download(repository_path, output).exit_code != 0
   assert not output.exists()
   monkeypatch.setattr(zarr_store.dask.array, "store", store)
-  assert _download(repository_path, output).exit_code == 0
+  assert _download(repository_path, output, "--overwrite").exit_code == 0
   assert [path.name for path in output.parent.iterdir()] == [output.name]
   assert np.isfinite(open_store(str(output), 2)["ssrd"].values).all()
+
+
+def test_a_copy_being_written_is_not_deleted(repository_path, output):
+  """The same command given twice (a job submitted again) does not delete the hours of work of the first, still
+  writing: only --overwrite does."""
+  partial = output.with_name(output.name + ".partial")
+  (partial / "thetao").mkdir(parents=True)
+  result = _download(repository_path, output)
+  assert result.exit_code != 0 and "another run" in str(result.exception)
+  assert (partial / "thetao").exists()
+
+
+def test_scalars_and_integers_with_missing_values(tmp_path, output):
+  """A scalar variable (a grid mapping) is copied, and an integer one keeps the value that marks missing data: without
+  it, whoever reads the copy would take it for data."""
+  days = np.arange("2020-01-01", "2020-01-04", dtype="datetime64[D]").astype("datetime64[ns]")
+  source = xr.Dataset({"crs": ((), np.int32(4326)), "flag": ("time", np.array([1, -9, 1], np.int16))}, {"time": days})
+  source["flag"].attrs["_FillValue"] = np.int16(-9)
+  repository = icechunk.Repository.create(icechunk.local_filesystem_storage(str(tmp_path / "repository")))
+  session = repository.writable_session("main")
+  source.to_zarr(session.store, zarr_format=3, consolidated=False)
+  session.commit("scalars")
+  result = _download(str(tmp_path / "repository"), output)
+  assert result.exit_code == 0, result.output
+  with xr.open_zarr(output) as copy:
+    assert int(copy["crs"]) == 4326
+    np.testing.assert_array_equal(copy["flag"].values, [1, np.nan, 1])
+
+
+def test_an_input_is_never_replaced(repository_path, tmp_path):
+  """OUTPUT given as the input, or as a directory that holds it, is refused also with --overwrite, which would delete the
+  input: the local copy is days of downloads at full resolution."""
+  for output in (pathlib.Path(repository_path), pathlib.Path(repository_path).parent):
+    result = _download(repository_path, output, "--overwrite")
+    assert result.exit_code != 0 and "input" in result.output
+  assert pathlib.Path(repository_path).exists()

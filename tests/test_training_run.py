@@ -165,6 +165,9 @@ def test_train_and_continue(setup):
   assert f"starting at step {TRAINING_STEPS // 2}" in log
   steps = [int(step) for step in re.findall(r"Step (\d+) timings", log)]
   assert steps == list(range(TRAINING_STEPS // 2, TRAINING_STEPS))
+  # The settings are compared with those of the run continued: a forgotten --set must not go unnoticed.
+  changes = re.findall(r"Continuing with other settings than the run before: (.*)", log)
+  assert changes == [f"training_steps: {TRAINING_STEPS // 2} -> {TRAINING_STEPS}"]
 
   model = load_model(setup["model"])
   assert model.settings.task.target_variables == ("thetao", "zos")
