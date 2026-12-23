@@ -19,6 +19,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 
+from mobydick.data.climatology import DAYS_PER_YEAR
 from mobydick.training import validation
 
 LAT = np.linspace(-67.5, 67.5, 4)
@@ -93,15 +94,19 @@ def test_skipna_ignores_missing_points(truth):
 
 
 def test_climatology_reference_of_the_target_days(truth):
-  """The climatology of each target's day, from a 365-day climatology with time bins 0-364 as published (Feb 29
-  takes Feb 28's bin, later days shift back), on the target times and levels."""
+  """The normals of the targets are the climatology with its trend at their times and levels, whatever their order."""
+  days = pd.date_range("2020-02-28", periods=truth.sizes["time"], freq="D")
+  targets = truth.assign_coords(time=days.values)
+  coefficients = np.zeros((2, 3, 4, 4), np.float32)
+  coefficients[0] = np.array([10.0, 20.0, 30.0])[:, None, None]
+  coefficients[1] = DAYS_PER_YEAR
   climatology = xr.Dataset(
-    {"t": (("time", "level", "lat", "lon"), np.broadcast_to(np.arange(365.0)[:, None, None, None], (365, 3, 4, 4)))},
-    coords={"time": np.arange(365), "level": [0, 1, 2], "lat": LAT, "lon": LON},
+    {"t": (("coefficient", "level", "lat", "lon"), coefficients)},
+    coords={"coefficient": ["mean", "trend"], "level": [0, 1, 2], "lat": LAT, "lon": LON},
+    attrs={"epoch": "2020-02-27T00:00:00"},
   )
-  targets = truth.assign_coords(time=pd.date_range("2020-02-28", periods=3, freq="D").values)
   reference = validation.get_climatology_ref(climatology, targets)
-
   np.testing.assert_array_equal(reference["time"].values, targets["time"].values)
-  np.testing.assert_array_equal(reference["level"].values, LEVEL)
-  np.testing.assert_array_equal(reference["t"].isel(level=0, lat=0, lon=0).values, [58, 58, 59])
+  np.testing.assert_array_equal(reference["level"].values, targets["level"].values)
+  expected = 10.0 * (targets["level"].values + 1) + np.arange(1, 1 + len(days))[:, None]
+  np.testing.assert_allclose(reference["t"].isel(lat=0, lon=0).transpose("time", "level").values, expected)

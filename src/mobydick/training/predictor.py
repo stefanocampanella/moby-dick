@@ -88,7 +88,7 @@ def get_predictor(
   predictor = Bfloat16Cast(predictor)
 
   # Normalization wraps `casting.Bfloat16Cast`, so the casting to/from BFloat16 happens on normalized values. The
-  # standardized anomaly store needs no input normalization: inputs are normalized only if statistics are given.
+  # training store needs no input normalization: inputs are normalized only if statistics are given.
   if mean_by_level is not None or stddev_by_level is not None:
     predictor = InputNormalization(
       predictor, scales=stddev_by_level, locations=mean_by_level, skip_names=configs.normalization.skip_names

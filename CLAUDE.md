@@ -138,8 +138,9 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   `scripts/data.sh`, which runs `moby-dick COMMAND` in the image (since 23 Dec 2026; before, `download.slurm` and
   `download.sh` with `--mask` and `--tendency-std`). `download DATASET OUTPUT --config configs/data/dataset.toml
   [--dataset-ref REF]` (the local copy), `compute-mask DATASET OUTPUT --config configs/data/mask.toml` (from the copy),
-  `standardize DATASET STATISTICS OUTPUT --config configs/data/standardize.toml`, `compute-tendency-std STANDARDIZED
-  OUTPUT --config configs/data/tendency_std.toml`. See "Local copy of the dataset" and "Standardized anomaly stores".
+  `compute-climatology DATASET OUTPUT --config configs/data/climatology.toml`, `make-training-store DATASET CLIMATOLOGY
+  OUTPUT --config configs/data/training_store.toml`, `compute-tendency-std STORE OUTPUT --config
+  configs/data/tendency_std.toml`. See "Local copy of the dataset", "Climatology" and "Training store".
 - `--set KEY=VALUE` (every command, `train.sh` too; since 23 Dec 2026) overrides a setting of the TOML file: a dotted key and
   a TOML value (text that is none is taken as a string), validated with the rest (`mobydick.config.apply_overrides`).
   The stores of `download` keep the final settings in their attribute `settings`.
@@ -278,7 +279,27 @@ uncompressed, at 1° 650 GB.
   cells wet once or never (27 cells at 1° over the training years). On the wet days after the period, in windows with 1 to
   5 wet days, the rms error is 0.68 against 0.77 with a threshold of 5 days and the yearly mean below it.
 
-## Standardized anomaly stores
+## Training store
+
+`moby-dick make-training-store DATASET CLIMATOLOGY OUTPUT --config configs/data/training_store.toml`
+(`data/training_store.py`, since 23 Dec 2026): the store training reads (`data.source.TrainingStoreSource`), from the local
+copy and its climatology, which must be of the same snapshot.
+
+- **Anomalies or raw fields, by variable:** those in `anomalies` (all that vary in time, in the shipped config) are
+  x − normal(t), the others x, both in their units, float32; `--set 'anomalies=[]'` gives a store of raw fields with the
+  same variables and layout, for comparing the two. The normalization is done in training.
+- **Precipitation:** `tp_wet`, the wet-day indicator (at least 1 mm), minus its probability as an anomaly; `tp`, ln(tp / 1 mm)
+  on wet days, minus its climatology as an anomaly, and 0 on dry days in both cases. The threshold is the climatology's.
+- **The rest:** values outside the sea are 0 (`masks`: `seafrac > 0`), and missing values elsewhere an error; static fields
+  min-max normalized but those in `unnormalized`; the TOA radiation added (`[toa]`); no night rule for `ssrd`.
+- **Provenance:** the attributes hold the snapshot, the settings of the store and of the climatology, its epoch and period.
+- The normals are computed block by block from the coefficients, which are held once in memory (8.5 GB at 0.25°).
+
+## Standardized anomaly stores (until 23 Dec 2026)
+
+The stores before then were z-scores with the climatology and standard deviation of each cell, written by `moby-dick
+download` (then `standardize`, removed). What follows describes them and the measurements made with them.
+
 
 `moby-dick standardize` (`data/standardize.py`, `moby-dick download` until 23 Dec 2026, settings in `data/config.py`) standardizes the raw
 dataset once

@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The commands that prepare the data: moby-dick download, compute-mask, compute-climatology, standardize
-and compute-tendency-std."""
+"""The commands that prepare the data: moby-dick download, compute-mask, compute-climatology,
+make-training-store and compute-tendency-std."""
 
 import logging
 import pathlib
@@ -23,10 +23,11 @@ import click
 from mobydick.cli import options
 from mobydick.config import read_configs
 from mobydick.data.climatology import write_climatology_store
-from mobydick.data.config import ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeConfig, TendencyStdConfig
+from mobydick.data.config import ClimatologyConfig, DownloadConfig, MaskConfig, TendencyStdConfig, TrainingStoreConfig
 from mobydick.data.download import write_local_copy
 from mobydick.data.mask import write_mask_store
-from mobydick.data.standardize import write_standardized_store, write_tendency_std_store
+from mobydick.data.tendency_std import write_tendency_std_store
+from mobydick.data.training_store import write_training_store
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ _OUTPUT_ARGUMENT = click.argument(
 )
 
 
-def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeConfig, TendencyStdConfig)](
+def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, TendencyStdConfig, TrainingStoreConfig)](
   schema: type[Config],
   config_path: pathlib.Path | None,
   output_path: pathlib.Path,
@@ -151,73 +152,56 @@ def compute_climatology(
 
 
 @click.command()
-@click.argument("standardized_path", metavar="STANDARDIZED", type=click.Path(exists=True, file_okay=False))
+@click.argument("store_path", metavar="STORE", type=click.Path(exists=True, file_okay=False))
 @_OUTPUT_ARGUMENT
 @_CONFIG_OPTION
 @_OVERWRITE_OPTION
 @options.SET_OPTION
 @options.LOG_LEVEL_OPTION
 def compute_tendency_std(
-  standardized_path: str,
+  store_path: str,
   output_path: pathlib.Path,
   config_path: pathlib.Path | None = None,
   overwrite: bool = False,
   overrides: tuple[str, ...] = (),
   log_level: str = "info",
 ):
-  """Write the standard deviation of the one-step differences of STANDARDIZED to OUTPUT, a local Zarr store.
+  """Write the standard deviation of the one-step differences of STORE to OUTPUT, a local Zarr store.
 
-  STANDARDIZED is a local store written by moby-dick standardize. The output (tendency_std of the training configs)
-  normalizes the residuals predicted by the model and keeps the attributes of STANDARDIZED (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
+  STORE is the training store written by moby-dick make-training-store. The output (tendency_std of the training configs)
+  normalizes the residuals predicted by the model and keeps the attributes of STORE (e.g. the input snapshots). Settings: mobydick.data.config.TendencyStdConfig.
   """
   configs = _set_up(TendencyStdConfig, config_path, output_path, overwrite, overrides, log_level)
-  write_tendency_std_store(standardized_path, output_path, configs, overwrite)
+  write_tendency_std_store(store_path, output_path, configs, overwrite)
 
 
 @click.command()
-@click.argument("dataset_path", metavar="DATASET", type=str)
-@click.argument("statistics_path", metavar="STATISTICS", type=str)
+@click.argument("dataset_path", metavar="DATASET", type=click.Path(exists=True, file_okay=False))
+@click.argument("climatology_path", metavar="CLIMATOLOGY", type=click.Path(exists=True, file_okay=False))
 @_OUTPUT_ARGUMENT
 @_CONFIG_OPTION
-@_DATASET_REF_OPTION
-@click.option(
-  "--statistics-ref",
-  default="main",
-  show_default=True,
-  help="Branch, tag or snapshot id of the STATISTICS repository to read.",
-)
 @_OVERWRITE_OPTION
 @options.SET_OPTION
 @options.LOG_LEVEL_OPTION
-def standardize(
+def make_training_store(
   dataset_path: str,
-  statistics_path: str,
+  climatology_path: str,
   output_path: pathlib.Path,
   config_path: pathlib.Path | None = None,
-  dataset_ref: str = "main",
-  statistics_ref: str = "main",
   overwrite: bool = False,
   overrides: tuple[str, ...] = (),
   log_level: str = "info",
 ):
-  """Write the standardized anomalies of DATASET to OUTPUT, a local Zarr store with consolidated metadata.
+  """Write the store training reads, from DATASET and its CLIMATOLOGY, to OUTPUT, a local Zarr store.
 
-  DATASET and STATISTICS are Icechunk repositories, local paths or s3://bucket/prefix (read anonymously); STATISTICS
-  holds the climatology and anomaly_std groups (and the probabilities, for `hurdle`). The snapshots read are in the
-  attributes of OUTPUT. Settings: mobydick.data.config.StandardizeConfig (defaults without a config file).
+  DATASET is the local copy written by moby-dick download, CLIMATOLOGY what moby-dick compute-climatology made of it. The
+  variables of the setting `anomalies` are written as anomalies from the climatology and its trend, the others as they
+  are (--set 'anomalies=[]': raw fields only). Settings: mobydick.data.config.TrainingStoreConfig.
   """
-  configs = _set_up(StandardizeConfig, config_path, output_path, overwrite, overrides, log_level)
+  configs = _set_up(TrainingStoreConfig, config_path, output_path, overwrite, overrides, log_level)
   # The TOA radiation is computed with JAX: on the CPU whatever the environment selects (e.g. JAX_PLATFORMS=cuda
   # in a container started without GPUs, where JAX would fail instead of falling back to the CPU).
   import jax
 
   jax.config.update("jax_platforms", "cpu")
-  write_standardized_store(
-    dataset_path,
-    statistics_path,
-    output_path,
-    configs,
-    overwrite,
-    dataset_ref=dataset_ref,
-    statistics_ref=statistics_ref,
-  )
+  write_training_store(dataset_path, climatology_path, output_path, configs, overwrite)

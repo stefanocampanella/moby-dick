@@ -47,8 +47,8 @@ def read_session(location: str, ref: str = "main", region: str | None = None) ->
   return repository.readonly_session(snapshot_id=ref)
 
 
-def open_input(session: icechunk.Session, group: str | None = None) -> xr.Dataset:
-  """Open a group of an Icechunk session lazily, without Dask: `standardize` chunks the arrays as they are written
+def open_input(session: icechunk.Session) -> xr.Dataset:
+  """Open the dataset of an Icechunk session lazily, without Dask: `download` chunks the arrays as they are written
   (with one Dask chunk per Zarr chunk, a chunk is one day and level, so the shards would hold one level).
 
   Data variables are undecoded (e.g. masks keep their integer type); coordinates are decoded by xarray. Undecoded
@@ -56,7 +56,7 @@ def open_input(session: icechunk.Session, group: str | None = None) -> xr.Datase
   fill of a float mask turns into `True` in the boolean mask store, so that every sea point reads as missing): it is
   dropped, as missing values are NaN in the floats read and the outputs set their own encoding.
   """
-  dataset = xr.open_zarr(session.store, group=group, consolidated=False, mask_and_scale=False, chunks=None)
+  dataset = xr.open_zarr(session.store, consolidated=False, mask_and_scale=False, chunks=None)
   for variable in dataset.variables.values():
     variable.attrs.pop("_FillValue", None)
   return dataset

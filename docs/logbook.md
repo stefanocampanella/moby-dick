@@ -2443,3 +2443,11 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   days) and equals it elsewhere.
 - **Experiment** (1°, the published climatology fitted with K harmonics): near the poles the misfit of `2t` falls from 0.18 to
   0.13 of the level std from K = 3 to 4, that of `ssrd` from 0.09 to 0.05: K = 4.
+
+## 2026-12-23: the training store, anomalies or raw fields (PR I)
+
+- **Change** (PR I, `feature/training-store`, on PR H): `moby-dick make-training-store` writes detrended anomalies or raw
+  fields, variable by variable, in their units, from the local copy and its climatology. Removed: `standardize`, the
+  z-scores per cell and their floors, the tolerance for values equal to the climatology, the Gamma score of precipitation
+  (and its bug: scores of 1e6 where the std rests on one wet day), the night rule of `ssrd`, the statistics repository.
+- Between this PR and the next the inputs of the model are not normalized.

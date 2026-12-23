@@ -25,7 +25,7 @@ Options override environment defaults; relative host paths use PROJECT_DIR.
   --help               Show help without checking dependencies
 
 DATA_ROOT defaults to PROJECT_DIR/data.
-Required readable SquashFS files or directories: DATASET (standardized anomalies, moby-dick standardize),
+Required readable SquashFS files or directories: DATASET (moby-dick make-training-store),
 TENDENCY_STD.
 Required paths: GEOMETRY_DIR (graph stores; the grid mask is in them).
 Bind paths cannot contain ':' or ',' (Apptainer separators).

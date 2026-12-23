@@ -27,85 +27,54 @@ from mobydick.data.config import (
   DownloadConfig,
   GrainDatasetConfig,
   MaskConfig,
-  StandardizeConfig,
   TendencyStdConfig,
   ToaConfig,
+  TrainingStoreConfig,
 )
 
 CONFIG_DIR = pathlib.Path(__file__).parents[1] / "configs" / "data"
 
 
 def test_defaults():
-  """Defaults: every variable, shards of 256 and 8 timesteps, Blosc lz4 level 1 with byte shuffle, no encodings
-  besides the z-scores and no TOA radiation (whose settings default to the reference daily sum as the scale)."""
-  configs = StandardizeConfig()
-  assert configs.variables is None and configs.unnormalized == []
-  assert configs.hurdle == {} and configs.zero_below_climatology == {} and configs.toa is None
-  assert (configs.probability_group, configs.wet_day_probability) == ("probability", "wet_day")
+  """Defaults: anomalies of every variable, shards of 256 and 8 timesteps, Blosc lz4 level 1 with byte shuffle, no
+  masks and no TOA radiation (whose settings default to the reference daily sum as the scale)."""
+  configs = TrainingStoreConfig()
+  assert configs.anomalies is None and configs.unnormalized == [] and configs.masks == {} and configs.toa is None
   assert ToaConfig().name == "toa_incident_solar_radiation" and ToaConfig().scale == 1361.0 * 86400.0
   assert (configs.time_shard, configs.depth_time_shard) == (256, 8)
   assert (configs.compressor.cname, configs.compressor.clevel, configs.compressor.shuffle) == ("lz4", 1, "shuffle")
 
 
 @pytest.mark.parametrize(
-  "settings",
-  [
-    {"zarr_format": 3},
-    {"subchunk_order": "lexicographic"},
-    {"static_variables": ["z"]},
-    {"time_shard": 0},
-    {"io_threads": -1},
-    {"compressor": {"cname": "gzip"}},
-    {"compressor": {"clevel": 10}},
-    {"storage_options": {"anon": True}},
-    {"reference_period": ["1993-01-01", "2023-12-31"]},
-    {"hurdle": {"tp": 0.0}},
-    {"toa": {"scale": 0}},
-    {"toa": {"integration_period": "1h"}},
-  ],
-)
-def test_invalid_settings(settings):
-  """Out-of-range or unknown settings are rejected, those of the removed Zarr v2 and colexicographic layouts, of
-  static_variables and of the cap outside the reference period included."""
-  with pytest.raises(pydantic.ValidationError):
-    StandardizeConfig.model_validate(settings)
-
-
-def test_shipped_config_is_valid():
-  """The shipped store config (one layout) validates: the ocean variables masked by the sea fraction, no sea ice,
-  the geometry written as it is."""
-  configs = read_configs(CONFIG_DIR / "standardize.toml", schema=StandardizeConfig)
-  assert configs.variables is not None
-  assert not {"siconc", "sivol", "usic", "vsic"} & set(configs.variables)
-  assert configs.masks == {"seafrac": ["thetao", "so", "uo", "vo", "zos", "deptho"]}
-  assert configs.unnormalized == ["seafrac", "areacello", "volcello"]
-  assert configs.equal_tolerance == 4.0
-  assert configs.hurdle == {"tp": 0.001} and configs.zero_below_climatology == {"ssrd": 1.0e4}
-  assert configs.toa == ToaConfig()
-
-
-@pytest.mark.parametrize(
   ("settings", "message"),
   [
+    ({"zarr_format": 3}, "Extra inputs"),
+    ({"hurdle": {"tp": 0.001}}, "Extra inputs"),
+    ({"time_shard": 0}, "greater than 0"),
+    ({"compressor": {"cname": "gzip"}}, "zstd"),
+    ({"compressor": {"clevel": 10}}, "less than or equal to 9"),
+    ({"toa": {"scale": 0}}, "greater than 0"),
     ({"masks": {"a_mask": ["x"], "b_mask": ["x"]}}, "more than one mask"),
     ({"masks": {"a_mask": ["b_mask"], "b_mask": ["x"]}}, "cannot mask each other"),
-    ({"period": ["2023-12-31", "1993-01-01"]}, "start before it ends"),
-    ({"equal_tolerance": 0}, "greater than 0"),
-    ({"variables": ["zos"], "masks": {"seafrac": ["zos"]}}, "among the variables"),
-    ({"variables": ["zos", "seafrac"], "masks": {"seafrac": ["zos", "thetao"]}}, "among the variables"),
-    ({"variables": ["zos"], "unnormalized": ["areacello"]}, "among the variables"),
-    ({"variables": ["zos"], "hurdle": {"tp": 0.001}}, "among the variables"),
-    ({"variables": ["zos"], "zero_below_climatology": {"ssrd": 1.0e4}}, "among the variables"),
-    ({"hurdle": {"tp": 0.001, "cp": 0.001}}, "at most one"),
-    ({"hurdle": {"tp": 0.001}, "zero_below_climatology": {"tp": 1.0}}, "neither unnormalized"),
-    ({"hurdle": {"lsm": 0.5}, "unnormalized": ["lsm"]}, "neither unnormalized"),
   ],
 )
-def test_invalid_mask_and_tolerance_settings(settings, message):
-  """Overlapping masks, an inverted period, a zero tolerance, variables of the masks or encodings left out of `variables`, more than one
-  hurdle variable (there is one wet-day probability) and a hurdle variable with another rule are rejected."""
+def test_invalid_settings(settings, message):
+  """Unknown settings (those of the former standardization included), values out of range and overlapping masks are
+  rejected."""
   with pytest.raises(pydantic.ValidationError, match=message):
-    StandardizeConfig.model_validate(settings)
+    TrainingStoreConfig.model_validate(settings)
+
+
+def test_shipped_training_store_config_is_valid():
+  """The shipped training store has anomalies of every variable of the local copy that varies in time, which the shipped
+  climatology fits, with the ocean variables masked by the sea fraction and the geometry written as it is."""
+  configs = read_configs(CONFIG_DIR / "training_store.toml", schema=TrainingStoreConfig)
+  variables = read_configs(CONFIG_DIR / "dataset.toml", schema=DownloadConfig).variables
+  static = {"deptho", "seafrac", "z", "lsm", "areacello", "volcello"}
+  assert variables is not None and set(configs.anomalies or []) == set(variables) - static
+  assert configs.masks == {"seafrac": ["thetao", "so", "uo", "vo", "zos", "deptho"]}
+  assert configs.unnormalized == ["seafrac", "areacello", "volcello"]
+  assert configs.toa == ToaConfig()
 
 
 def test_invalid_toml_is_a_click_error(tmp_path):
@@ -113,7 +82,7 @@ def test_invalid_toml_is_a_click_error(tmp_path):
   path = tmp_path / "invalid.toml"
   path.write_text("time_shard = 0\n")
   with pytest.raises(click.ClickException, match="time_shard"):
-    read_configs(path, schema=StandardizeConfig)
+    read_configs(path, schema=TrainingStoreConfig)
 
 
 def test_download_settings():
@@ -127,10 +96,10 @@ def test_download_settings():
 
 
 def test_shipped_download_config_is_valid():
-  """The shipped local copy has the variables of the standardized store, no sea ice, over the whole record."""
+  """The shipped local copy covers the whole record and has no sea ice, which no model uses."""
   configs = read_configs(CONFIG_DIR / "dataset.toml", schema=DownloadConfig)
-  standardized = read_configs(CONFIG_DIR / "standardize.toml", schema=StandardizeConfig)
-  assert configs.variables == standardized.variables and configs.period is None
+  assert configs.period is None and configs.variables is not None
+  assert not {"siconc", "sivol", "usic", "vsic"} & set(configs.variables)
 
 
 def test_shipped_climatology_config_is_valid():

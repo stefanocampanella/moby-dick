@@ -12,10 +12,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the windows of the standardized anomaly store (mobydick.data.source.StandardizedAnomalySource).
+"""Tests of the windows of the training store (mobydick.data.source.TrainingStoreSource).
 
-The synthetic store is written by moby-dick standardize from the inputs of conftest.py; `reference` holds the same
-standardized anomalies computed directly.
+The synthetic store is written by moby-dick make-training-store from the inputs of conftest.py; `reference` holds the same
+values computed directly.
 """
 
 import pickle
@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from mobydick.data.source import StandardizedAnomalySource, get_tensorstore_context, select_levels
+from mobydick.data.source import TrainingStoreSource, get_tensorstore_context, select_levels
 
 # Zero-based depth positions in a non-sorted order, to check that the order is kept.
 LEVELS = [2, 0]
@@ -39,8 +39,8 @@ def _expected_window(reference: xr.Dataset, start: int, size: int) -> xr.Dataset
 
 
 @pytest.fixture
-def source(standardized_path) -> StandardizedAnomalySource:
-  return StandardizedAnomalySource(standardized_path, levels=LEVELS, window_size=3, io_threads=2)
+def source(training_store_path) -> TrainingStoreSource:
+  return TrainingStoreSource(training_store_path, levels=LEVELS, window_size=3, io_threads=2)
 
 
 def test_tensorstore_context():
@@ -70,25 +70,27 @@ def test_window_matches_the_reference(source, reference, start):
   for name, values in expected.data_vars.items():
     assert window[name].dtype == np.float32, name
     assert window[name].dims == values.dims, name
-    np.testing.assert_allclose(window[name].values, values.values, rtol=1e-6, atol=1e-6, err_msg=name)
+    np.testing.assert_allclose(
+      window[name].values, values.values, atol=2e-6 * max(1.0, float(abs(values).max())), err_msg=name
+    )
   for coord in ("time", "datetime", "level", "depth", "lat", "lon"):
     np.testing.assert_array_equal(window[coord].values, expected[coord].values, err_msg=coord)
   assert window["time"].values[0] == np.timedelta64(0, "ns")
 
 
-def test_length_and_end_date(standardized_path, reference):
+def test_length_and_end_date(training_store_path, reference):
   """One window per start day; end_date (the training split) is the last day of the last window."""
   num_days = reference.sizes["time"]
-  assert len(StandardizedAnomalySource(standardized_path, levels=LEVELS, window_size=3)) == num_days - 2
-  source = StandardizedAnomalySource(standardized_path, levels=LEVELS, window_size=3, end_date="2020-03-01")
+  assert len(TrainingStoreSource(training_store_path, levels=LEVELS, window_size=3)) == num_days - 2
+  source = TrainingStoreSource(training_store_path, levels=LEVELS, window_size=3, end_date="2020-03-01")
   assert len(source) == (np.datetime64("2020-03-01") - np.datetime64("2020-02-20")).astype(int) + 1 - 2
   assert source[len(source) - 1]["datetime"].values[0, -1] == np.datetime64("2020-03-01")
 
 
-def test_invalid_window_size(standardized_path, reference):
+def test_invalid_window_size(training_store_path, reference):
   """A window longer than the store is rejected."""
   with pytest.raises(ValueError, match="window_size"):
-    StandardizedAnomalySource(standardized_path, levels=LEVELS, window_size=reference.sizes["time"] + 1)
+    TrainingStoreSource(training_store_path, levels=LEVELS, window_size=reference.sizes["time"] + 1)
 
 
 def test_pickled_source_reopens_the_store(source):

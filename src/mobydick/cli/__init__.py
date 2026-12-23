@@ -38,7 +38,7 @@ COMMANDS = {
   "make-icosahedral-mesh": ("mobydick.graphs.commands", "make_icosahedral_mesh", None),
   # gmsh and seamsh (GPL) only in the `mesh` extra: see mobydick.meshing.
   "make-ocean-mesh": ("mobydick.meshing.commands", "make_ocean_mesh", "mesh"),
-  "standardize": ("mobydick.data.commands", "standardize", None),
+  "make-training-store": ("mobydick.data.commands", "make_training_store", None),
   "train": ("mobydick.training.commands", "train", None),
 }
 
