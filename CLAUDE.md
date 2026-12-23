@@ -718,7 +718,7 @@ their extra keys) that imports only other `config.py`, every package with comman
 commands). Rules, checked by `tests/test_dependencies.py`: `geometry`, `graphs`, `graph_statistics` and `meshing`
 load no JAX; `data` imports no model, graph or training code (its functions take their settings sections); `graphs`
 no `data`; only `meshing` (not its `config`) imports gmsh and seamsh; `mobydick.cli`, `mobydick.meshing.config` and
-`mobydick.graphs.graph_store` load no JAX, Grain or Orbax. The notebooks still import the old module paths
+`mobydick.graphs.graph_store` load no JAX, Grain or Orbax. The mesh notebooks still import the old module paths
 (`mobydick.mesh_graph`, `dataloader_utils`, …) until their own refactoring.
 
 **Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the best configuration:
@@ -1187,7 +1187,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     in `assets/poster.svg` are their owners' trademarks.
   - Every file that takes comments starts (after a shebang) with `SPDX-FileCopyrightText: YEAR Stefano Campanella`
     (year the file was added) and `SPDX-License-Identifier: Apache-2.0`; Python files add the Apache license text.
-  - Files without such a header (Markdown, HTML, CSV, notebooks, images, lock files, the container template) are
+  - Files without such a header (Markdown, HTML, CSV, images, lock files, the container template) are
     covered by `REUSE.toml`: add a pattern there for new kinds of files.
   - Files with code from GraphCast also keep `SPDX-FileCopyrightText: 2023 DeepMind Technologies Limited` and a
     sentence saying they were modified (Apache §4(b)), and are listed in `NOTICE` (§4(d)): update it when code from

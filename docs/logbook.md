@@ -2464,3 +2464,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 
 - **Change** (PR K, `feature/asinh-inputs`, on PR J): `[normalization] asinh`, a list of inputs and forcings compressed by
   asinh after the normalization, none by default; e.g. `--set 'normalization.asinh=["so"]'` for an ablation.
+
+## 2026-12-23: notebooks in jupytext (PR L)
+
+- **Change** (PR L, `chore/jupytext`, on PR K): the four notebooks on the meshes become jupytext files (`.py`, percent
+  format, no outputs), format only: they still import modules that have moved. Deleted, in the git history:
+  `graphcast_demo`, `forward`, `grads` and `dataset_preparation`, which no longer ran. Dependency group `notebooks`.

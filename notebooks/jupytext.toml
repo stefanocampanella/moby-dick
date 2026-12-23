@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# Notebooks are Python files in jupytext's percent format, without a paired .ipynb.
+formats = "py:percent"

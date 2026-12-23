@@ -18,6 +18,8 @@ data
 # The data subpackage and its settings, not data.
 !src/mobydick/data
 !configs/data
+# Executed notebooks: only the jupytext files are committed.
+*.ipynb
 notebooks/data
 notebooks/outputs
 scratch
