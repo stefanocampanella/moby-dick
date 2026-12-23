@@ -12,6 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import json
 import logging
 import pathlib
 import typing
@@ -32,7 +33,7 @@ from mobydick.data.pipeline import (
   DatasetStream,
   InputsTargetsForcingsIterator,
 )
-from mobydick.training.config import CheckpointConfig
+from mobydick.training.config import CheckpointConfig, TrainingConfig
 from mobydick.training.predictor import Params
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,30 @@ def get_checkpoint_manager(
     enable_async_checkpointing=checkpoints.enable_async_checkpointing,
   )
   return ocp.CheckpointManager(ckpt_path, options=ckpt_mngr_options, logger=OrbaxLogger())
+
+
+SETTINGS_FILE = "settings.json"
+
+
+def _differences(old: typing.Any, new: typing.Any, key: str = "") -> list[str]:
+  """The settings that differ between two trees of dictionaries, as `key: old -> new`."""
+  if isinstance(old, dict) and isinstance(new, dict):
+    names = [*old, *(name for name in new if name not in old)]
+    return [line for name in names for line in _differences(old.get(name), new.get(name), f"{key}.{name}".strip("."))]
+  return [] if old == new else [f"{key}: {old!r} -> {new!r}"]
+
+
+def record_settings(ckpt_path: pathlib.Path, configs: TrainingConfig) -> None:
+  """Write the settings, `--set` ones included, beside the checkpoints, and warn of those that changed since the run
+  being continued: one started with `--set` has to be continued with the same options."""
+  if jax.process_index() != 0:
+    return
+  path = ckpt_path / SETTINGS_FILE
+  settings = configs.model_dump(mode="json")
+  if path.exists():
+    for difference in _differences(json.loads(path.read_text()), settings):
+      logger.warning(f"Continuing with other settings than the run before: {difference}")
+  path.write_text(json.dumps(settings, indent=2) + "\n")
 
 
 GRAIN_NUM_WORKERS_ITEM = "grain_num_workers"

@@ -87,7 +87,7 @@
                 + max($num_workers, 1) * $num_threads * 10.0, 1)
             </parameter>
 
-            <!-- The standardized anomaly store (moby-dick download; zarr v3 sharded 8 time x all depths, chunks in
+            <!-- The standardized anomaly store (moby-dick standardize; zarr v3 sharded 8 time x all depths, chunks in
                  lexicographic order) and its SquashFS image, both on fscratch, so that only the format differs. -->
             <parameter name="anomalies_dir">/e/fscratch/e-dev-2026d09-119/graphcast/data/anomalies_v2</parameter>
             <parameter name="dataset_path" mode="python">{"squashfs_v3_lexi": "$anomalies_dir/squashfs/zarr_v3_lexi.sqsh",

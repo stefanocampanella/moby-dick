@@ -2,15 +2,15 @@
 # SPDX-FileCopyrightText: 2026 Stefano Campanella
 # SPDX-License-Identifier: Apache-2.0
 #
-# The launchers in clusters/jupiter/slurm: how train.slurm and download.slurm source the site environment and
+# The launchers in clusters/jupiter/slurm: how train.slurm and data.slurm source the site environment and
 # hand their arguments to the portable scripts, and the configs and jobs mesh_study.sh makes from the real demo
 # config. Slurm, the module system and the scripts they start are stand-ins. The launchers run with bash, as sbatch
-# runs them (download.slurm is not executable).
+# runs them (data.slurm is not executable).
 
 setup() {
     load common
     common_setup
-    copy_into_project clusters/jupiter/slurm/train.slurm clusters/jupiter/slurm/download.slurm \
+    copy_into_project clusters/jupiter/slurm/train.slurm clusters/jupiter/slurm/data.slurm \
         clusters/jupiter/slurm/mesh_study.sh configs/training/demo_5000.toml
     # A site environment like clusters/jupiter/.env, with this test's paths.
     ENV_FILE="${PROJECT}/clusters/jupiter/.env"
@@ -26,7 +26,7 @@ EOF
     stub srun 'echo "DATASET=${DATASET} SRUN_CPUS_PER_TASK=${SRUN_CPUS_PER_TASK}" >> "${CALLS}"'
     stub sbatch
     stub_at "${PROJECT}/scripts/train.sh"
-    stub_at "${PROJECT}/scripts/download.sh"
+    stub_at "${PROJECT}/scripts/data.sh"
 }
 
 # --- train.slurm --------------------------------------------------------------------------------------------------
@@ -119,33 +119,33 @@ EOF
     assert_output --partial 'missing value for --env-file'
 }
 
-# --- download.slurm -----------------------------------------------------------------------------------------------
+# --- data.slurm ---------------------------------------------------------------------------------------------------
 
-@test "download.slurm sources the site environment and runs download.sh with its arguments" {
+@test "data.slurm sources the site environment and runs data.sh with its arguments" {
     export SLURM_SUBMIT_DIR="${PROJECT}"
-    stub_at "${PROJECT}/scripts/download.sh" 'echo "PYTHONPATH=${APPTAINERENV_PYTHONPATH}" >> "${CALLS}"'
-    run bash "${PROJECT}/clusters/jupiter/slurm/download.slurm" --mask dataset mask --config configs/download/mask.toml
+    stub_at "${PROJECT}/scripts/data.sh" 'echo "PYTHONPATH=${APPTAINERENV_PYTHONPATH}" >> "${CALLS}"'
+    run bash "${PROJECT}/clusters/jupiter/slurm/data.slurm" compute-mask dataset mask --config configs/data/mask.toml
     assert_success
     run calls
-    assert_line --index 0 'download.sh --mask dataset mask --config configs/download/mask.toml'
+    assert_line --index 0 'data.sh compute-mask dataset mask --config configs/data/mask.toml'
     assert_line --index 1 'PYTHONPATH=/site/src'
 }
 
-@test "download.slurm takes another environment file with --env-file" {
+@test "data.slurm takes another environment file with --env-file" {
     export SLURM_SUBMIT_DIR="${PROJECT}"
     local other="${BATS_TEST_TMPDIR}/other.env"
     echo 'APPTAINERENV_PYTHONPATH=/worktree/src' > "${other}"
-    stub_at "${PROJECT}/scripts/download.sh" 'echo "PYTHONPATH=${APPTAINERENV_PYTHONPATH}" >> "${CALLS}"'
-    run bash "${PROJECT}/clusters/jupiter/slurm/download.slurm" --env-file "${other}" a b c d
+    stub_at "${PROJECT}/scripts/data.sh" 'echo "PYTHONPATH=${APPTAINERENV_PYTHONPATH}" >> "${CALLS}"'
+    run bash "${PROJECT}/clusters/jupiter/slurm/data.slurm" --env-file "${other}" a b c d
     assert_success
     run calls
-    assert_line --index 0 'download.sh a b c d'
+    assert_line --index 0 'data.sh a b c d'
     assert_line --index 1 'PYTHONPATH=/worktree/src'
 }
 
-@test "download.slurm fails outside the project directory" {
+@test "data.slurm fails outside the project directory" {
     export SLURM_SUBMIT_DIR="${BATS_TEST_TMPDIR}"
-    run bash "${PROJECT}/clusters/jupiter/slurm/download.slurm" a b c d
+    run bash "${PROJECT}/clusters/jupiter/slurm/data.slurm" a b c d
     assert_failure 1
     assert_output --partial 'submit from the project directory'
 }

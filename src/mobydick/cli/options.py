@@ -26,6 +26,14 @@ LOG_LEVEL_OPTION = click.option(
   help="Logging level.",
 )
 
+SET_OPTION = click.option(
+  "--set",
+  "overrides",
+  metavar="KEY=VALUE",
+  multiple=True,
+  help="Override a setting of the TOML file (repeatable): a dotted key and a TOML value, e.g. model.gnn_msg_steps=8.",
+)
+
 
 def configure_logging(log_level: str) -> None:
   """Configure the root logger of a command: one format for all commands."""

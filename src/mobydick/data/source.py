@@ -38,6 +38,19 @@ def get_tensorstore_context(io_threads: int, aws_credentials: dict | None = None
   return tensorstore.Context(resources)
 
 
+def open_store(path: str, io_threads: int) -> xr.Dataset:
+  """Open a local Zarr store written by a moby-dick command lazily with TensorStore, keeping its depth dimension.
+
+  Values are undecoded (missing ones are NaN); the `_FillValue` xarray adds to floats is dropped from the attributes, as
+  it would become the fill value of what is computed from them (e.g. `True` in a boolean mask, read as missing).
+  """
+  context = get_tensorstore_context(io_threads)
+  dataset = xarray_tensorstore.open_zarr(path, context=context, mask_and_scale=False, consolidated=True)
+  for variable in dataset.variables.values():
+    variable.attrs.pop("_FillValue", None)
+  return dataset
+
+
 def select_levels(dataset: xr.Dataset, levels: LevelSelection) -> xr.Dataset:
   """Label the original depth positions as the `level` dimension, then select them in the given order."""
   dataset = dataset.assign_coords(level=("depth", range(dataset.sizes["depth"])))
@@ -55,13 +68,11 @@ def open_standardized_anomalies(
   io_threads: int = 16,
   start_date: str | None = None,
 ) -> xr.Dataset:
-  """Open a standardized anomaly store (written by moby-dick download) lazily, with TensorStore.
+  """Open a standardized anomaly store (written by moby-dick standardize) lazily, with TensorStore.
 
   Only the selected levels and the timesteps from start_date to end_date (both included) are kept.
   """
-  context = get_tensorstore_context(io_threads)
-  dataset = xarray_tensorstore.open_zarr(path, context=context, mask_and_scale=False, consolidated=True)
-  return select_levels(dataset, levels).sel(time=slice(start_date, end_date))
+  return select_levels(open_store(path, io_threads), levels).sel(time=slice(start_date, end_date))
 
 
 class StandardizedAnomalySource(grain.RandomAccessDataSource):

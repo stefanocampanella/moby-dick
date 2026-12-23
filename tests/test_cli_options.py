@@ -14,9 +14,12 @@
 # limitations under the License.
 """Tests of the options shared by the commands (mobydick.cli.options)."""
 
+import importlib
 import logging
 
-from mobydick.cli import options
+import pytest
+
+from mobydick.cli import COMMANDS, options
 
 
 def test_configure_logging():
@@ -31,3 +34,13 @@ def test_configure_logging():
   finally:
     root.handlers[:] = handlers
     root.setLevel(level)
+
+
+@pytest.mark.parametrize("name", sorted(COMMANDS))
+def test_every_command_takes_overrides(name):
+  """Every command that reads settings accepts --set, so that an ablation needs no copy of a settings file."""
+  module, attribute, extra = COMMANDS[name]
+  if extra is not None:
+    pytest.importorskip("gmsh", exc_type=ImportError)
+  command = getattr(importlib.import_module(module), attribute)
+  assert "overrides" in {parameter.name for parameter in command.params}

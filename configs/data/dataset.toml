@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# Local copy of the dataset (moby-dick download), as published, in Zarr v3: one chunk per timestep and depth level, in
+# shards of 8 (with depth) or 256 timesteps; the chunks of each shard are ordered by time, then depth.
+time_shard = 256
+depth_time_shard = 8
+# Dask threads hold one shard of one variable each (1.6 GB for a 3D variable at 0.25 degrees).
+num_workers = 16
+io_threads = 64
+
+# Variables copied: the ocean state, the atmospheric forcings and the static fields. Sea ice is not used.
+variables = [
+    "zos", "thetao", "so", "uo", "vo",
+    "10u", "10v", "2d", "2t", "mslp", "ssrd", "strd", "tp",
+    "deptho", "seafrac", "z", "lsm", "areacello", "volcello",
+]

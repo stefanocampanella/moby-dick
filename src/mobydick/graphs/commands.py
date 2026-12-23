@@ -47,11 +47,13 @@ logger = logging.getLogger(__name__)
   default=False,
   is_flag=True,
 )
+@options.SET_OPTION
 @options.LOG_LEVEL_OPTION
 def make_icosahedral_mesh(
   config_path: pathlib.Path,
   output_path: pathlib.Path,
   overwrite: bool = False,
+  overrides: tuple[str, ...] = (),
   log_level: str = "info",
 ):
   """Write the icosahedral multi-mesh of CONFIG_PATH (experimental), on the WGS84 ellipsoid, with the grid of its mask
@@ -61,7 +63,7 @@ def make_icosahedral_mesh(
   edge of the finest mesh); the store can be used as the graphs of a training configuration.
   """
   options.configure_logging(log_level)
-  configs = read_configs(config_path, schema=IcosahedralMeshConfig)
+  configs = read_configs(config_path, schema=IcosahedralMeshConfig, overrides=overrides)
   try:
     check_output(output_path, overwrite)
   except FileExistsError as error:

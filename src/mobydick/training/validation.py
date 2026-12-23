@@ -16,7 +16,7 @@
 import numpy as np
 import xarray as xr
 
-from mobydick.data.download import climatology_index
+from mobydick.data.calendar import climatology_index
 
 
 def get_climatology_ref(climatology: xr.Dataset, targets_sample: xr.Dataset, time_dim: str = "time") -> xr.Dataset:

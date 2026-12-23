@@ -2388,3 +2388,48 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   shifted at every depth, more with depth (|z| > 3 for 1–9 % of the values against 0.3–0.6 % in January 2020, max |z|
   82 for `so`). Numbers in CLAUDE.md; caps or a trend correction to decide on the whole record.
 
+## 2026-12-18: when and where z shifts after 2023
+
+- **Request:** more extensive tests of when and where the shift happens; then detrending, and other normalizations.
+- **Experiment** (bjoe, the whole 1° record, every day and level of `thetao`, `so`, `uo`, `vo`, `zos`, `2t`): the shift comes
+  from trends, not from a jump of the data in 2024. The steps of z each 1 January come from the climatology: that of a
+  trending series drops by one year of trend from 31 December to 1 January.
+- **Experiment:** deep `thetao` (below 2,000 m) changes slope between December 2004 and mid 2006, when GLORYS12 starts to
+  assimilate Argo and shortens its bias-correction window (Lellouche et al., 2021). Extremes up to 2e11 in z come from
+  a few near-constant `so` cells.
+- **Experiment:** four schemes, fitted up to 2013, 2018 or 2023 and applied to the following years: per-cell z-scores and
+  anomalies scaled per level (as GraphCast), each with and without a linear trend removed. Removing the trend cuts the
+  shift (`zos`, 2024–2026: mean +1.00 → +0.23 as z, +0.75 → +0.14 per level); the scale per level removes the extremes of
+  degenerate cells (`so`: 2e11 → 228).
+
+## 2026-12-19: precipitation encodings
+
+- **Experiment** (1°, the same protocol): the log of the amount on wet days, minus its climatology, scaled per level, does
+  not shift after 2023 and stays within 6 std; the Gamma score of PR #32 reaches 32, and 2.8e6 with the published
+  statistics, where the std of a cell rests on a single wet day.
+
+## 2026-12-20: harmonic climatology with a trend
+
+- **Experiment** (1°, `trend/fit.py`): a least-squares fit per cell of a constant, a linear trend and K annual harmonics.
+  Cross-validated by withheld years, K = 2–6 are within 1 % of each other; the published climatology, without a trend, is
+  5–28 % worse for `zos`, `thetao` and `so`. With a period ending on 30 June 2019 its anomalies jump on 1 July by
+  0.24–0.31 years of trend, those of the fit do not.
+- **Experiment:** a trend from 1993 extrapolates best above 2,000 m, one from 2005 below; for `uo` and `vo` none is best.
+  Uncorrected trend errors are 5–30 times too small.
+
+## 2026-12-23: the normalization redesign, local copy of the dataset (PR G)
+
+- **Request:** move the climatologies out of arco-make and ARCO-OCEAN into moby-dick; copy ARCO-OCEAN into a local Zarr v3
+  store and compute masks and statistics from it; detrended anomalies normalized per variable and level, log anomalies for
+  precipitation, optional asinh; everything an ablation needs in settings and arguments; jupytext notebooks; an experiment
+  of anomalies against raw fields; stacked PRs.
+- **Experiment** (1°): the level mean of the anomalies is at most 4e-6 of the level std; no sea area has a cell std below
+  2^-8 of the level std. At 0.25° deep `so` moves in steps of 1.7e-4 psu (the packing of the source): at 4,400 m 74 % of
+  its daily changes are 0, which speaks against a tendency scale per cell.
+- **Experiment** (1°): raw fields under the same scaling: the daily change of `so` is below bfloat16's step (2^-7 of the
+  level std) on 17 of 49 levels, so an experiment on them needs a float32 control.
+- **Decisions:** the fit over the training years (1993-01-01 to 2019-06-30), K = 4, a trend for every variable but `uo` and
+  `vo`, #30–#35 merged as they are, the superseded parts removed in this stack.
+- **Change** (PR G, `feature/local-copy`, on #35): `moby-dick download` writes the local copy; `compute-mask` reads it;
+  the standardization becomes `moby-dick standardize` until a later PR replaces it; `--set KEY=VALUE` in every command;
+  settings in `configs/data`; `scripts/data.sh COMMAND` and `data.slurm` replace `download.sh` and `download.slurm`.

@@ -39,7 +39,7 @@ if "--xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", "
   os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " --xla_force_host_platform_device_count=4").strip()
 
 DEPTH, LAT, LON = 3, 4, 5
-# Download settings matching the synthetic inputs (as configs/download/zarr_v3_lexi.toml does for the real ones): every
+# Download settings matching the synthetic inputs (as configs/data/standardize.toml does for the real ones): every
 # variable but the unused siconc, the sea fraction as the mask, the geometry written as it is, precipitation as a hurdle
 # at 1 mm, shortwave radiation 0 at night, and the TOA incident solar radiation.
 VARIABLES = ["thetao", "zos", "tp", "ssrd", "deptho", "seafrac", "lsm", "areacello", "volcello"]
@@ -347,29 +347,42 @@ def reference(inputs) -> xr.Dataset:
 
 @pytest.fixture(scope="session")
 def standardized_path(input_paths, tmp_path_factory) -> str:
-  """The inputs standardized by moby-dick download."""
+  """The inputs standardized by moby-dick standardize."""
   from click.testing import CliRunner
 
-  from mobydick.data.commands import download
+  from mobydick.data.commands import standardize
 
   root = tmp_path_factory.mktemp("standardized")
   config = root / "download.toml"
   config.write_text(to_toml(DOWNLOAD_SETTINGS))
   path = root / "standardized.zarr"
-  result = CliRunner().invoke(download, [*input_paths, str(path), "--config", str(config), "--log-level", "warning"])
+  result = CliRunner().invoke(standardize, [*input_paths, str(path), "--config", str(config), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   return str(path)
 
 
 @pytest.fixture(scope="session")
-def mask_path(input_paths, tmp_path_factory) -> str:
-  """The surface mask of the inputs written by moby-dick download-mask."""
+def local_copy_path(input_paths, tmp_path_factory) -> str:
+  """The local copy of the dataset written by moby-dick download."""
   from click.testing import CliRunner
 
-  from mobydick.data.commands import download_mask
+  from mobydick.data.commands import download
+
+  path = tmp_path_factory.mktemp("copy") / "dataset.zarr"
+  result = CliRunner().invoke(download, [input_paths[0], str(path), "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  return str(path)
+
+
+@pytest.fixture(scope="session")
+def mask_path(local_copy_path, tmp_path_factory) -> str:
+  """The surface mask of the local copy written by moby-dick compute-mask."""
+  from click.testing import CliRunner
+
+  from mobydick.data.commands import compute_mask
 
   path = tmp_path_factory.mktemp("mask") / "mask"
-  result = CliRunner().invoke(download_mask, [input_paths[0], str(path), "--log-level", "warning"])
+  result = CliRunner().invoke(compute_mask, [local_copy_path, str(path), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   return str(path)
 

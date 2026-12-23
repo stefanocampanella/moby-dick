@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The data: the standardized anomaly stores and their statistics, written once (`download`, `moby-dick
-download`, `download-mask`, `compute-tendency-std`), and the training samples read from them (`source`, `stores`,
+download`, `compute-mask`, `standardize`, `compute-tendency-std`), and the training samples read from them (`source`, `stores`,
 `pipeline` with Grain, `grain_runtime`, `windows`, `solar_radiation`); settings in `config`, commands in `commands`.
 
 No model or training code: it may import `mobydick.config`, `mobydick.task`, `mobydick.geometry` and

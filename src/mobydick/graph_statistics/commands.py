@@ -30,9 +30,11 @@ from mobydick.graphs.graph_store import read_graph_store
 logger = logging.getLogger(__name__)
 
 
-def read_settings(config_path: pathlib.Path, regions_path: pathlib.Path) -> tuple[GraphStatisticsConfig, RegionsConfig]:
-  """The settings and the regions, checking that every basin connection names regions of the regions file."""
-  config = read_configs(config_path, schema=GraphStatisticsConfig)
+def read_settings(
+  config_path: pathlib.Path, regions_path: pathlib.Path, overrides: tuple[str, ...] = ()
+) -> tuple[GraphStatisticsConfig, RegionsConfig]:
+  """The settings (with the `--set` overrides) and the regions, checking that every basin connection names regions of the regions file."""
+  config = read_configs(config_path, schema=GraphStatisticsConfig, overrides=overrides)
   regions = read_configs(regions_path, schema=RegionsConfig)
   if missing := undefined_regions(config, regions):
     raise click.ClickException(f"Basin connections of {config_path} refer to regions not in {regions_path}: {missing}")
@@ -51,12 +53,14 @@ def read_settings(config_path: pathlib.Path, regions_path: pathlib.Path) -> tupl
 @click.option(
   "--overwrite/--no-overwrite", default=False, help="Whether to overwrite an existing JSON file", is_flag=True
 )
+@options.SET_OPTION
 @options.LOG_LEVEL_OPTION
 def graph_statistics_command(
   config_path: pathlib.Path,
   regions_path: pathlib.Path,
   json_path: pathlib.Path | None = None,
   overwrite: bool = False,
+  overrides: tuple[str, ...] = (),
   log_level: str = "info",
 ):
   """Statistics of the graphs of the model described by CONFIG_PATH: its graph store (written by moby-dick
@@ -64,7 +68,7 @@ def graph_statistics_command(
   the settings of the statistics. REGIONS_PATH holds the ocean regions that the basin connections of CONFIG_PATH name.
   Prints summary tables, and with --json writes their values, with descriptions, to a JSON file."""
   options.configure_logging(log_level)
-  config, regions_config = read_settings(config_path, regions_path)
+  config, regions_config = read_settings(config_path, regions_path, overrides)
   if json_path is not None and json_path.exists() and not overwrite:
     raise click.ClickException(f"{json_path} exists: pass --overwrite to replace it")
   logger.info(f"Using settings: {config!r}")
