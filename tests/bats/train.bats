@@ -64,6 +64,14 @@ ${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/da
     assert_output --partial ' --overwrite --continue -- '
 }
 
+@test "--set reaches moby-dick train, each value as one argument" {
+    require_gnu_getopt
+    train --set model.gnn_msg_steps=4 --set 'normalization.skip_names=["a", "b"]' demo model ckpt
+    assert_success
+    run calls
+    assert_output --partial "--set model.gnn_msg_steps=4 --set 'normalization.skip_names=[\"a\", \"b\"]' --no-overwrite -- "
+}
+
 @test "--bind-data-dir moves the data binds and the data directory of the settings' paths together" {
     require_gnu_getopt
     train --bind-data-dir /mnt/inputs/ demo model ckpt

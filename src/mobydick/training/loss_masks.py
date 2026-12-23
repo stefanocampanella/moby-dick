@@ -58,7 +58,7 @@ def points_outside_the_grid_mask(tendency_std: xr.Dataset, grid: Grid, target_va
 
 def get_sea_area(dataset: xr.Dataset, levels: Iterable[int]) -> xr.Dataset:
   """Sea area of each grid cell, the weight of its point in the loss within a level: `areacello × seafrac` of the
-  store (written as they are by moby-dick download), scaled to a mean of 1 over the sea surface (only ratios matter).
+  store (written as they are by moby-dick standardize), scaled to a mean of 1 over the sea surface (only ratios matter).
 
   `dataset` is the store opened with all its levels (`level` = depth positions). The result has `surface`, (lat, lon)
   at the first level, for the variables without levels, and `volume`, (level, lat, lon) at `levels`, with the layer
@@ -66,7 +66,7 @@ def get_sea_area(dataset: xr.Dataset, levels: Iterable[int]) -> xr.Dataset:
   """
   missing = [name for name in ("areacello", "seafrac", "depth_bnds") if name not in dataset.variables]
   if missing:
-    raise ValueError(f"The store has no {missing}: the loss weights need the cell geometry of moby-dick download")
+    raise ValueError(f"The store has no {missing}: the loss weights need the cell geometry of moby-dick standardize")
   levels = list(levels)
   areacello = dataset["areacello"].astype(np.float64).load()
   seafrac = dataset["seafrac"].astype(np.float64).isel(level=[0, *levels]).load()

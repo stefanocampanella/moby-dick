@@ -20,10 +20,12 @@ are. Paths
 given as command arguments (settings files, outputs) are relative to the current directory, as usual.
 """
 
+import copy
 import logging
 import os
 import pathlib
 import tomllib
+from collections.abc import Sequence
 from typing import Annotated, Any, TypeVar, overload
 
 import click
@@ -59,26 +61,62 @@ DataPath = Annotated[str, AfterValidator(_resolve_data_path)]
 `read_configs`, it holds the joined path."""
 
 
-@overload
-def read_configs[ModelT: BaseModel](path: str | pathlib.Path, schema: type[ModelT]) -> ModelT: ...
+def _parse_value(text: str) -> Any:
+  """A TOML value, or the text itself where it is none (so that names need no quotes)."""
+  try:
+    return tomllib.loads(f"value = {text}")["value"]
+  except tomllib.TOMLDecodeError:
+    return text
+
+
+def apply_overrides(configs: dict[str, Any], overrides: Sequence[str]) -> dict[str, Any]:
+  """The settings with each `key=value` applied, in order; a dotted key goes into tables (model.gnn_msg_steps=8), made if
+  missing. The settings given are not modified."""
+  configs = copy.deepcopy(configs)
+  for override in overrides:
+    key, separator, value = override.partition("=")
+    names = [name.strip() for name in key.split(".")]
+    if not separator or not all(names):
+      raise click.ClickException(f"--set {override}: expected key=value")
+    table = configs
+    for name in names[:-1]:
+      table = table.setdefault(name, {})
+      if not isinstance(table, dict):
+        raise click.ClickException(f"--set {override}: {name} is not a table")
+    table[names[-1]] = _parse_value(value.strip())
+    logger.info(f"Setting {key.strip()} = {table[names[-1]]!r}")
+  return configs
 
 
 @overload
-def read_configs(path: str | pathlib.Path, schema: None = None) -> dict[str, Any]: ...
+def read_configs[ModelT: BaseModel](
+  path: str | pathlib.Path | None, schema: type[ModelT], overrides: Sequence[str] = ()
+) -> ModelT: ...
+
+
+@overload
+def read_configs(path: str | pathlib.Path, schema: None = None, overrides: Sequence[str] = ()) -> dict[str, Any]: ...
 
 
 def read_configs[ModelT: BaseModel](
-  path: str | pathlib.Path, schema: type[ModelT] | None = None
+  path: str | pathlib.Path | None, schema: type[ModelT] | None = None, overrides: Sequence[str] = ()
 ) -> ModelT | dict[str, Any]:
-  """Read local TOML and validate it against a schema if given, its `DataPath`s joined to the data directory."""
-  logger.info(f"Reading configs from {path}")
+  """Read local TOML (None: no file, the defaults), apply the `key=value` overrides (`--set`) and validate the result
+  against a schema if given, its `DataPath`s joined to the data directory."""
   try:
-    with pathlib.Path(path).open("rb") as file:
-      configs = tomllib.load(file)
+    if path is None:
+      configs = {}
+    else:
+      logger.info(f"Reading configs from {path}")
+      with pathlib.Path(path).open("rb") as file:
+        configs = tomllib.load(file)
+    configs = apply_overrides(configs, overrides)
     if schema is None:
       return configs
     data_dir = get_data_dir()
     logger.info(f"Paths in the settings are relative to the data directory {data_dir}")
     return schema.model_validate(configs, context={"data_dir": data_dir})
   except (OSError, tomllib.TOMLDecodeError, ValidationError) as error:
-    raise click.ClickException(f"Invalid configuration in {path}:\n{error}") from error
+    source = "the settings" if path is None else path
+    given = f" with --set {' '.join(overrides)}" if overrides else ""
+    raise click.ClickException(f"Invalid configuration in {source}{given}:\n{error}") from error

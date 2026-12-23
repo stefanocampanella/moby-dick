@@ -18,7 +18,7 @@ import click
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from mobydick.config import DATA_DIR_KEY, DataPath, get_data_dir, read_configs
+from mobydick.config import DATA_DIR_KEY, DataPath, apply_overrides, get_data_dir, read_configs
 
 
 class _Schema(BaseModel):
@@ -77,3 +77,49 @@ def test_data_directory_precedence(tmp_path, monkeypatch):
     assert get_data_dir() == tmp_path / "environment"
     context.meta[DATA_DIR_KEY] = "option"
     assert get_data_dir() == tmp_path / "option"
+
+
+@pytest.mark.parametrize(
+  ("override", "expected"),
+  [
+    ("steps=8", {"steps": 8}),
+    ("name=seafrac", {"name": "seafrac"}),
+    ('name="a b"', {"name": "a b"}),
+    ("rate = 1e-3", {"rate": 1e-3}),
+    ('variables=["zos", "tp"]', {"variables": ["zos", "tp"]}),
+    ("variables=[]", {"variables": []}),
+    ("model.gnn_msg_steps=16", {"model": {"latent_size": 4, "gnn_msg_steps": 16}}),
+    ("policy.bfloat16=false", {"policy": {"bfloat16": False}}),
+    ("path=s3://bucket/a=b", {"path": "s3://bucket/a=b"}),
+  ],
+)
+def test_overrides(override, expected):
+  """--set replaces a setting with a TOML value, or with the text itself if it is none; dotted keys reach into tables
+  (keeping their other keys) and make missing ones; the settings given are not modified."""
+  settings = {"name": "a", "model": {"latent_size": 4}}
+  assert apply_overrides(settings, [override]) == {**settings, **expected}
+  assert settings == {"name": "a", "model": {"latent_size": 4}}
+
+
+def test_overrides_apply_in_order():
+  """The last of two overrides of the same key wins."""
+  assert apply_overrides({}, ["steps=1", "steps=2"]) == {"steps": 2}
+
+
+@pytest.mark.parametrize("override", ["steps", "=1", "model..x=1", "name.x=1"])
+def test_malformed_overrides_are_click_errors(override):
+  """An override without a value or a key, or into a setting that is no table, is reported with the override."""
+  with pytest.raises(click.ClickException, match="--set"):
+    apply_overrides({"name": "a"}, [override])
+
+
+def test_overrides_are_validated(tmp_path):
+  """Overrides are validated with the rest of the settings, with a file or without one: a misspelt key or a value of the
+  wrong type fails, naming the override."""
+  path = tmp_path / "config.toml"
+  path.write_text('name = "a"\n')
+  assert read_configs(path, schema=_Schema, overrides=["steps=3"]) == _Schema(name="a", steps=3)
+  assert read_configs(None, schema=_Schema, overrides=["name=b"]) == _Schema(name="b")
+  for override in ("step=3", "steps=many"):
+    with pytest.raises(click.ClickException, match=f"--set {override}"):
+      read_configs(path, schema=_Schema, overrides=[override])

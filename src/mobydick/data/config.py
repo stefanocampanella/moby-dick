@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Validated settings of the data: the downloader (moby-dick download, download-mask, compute-tendency-std) and the
-sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
+"""Validated settings of the data: the commands that prepare them (moby-dick download, compute-mask, standardize,
+compute-tendency-std) and the sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
 `mobydick.task.Task`)."""
 
 import datetime
@@ -58,6 +58,38 @@ class ToaConfig(BaseModel):
 
 
 class DownloadConfig(BaseModel):
+  """Settings of the local copy of the dataset, a Zarr v3 store of one chunk per timestep and depth level, sharded
+  along time."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  time_shard: PositiveInt = Field(default=256, description="Timesteps per shard of variables without depth")
+  depth_time_shard: PositiveInt = Field(default=8, description="Timesteps per shard of variables with depth")
+  compressor: CompressorConfig = Field(default_factory=CompressorConfig)
+  num_workers: PositiveInt = Field(default=8, description="Dask threads, each holding a few GB (one shard per array)")
+  io_threads: PositiveInt = Field(
+    default=16,
+    description="TensorStore concurrency of file I/O, S3 requests, decoding and encoding",
+  )
+  s3_region: str | None = Field(
+    default="eu-south-1",
+    description="Region of the inputs on S3, which are read anonymously (None: from the environment)",
+  )
+  period: tuple[datetime.date, datetime.date] | None = Field(
+    default=None, description="Days of the dataset to copy (inclusive). None: all of them"
+  )
+  variables: list[str] | None = Field(
+    default=None, description="Variables of the dataset to copy (with their coordinates). None: all of them"
+  )
+
+  @model_validator(mode="after")
+  def check_period(self):
+    if self.period is not None and self.period[0] > self.period[1]:
+      raise ValueError("period must start before it ends")
+    return self
+
+
+class StandardizeConfig(BaseModel):
   """Settings of the standardized store, a Zarr v3 store of one chunk per timestep and depth level, sharded along
   time."""
 
@@ -163,16 +195,14 @@ class TendencyStdConfig(BaseModel):
     return self
 
 
-class MaskDownloadConfig(BaseModel):
+class MaskConfig(BaseModel):
+  """Settings of the boolean mask of the grid."""
+
   model_config = ConfigDict(extra="forbid")
 
   name: str = Field(default="seafrac", description="Mask variable of the dataset: the mask is where it is positive")
   level: NonNegativeInt = Field(default=0, description="Zero-based position along depth, as in task.levels")
-  zarr_format: Literal[2, 3] = 2
-  s3_region: str | None = Field(
-    default="eu-south-1",
-    description="Region of the inputs on S3, which are read anonymously (None: from the environment)",
-  )
+  io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O and decoding")
 
 
 class ReadConfig(BaseModel):
@@ -223,7 +253,7 @@ class SourceConfig(BaseModel):
 
 
 class StoreConfig(BaseModel):
-  """A standardized anomaly store written by moby-dick download, read with TensorStore."""
+  """A standardized anomaly store written by moby-dick standardize, read with TensorStore."""
 
   model_config = ConfigDict(extra="forbid")
 

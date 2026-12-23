@@ -53,12 +53,14 @@ logger = logging.getLogger(__name__)
   default=False,
   is_flag=True,
 )
+@options.SET_OPTION
 @options.LOG_LEVEL_OPTION
 def make_ocean_mesh(
   config_path: pathlib.Path,
   output_path: pathlib.Path,
   msh_path: pathlib.Path | None = None,
   overwrite: bool = False,
+  overrides: tuple[str, ...] = (),
   log_level: str = "info",
 ):
   """Mesh the ocean bounded by the coastline of CONFIG_PATH, one mesh or a hierarchy (`levels`, finest first), and
@@ -68,7 +70,7 @@ def make_ocean_mesh(
   for a level without a name)."""
   options.configure_logging(log_level)
   # Invalid settings and an existing output fail before meshing.
-  configs = read_configs(config_path, schema=MeshGenerationConfig)
+  configs = read_configs(config_path, schema=MeshGenerationConfig, overrides=overrides)
   try:
     check_output(output_path, overwrite)
   except FileExistsError as error:

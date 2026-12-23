@@ -14,7 +14,7 @@
 # limitations under the License.
 """Tests of the windows of the standardized anomaly store (mobydick.data.source.StandardizedAnomalySource).
 
-The synthetic store is written by moby-dick download from the inputs of conftest.py; `reference` holds the same
+The synthetic store is written by moby-dick standardize from the inputs of conftest.py; `reference` holds the same
 standardized anomalies computed directly.
 """
 

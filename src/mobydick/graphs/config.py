@@ -27,7 +27,7 @@ class GraphConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   mask: DataPath = Field(
-    description="Boolean (lat, lon) mask written by moby-dick download-mask: its unmasked points are the grid nodes. "
+    description="Boolean (lat, lon) mask written by moby-dick compute-mask: its unmasked points are the grid nodes. "
     "Relative to the data directory (moby-dick --data-dir) unless absolute"
   )
   radius_query_fraction_edge_length: PositiveFloat = Field(

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# Mask of the surface ocean for the graph stores (moby-dick compute-mask): where the sea fraction of the dataset is
+# positive at the first depth level, as a boolean (lat, lon) array. level is the zero-based position along depth, as in
+# task.levels.
+name = "seafrac"
+level = 0
