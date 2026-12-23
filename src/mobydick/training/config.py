@@ -88,6 +88,17 @@ class NormalizationConfig(BaseModel):
   skip_names: list[str] = Field(
     default_factory=list, description="Inputs and forcings passed as they are (static fields, year progress)"
   )
+  asinh: list[str] = Field(
+    default_factory=list,
+    description="Inputs and forcings compressed by asinh after the normalization, against long tails; the targets and the "
+    "loss stay linear",
+  )
+
+  @model_validator(mode="after")
+  def check_names(self):
+    if both := sorted(set(self.skip_names) & set(self.asinh)):
+      raise ValueError(f"asinh applies to normalized variables, not to those of skip_names: {both}")
+    return self
 
 
 class NamedOptaxConfig(BaseModel):
@@ -159,6 +170,13 @@ class TrainingConfig(BaseModel):
   optimizer: OptimizerConfig
   checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
   validation: ValidationConfig | None = None
+
+  @model_validator(mode="after")
+  def check_asinh(self) -> "TrainingConfig":
+    names = {*self.task.input_variables, *self.task.forcing_variables}
+    if unknown := sorted(set(self.normalization.asinh) - names):
+      raise ValueError(f"normalization.asinh: {unknown} are neither inputs nor forcings of the task")
+    return self
 
   @model_validator(mode="after")
   def check_save_interval(self) -> "TrainingConfig":

@@ -2459,3 +2459,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   the sea after it; the loss mask comes from the sea fraction; `[normalization] scales` and `residual_scales` instead of
   `[tendency_std]`; `[policy] bfloat16`, true by default. `scripts/train.sh` binds SCALES instead of TENDENCY_STD.
 - Test: the same settings train on anomalies, and on raw fields in float32 with the residual scales of the anomalies.
+
+## 2026-12-23: asinh of the inputs (PR K)
+
+- **Change** (PR K, `feature/asinh-inputs`, on PR J): `[normalization] asinh`, a list of inputs and forcings compressed by
+  asinh after the normalization, none by default; e.g. `--set 'normalization.asinh=["so"]'` for an ablation.
