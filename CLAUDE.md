@@ -495,7 +495,8 @@ Preliminary (27 Oct 2026, login node with a 20-core quota, short runs, throwaway
 `moby-dick evaluate CONFIG MODEL OUTPUT` (`training/evaluation.py`, since 23 Dec 2026): the mean squared error of each target,
 in its units, by validation day and level, of the saved model and of persistence, over the points of the loss
 weighted by sea area; one process, one GPU (`scripts/train.sh --evaluate`). It needs the settings of the training, `--set`
-included, and refuses others, scales included. `training/inputs.py` reads what training and evaluation need alike.
+included, and refuses others: saved models hold their scales, a hash of their graphs (`ModelGraphs.digest`), `train_end`,
+the lead time and the fill value. `training/inputs.py` reads what training and evaluation need alike.
 
 `clusters/jupiter/slurm/representation_study.sh STUDY SEEDS PRECISIONS [train options]` trains `demo_5000` on anomalies and
 on raw fields (`DATASET`/`SCALES` and `RAW_DATASET`/`RAW_SCALES` of `.env`) and evaluates each model. Both normalize the

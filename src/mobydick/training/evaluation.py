@@ -41,17 +41,19 @@ FORECASTS = ("model", "persistence")
 
 
 def check_settings(saved: SavedModelSettings, current: SavedModelSettings) -> None:
-  """The settings, the scales included, are those the model was trained with: with others (the store of raw fields for a
-  model of anomalies) it would give wrong predictions, not an error."""
+  """The settings, the scales and the graphs are those the model was trained with: with others (the store of raw fields
+  for a model of anomalies, another mesh) it would give wrong predictions, not an error."""
   names = [name for name in SavedModelSettings.model_fields if name not in ("description", "license")]
   if different := [name for name in names if getattr(saved, name) != getattr(current, name)]:
     raise ValueError(f"The model was trained with other settings (with --set?): {', '.join(different)} differ")
 
 
 def mean_squared_error(prediction: xr.DataArray, target: xr.DataArray, weights: xr.DataArray) -> xr.DataArray:
-  """The mean over the globe of the squared error, its points weighted (0: left out), per level if there are levels."""
+  """The mean over the globe of the squared error, its points weighted, per level if there are levels. Points of weight 0
+  are left out, whatever they hold (a target that is not an input is predicted as missing there)."""
   points = ("lat", "lon")
-  return ((prediction - target) ** 2 * weights).sum(points) / weights.sum(points)
+  errors = xr.where(weights > 0, prediction - target, 0.0)
+  return (errors**2 * weights).sum(points) / weights.sum(points)
 
 
 def evaluate(configs: TrainingConfig, model_path: pathlib.Path) -> xr.Dataset:
@@ -61,7 +63,7 @@ def evaluate(configs: TrainingConfig, model_path: pathlib.Path) -> xr.Dataset:
     raise ValueError("The settings have no [validation] table, which says how many days to evaluate")
   model = load_model(model_path)
   graphs, dataset, task, scales, loss_masks, sea_area, sea_masks = read_inputs(configs)
-  check_settings(model.settings, get_settings(configs, task, scales))
+  check_settings(model.settings, get_settings(configs, task, scales, graphs.digest()))
   weights = {
     name: (sea_area["volume" if "level" in mask.dims else "surface"] * mask).astype(np.float32)
     for name, mask in loss_masks.items()
@@ -88,7 +90,9 @@ def evaluate(configs: TrainingConfig, model_path: pathlib.Path) -> xr.Dataset:
     result = {}
     for name in task.target_variables:
       target = targets[name].isel(time=0)
-      candidates = (predictions[name].isel(time=0), inputs[name].isel(time=-1))
+      # A target that is not an input has no persistence.
+      persistence = inputs[name].isel(time=-1) if name in inputs else xr.full_like(target, np.nan)
+      candidates = (predictions[name].isel(time=0), persistence)
       values = [mean_squared_error(candidate, target, weights[name]) for candidate in candidates]
       result[name] = jax.numpy.stack([xarray_jax.unwrap_data(value.isel(batch=0)) for value in values])
     return result

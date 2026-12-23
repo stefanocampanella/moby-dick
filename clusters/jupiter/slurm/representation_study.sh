@@ -39,6 +39,8 @@ source "$SITE_ENV"
 for NAME in DATASET SCALES RAW_DATASET RAW_SCALES; do
     [[ -e ${!NAME:-} ]] || { echo "$NAME is not in $SITE_ENV, or does not exist: ${!NAME:-}" >&2; exit 1; }
 done
+# Bound a second time under another name, without the options of a SquashFS image; the scales are under 1 MB.
+[[ -d $SCALES ]] || { echo "SCALES must be a directory: $SCALES" >&2; exit 1; }
 IFS=, read -r -a SEED_LIST <<< "$SEEDS"
 IFS=, read -r -a PRECISION_LIST <<< "$PRECISIONS"
 for PRECISION in "${PRECISION_LIST[@]}"; do
@@ -61,7 +63,7 @@ for REPRESENTATION in anomalies raw; do
         [[ $PRECISION == bfloat16 ]] && BFLOAT16=true
         for SEED in "${SEED_LIST[@]}"; do
             CASE="${REPRESENTATION}_${PRECISION}_seed$SEED"
-            ARGUMENTS=(--env-file "$ENV_FILE" ${OPTIONS[@]+"${OPTIONS[@]}"} --set "seed=$SEED"
+            ARGUMENTS=(--project-dir "$PROJECT_DIR" --env-file "$ENV_FILE" ${OPTIONS[@]+"${OPTIONS[@]}"} --set "seed=$SEED"
                 --set "policy.bfloat16=$BFLOAT16")
             NAMES=(demo_5000 "${STUDY}_$CASE" "${STUDY}_$CASE")
             JOB=$(sbatch --parsable --account="$ACCOUNT" --nodes="$NODES" --time="$TIME" --job-name="$STUDY-$CASE" \

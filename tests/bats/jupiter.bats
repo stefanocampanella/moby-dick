@@ -216,15 +216,15 @@ study_stores() {
     assert_equal "${#lines[@]}" 16
     local slurm="${PROJECT}/clusters/jupiter/slurm/train.slurm" runs="${PROJECT}/runs/study"
     assert_line --index 0 "sbatch --parsable --account=acc --nodes=2 --time=03:00:00 --job-name=study-anomalies_bfloat16_seed1 \
-${slurm} --env-file ${runs}/anomalies.env --set model.gnn_msg_steps=16 --set seed=1 --set policy.bfloat16=true --tb-dir \
+${slurm} --project-dir ${PROJECT} --env-file ${runs}/anomalies.env --set model.gnn_msg_steps=16 --set seed=1 --set policy.bfloat16=true --tb-dir \
 ${BATS_TEST_TMPDIR}/data/tensorboard/study/anomalies_bfloat16_seed1 demo_5000 study_anomalies_bfloat16_seed1 \
 study_anomalies_bfloat16_seed1"
     # The evaluation: the same settings, one task, after the training job.
     local raw="--set model.gnn_msg_steps=16 --bind ${BATS_TEST_TMPDIR}/stores/SCALES:/data/anomaly_scales:ro \
 --set normalization.residual_scales=anomaly_scales --set seed=2 --set policy.bfloat16=false"
-    assert_line --index 14 --partial " ${slurm} --env-file ${runs}/raw.env ${raw} --tb-dir "
+    assert_line --index 14 --partial " ${slurm} --project-dir ${PROJECT} --env-file ${runs}/raw.env ${raw} --tb-dir "
     assert_line --index 15 "sbatch --account=acc --nodes=1 --ntasks-per-node=1 --time=01:00:00 --dependency=afterok:77 \
---job-name=study-raw_float32_seed2-errors ${slurm} --env-file ${runs}/raw.env ${raw} --evaluate demo_5000 \
+--job-name=study-raw_float32_seed2-errors ${slurm} --project-dir ${PROJECT} --env-file ${runs}/raw.env ${raw} --evaluate demo_5000 \
 study_raw_float32_seed2 study_raw_float32_seed2"
 }
 
@@ -243,6 +243,11 @@ study_raw_float32_seed2 study_raw_float32_seed2"
     run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" study 1 float16
     assert_failure 1
     assert_output --partial 'unknown precision float16'
+    rmdir "${BATS_TEST_TMPDIR}/stores/SCALES"
+    touch "${BATS_TEST_TMPDIR}/stores/SCALES"
+    run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" study 1 bfloat16
+    assert_failure 1
+    assert_output --partial 'SCALES must be a directory'
     rmdir "${BATS_TEST_TMPDIR}/stores/RAW_DATASET"
     run "${PROJECT}/clusters/jupiter/slurm/representation_study.sh" study 1 bfloat16
     assert_failure 1

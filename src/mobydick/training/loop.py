@@ -385,6 +385,7 @@ def run(
     configs=configs,
     task=task,
     scales=scales,
+    graph=graphs.digest(),
     params=restored["params"],
     overwrite=overwrite,
   )

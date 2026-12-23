@@ -114,6 +114,7 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
   return {
     "configs": configs,
     "data": data,
+    "mask": mask_path,
     "model": root / "model",
     "train": root / "train",
     "tensorboard": root / "tb",
@@ -209,6 +210,10 @@ def test_evaluate(setup, tmp_path):
 
   result = CliRunner().invoke(cli, [*arguments, str(output), "--set", "policy.bfloat16=false", "--overwrite"])
   assert result.exit_code != 0 and "bfloat16" in str(result.exception)
+  other = setup["data"] / "geometry" / "other.zarr"
+  write_graph_store(other, model_graphs.build([icosahedral.get_multi_mesh_data(2)], get_grid(setup["mask"]), 0.6, 1.5))
+  result = CliRunner().invoke(cli, [*arguments, str(output), "--set", "graph.path=geometry/other.zarr", "--overwrite"])
+  assert result.exit_code != 0 and "graph" in str(result.exception)
   result = CliRunner().invoke(cli, [*arguments, str(setup["model"]), "--overwrite"])
   assert result.exit_code != 0 and setup["model"].exists()
 
