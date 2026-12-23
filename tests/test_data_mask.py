@@ -58,6 +58,11 @@ class TestMask:
     with pytest.raises(ValueError, match="no depth dimension"):
       get_mask(dataset, MaskConfig(name="deptho", level=1))
 
+  def test_rejects_masks_without_points(self, dataset):
+    """A mask that is positive nowhere (the wrong variable, or missing data) is an error, not a grid without ocean."""
+    with pytest.raises(ValueError, match="positive nowhere"):
+      get_mask(dataset.assign(seafrac=dataset["seafrac"] * np.nan), MaskConfig())
+
   def test_cli_writes_the_mask_read_by_training(self, mask_path, dataset):
     """The store holds one boolean DataArray, which training reads as its grid (get_grid)."""
     grid = get_grid(mask_path)

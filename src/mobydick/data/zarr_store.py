@@ -16,6 +16,7 @@
 
 import logging
 import pathlib
+import shutil
 import time
 from collections.abc import Hashable
 from typing import Protocol
@@ -124,10 +125,22 @@ def write(
 
 
 def write_store(dataset: xr.Dataset, output_path: pathlib.Path, configs: Layout, overwrite: bool = False) -> None:
-  """`write`, with the threads of the settings, a progress bar and the time taken in the log."""
+  """`write`, with the threads of the settings, a progress bar and the time taken in the log.
+
+  The store is written beside output_path, with `.partial` added to its name, and renamed when complete: one whose
+  writing was interrupted opens like a complete one, with missing values where nothing was written. With overwrite, the
+  store replaced is deleted first (there may be no room for two).
+  """
+  if output_path.exists() and not overwrite:
+    raise FileExistsError(f"{output_path} exists")
+  partial = output_path.with_name(output_path.name + ".partial")
+  for path in (partial, output_path):
+    if path.exists():
+      shutil.rmtree(path)
   logger.info(f"Writing {humanize.naturalsize(dataset.nbytes)} (uncompressed) to {output_path}")
   start_time = time.perf_counter()
   context = get_tensorstore_context(configs.io_threads)
   with dask.config.set(scheduler="threads", num_workers=configs.num_workers), ProgressBar(dt=5):
-    write(dataset, output_path, configs, context, overwrite=overwrite)
+    write(dataset, partial, configs, context)
+  partial.rename(output_path)
   logger.info(f"Done in {humanize.precisedelta(time.perf_counter() - start_time)}")

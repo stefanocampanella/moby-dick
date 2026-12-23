@@ -21,7 +21,7 @@ import pytest
 import xarray as xr
 from click.testing import CliRunner
 
-from mobydick.data import commands, icechunk_store
+from mobydick.data import commands, icechunk_store, zarr_store
 from mobydick.data.source import open_store
 
 
@@ -110,3 +110,16 @@ def test_existing_output_requires_overwrite(input_paths, output):
   result = _download(input_paths, output)
   assert result.exit_code != 0 and "--overwrite" in result.output
   assert _download(input_paths, output, "--overwrite").exit_code == 0
+
+
+def test_an_interrupted_copy_is_not_taken_for_a_complete_one(input_paths, output, monkeypatch):
+  """A copy whose writing fails leaves nothing at OUTPUT, where it would open with missing values in place of the data
+  not yet written; the next run writes it whole."""
+  store = zarr_store.dask.array.store
+  monkeypatch.setattr(zarr_store.dask.array, "store", lambda *args, **kwargs: 1 / 0)
+  assert _download(input_paths, output).exit_code != 0
+  assert not output.exists()
+  monkeypatch.setattr(zarr_store.dask.array, "store", store)
+  assert _download(input_paths, output).exit_code == 0
+  assert [path.name for path in output.parent.iterdir()] == [output.name]
+  assert np.isfinite(open_store(str(output), 2)["ssrd"].values).all()

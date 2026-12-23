@@ -44,6 +44,8 @@ def get_mask(dataset: xr.Dataset, configs: MaskConfig) -> xr.DataArray:
     raise ValueError(f"Mask {configs.name!r} has no depth dimension: level must be 0")
   # The source encoding (e.g. an integer dtype and fill value) does not apply to booleans.
   mask = as_bool(mask)
+  if not mask.any():
+    raise ValueError(f"Mask {configs.name!r} is positive nowhere at level {configs.level}")
   mask.attrs["history"] = (
     f"{mask.attrs.get('history', '')}\n{configs.name} at depth position {configs.level}, as booleans (moby-dick "
     "compute-mask)."
