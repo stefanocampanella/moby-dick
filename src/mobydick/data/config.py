@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Validated settings of the data: the commands that prepare them (moby-dick download, compute-mask,
-compute-climatology, standardize, compute-tendency-std) and the sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
+compute-climatology, make-training-store, compute-tendency-std) and the sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
 `mobydick.task.Task`)."""
 
 import datetime
@@ -89,8 +89,8 @@ class DownloadConfig(BaseModel):
     return self
 
 
-class StandardizeConfig(BaseModel):
-  """Settings of the standardized store, a Zarr v3 store of one chunk per timestep and depth level, sharded along
+class TrainingStoreConfig(BaseModel):
+  """Settings of the store training reads, a Zarr v3 store of one chunk per timestep and depth level, sharded along
   time."""
 
   model_config = ConfigDict(extra="forbid")
@@ -99,22 +99,11 @@ class StandardizeConfig(BaseModel):
   depth_time_shard: PositiveInt = Field(default=8, description="Timesteps per shard of variables with depth")
   compressor: CompressorConfig = Field(default_factory=CompressorConfig)
   num_workers: PositiveInt = Field(default=8, description="Dask threads, each holding a few GB (one shard per array)")
-  io_threads: PositiveInt = Field(
-    default=16,
-    description="TensorStore concurrency of file I/O, S3 requests, decoding and encoding",
-  )
-  s3_region: str | None = Field(
-    default="eu-south-1",
-    description="Region of the inputs on S3, which are read anonymously (None: from the environment)",
-  )
-  climatology_group: str = Field(default="climatology", description="Group of the statistics repository")
-  anomaly_std_group: str = Field(default="anomaly_std", description="Group of the statistics repository")
-  probability_group: str = Field(default="probability", description="Group of the statistics repository")
-  period: tuple[datetime.date, datetime.date] | None = Field(
-    default=None, description="Days of the dataset to standardize (inclusive). None: all of them"
-  )
-  variables: list[str] | None = Field(
-    default=None, description="Variables of the dataset to write (with their coordinates). None: all of them"
+  io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O, decoding and encoding")
+  anomalies: list[str] | None = Field(
+    default=None,
+    description="Time-dependent variables written as anomalies from the climatology and its trend; the others are written "
+    "as they are (an empty list: raw fields only). None: all of them",
   )
   masks: dict[str, list[str]] = Field(
     default_factory=dict,
@@ -127,28 +116,8 @@ class StandardizeConfig(BaseModel):
     description="Static variables written as they are, not min-max normalized (e.g. a sea fraction, cell areas and "
     "volumes, used as weights)",
   )
-  hurdle: dict[str, PositiveFloat] = Field(
-    default_factory=dict,
-    description="Variable -> wet threshold, that of its statistics (computed over the days at or above it; at most one "
-    "variable): written as `<name>_wet`, 1 on those days minus their probability (`wet_day_probability`), and `<name>`, "
-    "the normal score of the excess over the threshold under a Gamma distribution with the statistics' mean and "
-    "standard deviation, 0 on the other days",
-  )
-  wet_day_probability: str = Field(
-    default="wet_day", description="Variable of the probability group: the probability of a wet day (`hurdle`)"
-  )
-  zero_below_climatology: dict[str, float] = Field(
-    default_factory=dict,
-    description="Variable -> value: z-scores are 0 where the climatology is below it (e.g. shortwave radiation at "
-    "night, where the values and their anomaly_std are numerical noise)",
-  )
   toa: ToaConfig | None = Field(
     default=None, description="Write the top-of-atmosphere incident solar radiation (None: not written)"
-  )
-  equal_tolerance: PositiveFloat = Field(
-    default=4.0,
-    description="Values within this many float32 epsilons (relative to the larger magnitude) of the climatology "
-    "have a z-score of 0, whatever the anomaly_std",
   )
 
   @model_validator(mode="after")
@@ -158,20 +127,11 @@ class StandardizeConfig(BaseModel):
       raise ValueError("a variable is listed under more than one mask")
     if overlap := set(masked) & set(self.masks):
       raise ValueError(f"masks cannot mask each other: {sorted(overlap)}")
-    needed = {*self.masks, *masked, *self.unnormalized, *self.hurdle, *self.zero_below_climatology}
-    if self.variables is not None and (missing := sorted(needed - set(self.variables))):
-      raise ValueError(f"the variables of the masks and the encodings must be among the variables: {missing}")
-    if len(self.hurdle) > 1:
-      raise ValueError("hurdle: at most one variable (the statistics have one wet-day probability)")
-    if both := sorted(set(self.hurdle) & ({*self.unnormalized, *self.zero_below_climatology})):
-      raise ValueError(f"hurdle variables are neither unnormalized nor in zero_below_climatology: {both}")
-    if self.period is not None and self.period[0] > self.period[1]:
-      raise ValueError("period must start before it ends")
     return self
 
 
 class TendencyStdConfig(BaseModel):
-  """Settings of the standard deviation of the one-step differences of the standardized anomalies."""
+  """Settings of the standard deviation of the one-step differences of the training store."""
 
   model_config = ConfigDict(extra="forbid")
 
@@ -301,7 +261,7 @@ class SourceConfig(BaseModel):
 
 
 class StoreConfig(BaseModel):
-  """A standardized anomaly store written by moby-dick standardize, read with TensorStore."""
+  """A training store written by moby-dick make-training-store, read with TensorStore."""
 
   model_config = ConfigDict(extra="forbid")
 

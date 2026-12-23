@@ -19,9 +19,9 @@ import numpy as np
 from mobydick.geometry.grid import get_grid
 
 
-def test_grid(mask_path, inputs):
+def test_grid(mask_path, raw):
   """get_grid returns the latitudes, longitudes and boolean (lat, lon) mask of the mask store, as numpy arrays."""
   grid = get_grid(mask_path)
-  np.testing.assert_array_equal(grid.lat, inputs[0]["lat"].values)
-  np.testing.assert_array_equal(grid.lon, inputs[0]["lon"].values)
-  np.testing.assert_array_equal(grid.mask, inputs[0]["seafrac"].isel(depth=0).values > 0)
+  np.testing.assert_array_equal(grid.lat, raw["lat"].values)
+  np.testing.assert_array_equal(grid.lon, raw["lon"].values)
+  np.testing.assert_array_equal(grid.mask, raw["seafrac"].isel(depth=0).values > 0)

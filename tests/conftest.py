@@ -12,8 +12,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Shared fixtures: small synthetic inputs of the downloader, shaped like the ocean dataset and its statistics."""
+"""Shared fixtures: a small synthetic dataset shaped like the ocean dataset, and the stores the commands make of it."""
 
+import copy
 import dataclasses
 import os
 import pathlib
@@ -39,30 +40,17 @@ if "--xla_force_host_platform_device_count" not in os.environ.get("XLA_FLAGS", "
   os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " --xla_force_host_platform_device_count=4").strip()
 
 DEPTH, LAT, LON = 3, 4, 5
-# Download settings matching the synthetic inputs (as configs/data/standardize.toml does for the real ones): every
-# variable but the unused siconc, the sea fraction as the mask, the geometry written as it is, precipitation as a hurdle
-# at 1 mm, shortwave radiation 0 at night, and the TOA incident solar radiation.
-VARIABLES = ["thetao", "zos", "tp", "ssrd", "deptho", "seafrac", "lsm", "areacello", "volcello"]
+# Settings of the training store matching the synthetic dataset (as configs/data/training_store.toml does for the real
+# one): the sea fraction as the mask, the geometry written as it is, and the TOA incident solar radiation.
 MASKS = {"seafrac": ["thetao", "zos", "deptho"]}
 UNNORMALIZED = ["seafrac", "areacello", "volcello"]
-HURDLE = {"tp": 0.001}
-ZERO_BELOW_CLIMATOLOGY = {"ssrd": 1.0e4}
 TOA_NAME, TOA_SCALE = "toa_incident_solar_radiation", 1361.0 * 86400.0
 TOA = {"name": TOA_NAME, "scale": TOA_SCALE}
-DOWNLOAD_SETTINGS = {
-  "variables": VARIABLES,
-  "masks": MASKS,
-  "unnormalized": UNNORMALIZED,
-  "hurdle": HURDLE,
-  "zero_below_climatology": ZERO_BELOW_CLIMATOLOGY,
-  "toa": TOA,
-}
-# Points of zos with a zero anomaly_std on 2020-03-01 (climatology day 59): equal to the climatology, and not.
-ZOS_EQUAL, ZOS_UNEQUAL = (0, 1), (1, 1)
+STORE_SETTINGS = {"masks": MASKS, "unnormalized": UNNORMALIZED, "toa": TOA}
+# The climatology of so short a record: a mean, and a trend for zos; precipitation wet from 1 mm.
+CLIMATOLOGY_SETTINGS = {"harmonics": 0, "trend": ["zos"], "precipitation": {"window": 5, "window_scale": 2.0}}
+WET = 0.001
 LAND_COLUMN = (3, 4)
-# Points of tp whose statistics give no Gamma distribution (NaN, as in bins without wet days; a mean at the threshold),
-# and of ssrd in polar night (climatology below the threshold of the night rule).
-TP_NAN, TP_AT_THRESHOLD, SSRD_NIGHT = (2, 0), (2, 1), (0, 2)
 
 
 def to_toml(settings: dict) -> str:
@@ -88,16 +76,12 @@ def to_toml(settings: dict) -> str:
 
 
 @pytest.fixture(scope="session")
-def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset, xr.Dataset]:
-  """Dataset, 365-day climatology, anomaly_std and probabilities, around February 29 of a leap year, shaped like the
-  published ones.
+def raw() -> xr.Dataset:
+  """A dataset around February 29 of a leap year, shaped like the published one.
 
   Missing values are outside the sea only (sea fraction 0): a land column, and land below the first level at another
   point; one cell is partly sea. Static fields (depth 0 on land, lsm, cell areas and sea volumes) have no time
-  dimension, the grid has bounds, siconc has no statistics (unused), and zos has a zero anomaly_std on one day at two
-  points. Precipitation (tp) has dry days, some below the 1 mm threshold, statistics over the wet days (NaN at one
-  point, a mean at the threshold at another) and the probability of a wet day; shortwave radiation (ssrd) is in polar
-  night at one point.
+  dimension, and the grid has bounds. Precipitation (tp) has dry days, some below the 1 mm threshold.
   """
   rng = np.random.default_rng(0)
   time = pd.date_range("2020-02-20", "2020-03-05", freq="D")
@@ -136,76 +120,39 @@ def inputs() -> tuple[xr.Dataset, xr.Dataset, xr.Dataset, xr.Dataset]:
   areacello = np.broadcast_to(1e10 * np.cos(np.deg2rad(coords["lat"]))[:, None], (LAT, LON)).copy()
   dataset["areacello"] = (("lat", "lon"), areacello)
   dataset["volcello"] = (("depth", "lat", "lon"), seafrac * np.diff(depth_edges)[:, None, None] * areacello)
-  dataset["siconc"] = (("time", "lat", "lon"), rng.random((len(time), LAT, LON)))
-  climatology = xr.Dataset(fields(365, 10.0, 5.0), coords={"time": np.arange(365), **coords})
-  anomaly_std = xr.Dataset(fields(365, 0.5, 1.0), coords={"time": np.arange(365), **coords})
   surface = ("time", "lat", "lon")
   # Precipitation in m: no rain on about 40 % of the days, light rain below 1 mm on some, Gamma-distributed amounts.
   tp = rng.gamma(0.7, 0.006, (len(time), LAT, LON)) * (rng.random((len(time), LAT, LON)) < 0.6)
   dataset["tp"] = (surface, tp)
-  climatology["tp"] = (surface, rng.uniform(0.003, 0.012, (365, LAT, LON)))
-  anomaly_std["tp"] = (surface, rng.uniform(0.002, 0.01, (365, LAT, LON)))
-  climatology["tp"][(slice(None), *TP_NAN)] = np.nan
-  anomaly_std["tp"][(slice(None), *TP_NAN)] = np.nan
-  climatology["tp"][(slice(None), *TP_AT_THRESHOLD)] = HURDLE["tp"]
-  probability = xr.Dataset(
-    {"wet_day": (surface, rng.uniform(0.0, 1.0, (365, LAT, LON)))}, coords={"time": np.arange(365), **coords}
-  )
-  # Shortwave radiation in J m-2; at one point the sun stays down (numerical noise in the values and statistics).
-  ssrd = rng.uniform(1e6, 2e7, (len(time), LAT, LON))
-  ssrd[(slice(None), *SSRD_NIGHT)] = rng.uniform(0.0, 1.0, len(time))
-  dataset["ssrd"] = (surface, ssrd)
-  climatology["ssrd"] = (surface, rng.uniform(1e6, 2e7, (365, LAT, LON)))
-  anomaly_std["ssrd"] = (surface, rng.uniform(1e5, 1e6, (365, LAT, LON)))
-  climatology["ssrd"][(slice(None), *SSRD_NIGHT)] = 0.5
-  anomaly_std["ssrd"][(slice(None), *SSRD_NIGHT)] = 0.3
-  # 2020-03-01 uses climatology day 59: a zero anomaly_std where the value equals the climatology, and where not.
-  day = time.get_loc(pd.Timestamp("2020-03-01"))
-  for point in (ZOS_EQUAL, ZOS_UNEQUAL):
-    anomaly_std["zos"][(59, *point)] = 0.0
-  dataset["zos"][(day, *ZOS_EQUAL)] = climatology["zos"][(59, *ZOS_EQUAL)]
-  return dataset, climatology, anomaly_std, probability
+  dataset["ssrd"] = (surface, rng.uniform(1e6, 2e7, (len(time), LAT, LON)))
+  return dataset
 
 
-def _write_repository(path: pathlib.Path, groups: dict[str | None, xr.Dataset], message: str = "inputs") -> str:
-  """Write datasets into the groups of a new local Icechunk repository (None: the root) in one commit; return its
-  snapshot id."""
+def _write_repository(path: pathlib.Path, data: xr.Dataset, message: str = "inputs") -> str:
+  """Write a dataset into a new local Icechunk repository in one commit; return its snapshot id."""
   import icechunk
 
   repository = icechunk.Repository.create(icechunk.local_filesystem_storage(str(path)))
   session = repository.writable_session("main")
-  for group, data in groups.items():
-    data.to_zarr(session.store, group=group, zarr_format=3, consolidated=False, mode="a" if group else "w")
+  data.to_zarr(session.store, zarr_format=3, consolidated=False, mode="w")
   return session.commit(message)
 
 
 @pytest.fixture(scope="session")
 def write_repository():
-  """Write datasets into the groups of a new local Icechunk repository; return the snapshot id."""
+  """Write a dataset into a new local Icechunk repository; return the snapshot id."""
   return _write_repository
 
 
 @pytest.fixture(scope="session")
-def input_paths(inputs, tmp_path_factory) -> tuple[str, str]:
-  """The inputs as local Icechunk repositories, as published: the dataset at the root of one, the climatology,
-  anomaly_std and probabilities as groups of the statistics repository, one Zarr chunk per day and level."""
-
-  def per_day_and_level(data: xr.Dataset) -> xr.Dataset:
-    data = data.copy()
-    for values in data.data_vars.values():
-      values.encoding["chunks"] = tuple(1 if dim in ("time", "depth") else size for dim, size in values.sizes.items())
-    return data
-
-  dataset, climatology, anomaly_std, probability = (per_day_and_level(data) for data in inputs)
-  root = tmp_path_factory.mktemp("inputs")
-  _write_repository(root / "dataset", {None: dataset})
-  statistics: dict[str | None, xr.Dataset] = {
-    "climatology": climatology,
-    "anomaly_std": anomaly_std,
-    "probability": probability,
-  }
-  _write_repository(root / "statistics", statistics)
-  return str(root / "dataset"), str(root / "statistics")
+def repository_path(raw, tmp_path_factory) -> str:
+  """The dataset as a local Icechunk repository, as published: one Zarr chunk per day and level."""
+  data = raw.copy()
+  for values in data.data_vars.values():
+    values.encoding["chunks"] = tuple(1 if dim in ("time", "depth") else size for dim, size in values.sizes.items())
+  path = tmp_path_factory.mktemp("inputs") / "dataset"
+  _write_repository(path, data)
+  return str(path)
 
 
 @pytest.fixture
@@ -217,35 +164,9 @@ def data_dir(tmp_path, monkeypatch) -> pathlib.Path:
 
 
 @pytest.fixture
-def output_path(tmp_path) -> pathlib.Path:
-  return tmp_path / "standardized.zarr"
-
-
-@pytest.fixture
-def download_settings() -> dict:
-  """Download settings matching the synthetic inputs (variables, masks, unnormalized variables and encodings)."""
-  return {
-    "variables": list(VARIABLES),
-    "masks": {k: list(v) for k, v in MASKS.items()},
-    "unnormalized": list(UNNORMALIZED),
-    "hurdle": dict(HURDLE),
-    "zero_below_climatology": dict(ZERO_BELOW_CLIMATOLOGY),
-    "toa": dict(TOA),
-  }
-
-
-@pytest.fixture
-def special_points() -> dict:
-  """Points of the synthetic inputs exercising the rules (zos on 2020-03-01, the land column, the statistics of tp
-  without a distribution, ssrd in polar night)."""
-  return {
-    "zos_equal": ZOS_EQUAL,
-    "zos_unequal": ZOS_UNEQUAL,
-    "land_column": LAND_COLUMN,
-    "tp_nan": TP_NAN,
-    "tp_at_threshold": TP_AT_THRESHOLD,
-    "ssrd_night": SSRD_NIGHT,
-  }
+def store_settings() -> dict:
+  """Settings of the training store matching the synthetic dataset (masks, unnormalized variables and the TOA)."""
+  return copy.deepcopy(STORE_SETTINGS)
 
 
 @pytest.fixture
@@ -260,70 +181,48 @@ def write_config(tmp_path):
   return write
 
 
-def _climatology_day(date: pd.Timestamp) -> int:
-  """Zero-based day of a 365-day climatology: February 29 reuses February 28, later leap-year days shift back."""
-  if date.is_leap_year and (date.month, date.day) >= (2, 29):
-    return date.dayofyear - 1 - 1
-  return date.dayofyear - 1
-
-
-def _inside(dataset: xr.Dataset, name: str) -> xr.DataArray | None:
-  for mask_name, names in MASKS.items():
-    if name in names:
-      mask = dataset[mask_name] > 0
-      return mask if "depth" in dataset[name].dims else mask.isel(depth=0, drop=True)
-  return None
-
-
 @pytest.fixture(scope="session")
-def reference(inputs) -> xr.Dataset:
-  """Standardized anomalies of the inputs, computed directly by the rules (absolute time, no batch dimension)."""
-  import scipy.stats
-
+def reference(raw) -> xr.Dataset:
+  """The training store of the dataset, computed directly by the rules (absolute time, no batch dimension): anomalies
+  from a mean, or a line for zos, fitted cell by cell; precipitation without the shrinkage of its climatology's code,
+  written out day by day."""
   from mobydick.data import solar_radiation
 
-  dataset, climatology, anomaly_std, probability = inputs
-  days = [_climatology_day(date) for date in dataset.indexes["time"]]
+  dataset = raw
+  days = np.arange(dataset.sizes["time"], dtype=np.float64)
+  # Zero-based days of a 365-day year: February 29 is February 28's.
+  bins = np.array([d.dayofyear - 1 - (d.is_leap_year and (d.month, d.day) >= (2, 29)) for d in dataset.indexes["time"]])
   result = {}
-  for name in VARIABLES:
-    values = dataset[name]
-    inside = _inside(dataset, name)
-    if name in HURDLE:
-      # The normal score of the Gamma distribution with the moments of the wet days' excess, by its CDF or survival
-      # function (finite in this data).
-      threshold, x = HURDLE[name], values.values
-      m = climatology[name].isel(time=days).values - threshold
-      std = anomaly_std[name].isel(time=days).values
-      wet = x >= threshold
-      with np.errstate(invalid="ignore", divide="ignore"):
-        shape, scale = (m / std) ** 2, std**2 / m
-        cdf = scipy.stats.gamma.cdf(x - threshold, shape, scale=scale)
-        sf = scipy.stats.gamma.sf(x - threshold, shape, scale=scale)
-        score = np.where(cdf < 0.5, scipy.stats.norm.ppf(cdf), scipy.stats.norm.isf(sf))
-      score = np.where(wet & (m > 0) & (std > 0), score, 0.0)
-      result[name] = values.copy(data=score).astype(np.float32)
-      result[f"{name}_wet"] = values.copy(data=wet - probability["wet_day"].isel(time=days).values).astype(np.float32)
+  for name, values in dataset.data_vars.items():
+    inside = None
+    if name in MASKS["seafrac"]:
+      inside = dataset["seafrac"] > 0
+      inside = inside if "depth" in values.dims else inside.isel(depth=0, drop=True)
+    if name == "tp":
+      x = values.values
+      wet = x >= WET
+      logs = np.where(wet, np.log(np.maximum(x, WET) / WET), 0.0)
+      area = np.cos(np.deg2rad(dataset["lat"].values))[:, None]
+      global_mean = (area * logs.sum(axis=0)).sum() / (area * wet.sum(axis=0)).sum()
+      yearly = (logs.sum(axis=0) + 2 * global_mean) / (wet.sum(axis=0) + 2)
+      amount, indicator = np.zeros_like(x), np.zeros_like(x)
+      for t, day in enumerate(bins):
+        weights = np.where(abs(bins - day) <= 2, np.exp(-0.5 * ((bins - day) / 2.0) ** 2), 0.0)[:, None, None]
+        log_mean = ((weights * logs).sum(axis=0) + 2 * yearly) / ((weights * wet).sum(axis=0) + 2)
+        amount[t] = np.where(wet[t], logs[t] - log_mean, 0.0)
+        indicator[t] = wet[t] - (weights * wet).sum(axis=0) / weights.sum()
+      result["tp"] = values.copy(data=amount).astype(np.float32)
+      result["tp_wet"] = values.copy(data=indicator).astype(np.float32)
       continue
     if name in UNNORMALIZED:
       pass
     elif "time" not in values.dims:
-      if np.issubdtype(values.dtype, np.floating):
-        valid = values if inside is None else values.where(inside)
-        values = (values - valid.min()) / (valid.max() - valid.min())
+      valid = values if inside is None else values.where(inside)
+      values = (values - valid.min()) / (valid.max() - valid.min())
     else:
-      # Floor: smallest positive anomaly_std inside the mask, per level, over the 365 days.
-      positive = anomaly_std[name].where(anomaly_std[name] > 0)
-      positive = positive if inside is None else positive.where(inside)
-      floor = positive.min([dim for dim in positive.dims if dim != "depth"])
-      mean = climatology[name].isel(time=days).values
-      std = anomaly_std[name].isel(time=days)
-      x = values.values
-      z = (x - mean) / np.maximum(std, floor).values
-      equal = np.abs(x - mean) <= 4 * np.finfo(np.float32).eps * np.maximum(np.abs(x), np.abs(mean))
-      z = np.where(equal, 0.0, z)
-      if name in ZERO_BELOW_CLIMATOLOGY:
-        z = np.where(mean < ZERO_BELOW_CLIMATOLOGY[name], 0.0, z)
-      values = values.copy(data=z)
+      x = values.values.reshape(len(days), -1)
+      normal = np.polyval(np.polyfit(days, np.nan_to_num(x), 1), days[:, None]) if name == "zos" else x.mean(axis=0)
+      values = values.copy(data=(x - normal).reshape(values.shape))
     if inside is not None:
       values = values.where(inside, 0.0)
     result[name] = values.astype(np.float32)
@@ -346,30 +245,46 @@ def reference(inputs) -> xr.Dataset:
 
 
 @pytest.fixture(scope="session")
-def standardized_path(input_paths, tmp_path_factory) -> str:
-  """The inputs standardized by moby-dick standardize."""
-  from click.testing import CliRunner
-
-  from mobydick.data.commands import standardize
-
-  root = tmp_path_factory.mktemp("standardized")
-  config = root / "download.toml"
-  config.write_text(to_toml(DOWNLOAD_SETTINGS))
-  path = root / "standardized.zarr"
-  result = CliRunner().invoke(standardize, [*input_paths, str(path), "--config", str(config), "--log-level", "warning"])
-  assert result.exit_code == 0, result.output
-  return str(path)
-
-
-@pytest.fixture(scope="session")
-def local_copy_path(input_paths, tmp_path_factory) -> str:
+def local_copy_path(repository_path, tmp_path_factory) -> str:
   """The local copy of the dataset written by moby-dick download."""
   from click.testing import CliRunner
 
   from mobydick.data.commands import download
 
   path = tmp_path_factory.mktemp("copy") / "dataset.zarr"
-  result = CliRunner().invoke(download, [input_paths[0], str(path), "--log-level", "warning"])
+  result = CliRunner().invoke(download, [repository_path, str(path), "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  return str(path)
+
+
+@pytest.fixture(scope="session")
+def climatology_path(local_copy_path, tmp_path_factory) -> str:
+  """The climatology of the local copy written by moby-dick compute-climatology."""
+  from click.testing import CliRunner
+
+  from mobydick.data.commands import compute_climatology
+
+  root = tmp_path_factory.mktemp("climatology")
+  (root / "climatology.toml").write_text(to_toml(CLIMATOLOGY_SETTINGS))
+  path = root / "climatology.zarr"
+  arguments = [local_copy_path, str(path), "--config", str(root / "climatology.toml"), "--log-level", "warning"]
+  result = CliRunner().invoke(compute_climatology, arguments)
+  assert result.exit_code == 0, result.output
+  return str(path)
+
+
+@pytest.fixture(scope="session")
+def training_store_path(local_copy_path, climatology_path, tmp_path_factory) -> str:
+  """The training store written by moby-dick make-training-store."""
+  from click.testing import CliRunner
+
+  from mobydick.data.commands import make_training_store
+
+  root = tmp_path_factory.mktemp("store")
+  (root / "store.toml").write_text(to_toml(STORE_SETTINGS))
+  path = root / "store.zarr"
+  arguments = [local_copy_path, climatology_path, str(path), "--config", str(root / "store.toml")]
+  result = CliRunner().invoke(make_training_store, [*arguments, "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   return str(path)
 
@@ -388,13 +303,13 @@ def mask_path(local_copy_path, tmp_path_factory) -> str:
 
 
 @pytest.fixture
-def training_configs(standardized_path) -> "TrainingConfig":
+def training_configs(training_store_path) -> "TrainingConfig":
   """The full training config, with the synthetic store and its variables."""
   from mobydick.config import read_configs
   from mobydick.training.config import TrainingConfig
 
   configs = read_configs(pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml")
-  configs["dataset"] = {"path": standardized_path, "io_threads": 2}
+  configs["dataset"] = {"path": training_store_path, "io_threads": 2}
   configs["task"].update(
     # Static fields are inputs, as in the shipped configs.
     input_variables=["thetao", "zos", "deptho", "seafrac", "lsm", "year_progress_sin", "year_progress_cos"],
@@ -409,14 +324,14 @@ def training_configs(standardized_path) -> "TrainingConfig":
 
 
 @pytest.fixture
-def tendency_std_path(standardized_path, tmp_path) -> str:
+def tendency_std_path(training_store_path, tmp_path) -> str:
   """tendency_std of the synthetic store, written by moby-dick compute-tendency-std."""
   from click.testing import CliRunner
 
   from mobydick.data.commands import compute_tendency_std
 
   output = tmp_path / "tendency_std"
-  result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(output), "--log-level", "warning"])
+  result = CliRunner().invoke(compute_tendency_std, [training_store_path, str(output), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   return str(output)
 

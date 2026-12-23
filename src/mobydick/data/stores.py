@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The stores training reads: the standardized anomalies (opened lazily) and tendency_std, with the task levels."""
+"""The stores training reads: the training store (opened lazily) and tendency_std, with the task levels."""
 
 import logging
 
@@ -20,7 +20,7 @@ import numpy as np
 import xarray as xr
 
 from mobydick.data.config import SourceConfig, StoreConfig
-from mobydick.data.source import LevelSelection, open_standardized_anomalies, select_levels
+from mobydick.data.source import LevelSelection, open_training_store, select_levels
 from mobydick.task import Levels, LevelSlice
 
 logger = logging.getLogger(__name__)
@@ -35,9 +35,9 @@ def level_selection(levels: Levels) -> LevelSelection:
 
 
 def get_dataset(store: StoreConfig, levels: Levels) -> xr.Dataset:
-  """Open the standardized anomaly store lazily, with the task levels and all timesteps."""
-  logger.info(f"Opening standardized anomalies from {store.path}")
-  return open_standardized_anomalies(store.path, level_selection(levels), io_threads=store.io_threads)
+  """Open the training store lazily, with the task levels and all timesteps."""
+  logger.info(f"Opening the training store {store.path}")
+  return open_training_store(store.path, level_selection(levels), io_threads=store.io_threads)
 
 
 def get_tendency_std(source: SourceConfig, levels: Levels) -> xr.Dataset:

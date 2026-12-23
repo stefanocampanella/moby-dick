@@ -211,7 +211,7 @@ def toa_incident_solar_radiation(datetimes: np.ndarray, lat: np.ndarray, lon: np
 
 def add_tisr_var(data: xarray.Dataset, toa: ToaConfig | None = None, device=None) -> None:
   """Add the TOA incident solar radiation (`toa_incident_solar_radiation`; default settings without toa) to data in
-  place, unless it is there (e.g. read from the standardized store, which the downloader computes the same way).
+  place, unless it is there (e.g. read from the training store, which the downloader computes the same way).
 
   data needs the coordinates `datetime` (along time), `lat` and `lon`, and at most one batch element (the datetimes
   may differ between elements). device: not supported (must be None).

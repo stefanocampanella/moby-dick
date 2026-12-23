@@ -16,19 +16,16 @@
 import numpy as np
 import xarray as xr
 
-from mobydick.data.calendar import climatology_index
+from mobydick.data.climatology import evaluate
 
 
 def get_climatology_ref(climatology: xr.Dataset, targets_sample: xr.Dataset, time_dim: str = "time") -> xr.Dataset:
-  """The climatology of each target time, on the target times and levels: the bin of its day in a 365-day climatology
-  with time bins 0, ..., 364 (as published; February 29 takes February 28's, `climatology_index`). The targets need
-  absolute times."""
-  variables = list(targets_sample.keys())
-  climatology_chunk = climatology[variables]
+  """The normal of each target at its time, with the trend, on the target levels, from a climatology written by
+  moby-dick compute-climatology with its levels as `level` (`data.source.select_levels`). For targets that are raw
+  fields: that of anomalies is 0. The targets need absolute times."""
   if "level" in targets_sample.dims:
-    climatology_chunk = climatology_chunk.sel(level=targets_sample.level)
-  bins = climatology_index(targets_sample[time_dim])
-  return climatology_chunk.isel({time_dim: bins}).assign_coords({time_dim: targets_sample[time_dim]})
+    climatology = climatology.sel(level=targets_sample["level"])
+  return xr.Dataset({name: evaluate(climatology, str(name), targets_sample[time_dim]) for name in targets_sample})
 
 
 def spatial_average(
