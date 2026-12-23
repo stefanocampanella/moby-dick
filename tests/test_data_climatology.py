@@ -146,6 +146,8 @@ class TestCompute:
       ({"precipitation": {}}, "Not time-dependent"),
       ({"period": ["1999-01-01", "2003-12-31"]}, "not covered"),
       ({"period": ["2000-01-01", "2000-01-05"]}, "too few"),
+      # Of full rank, but the coefficients would be large, cancelling numbers with large rounding errors.
+      ({"period": ["2000-01-01", "2000-05-31"]}, "too few"),
     ],
   )
   def test_invalid_requests(self, dataset, settings, message):
@@ -153,6 +155,12 @@ class TestCompute:
     short for the terms are errors."""
     with pytest.raises(ValueError, match=message):
       climatology.compute(dataset, ClimatologyConfig.model_validate(settings))
+
+  def test_missing_days_are_an_error(self, dataset):
+    """A copy that lacks days inside the period would be fitted on other days than the attributes say."""
+    days = np.delete(np.arange(dataset.sizes["time"]), slice(300, 310))
+    with pytest.raises(ValueError, match="the first between 2000-10-26 and 2000-11-06"):
+      climatology.compute(dataset.isel(time=days), ClimatologyConfig(harmonics=2))
 
 
 class TestPrecipitation:
