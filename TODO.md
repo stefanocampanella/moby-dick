@@ -134,7 +134,7 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
-* 23 Dec 2026: normalization redesigned (#36–#43): a local copy of ARCO-OCEAN, climatology with a linear trend and scales
+* 23 Dec 2026: normalization redesigned (#36–#45): a local copy of ARCO-OCEAN, climatology with a linear trend and scales
   computed by moby-dick, anomalies or raw fields normalized per variable and level, precipitation as two log-based
   features, `--set` for ablations, `moby-dick evaluate`; the choices documented in jupytext notebooks. Instead of the
   statistics per cell of ARCO-OCEAN, which it no longer publishes, the caps, the floors and the night rule.

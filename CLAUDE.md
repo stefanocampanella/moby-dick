@@ -329,10 +329,12 @@ predicts the daily change / diff_std.
   in 2024–2026 (0.65 and 0.86 without a trend), that of the surface temperature by 0.13 and 0.32.
 - **Not solved by any normalization of the mean:** below 2,000 m the cells shift by 0.8 to 1.5 of their own std, and near the
   bottom the trend makes it worse; for salinity it makes no difference.
-- **The currents become 5 to 11 % more variable below the surface between 2018 and 2020,** and below 1,000 m also in
-  2004–2005; the wind does not. GLORYS12's forcing changed from ERA-Interim to ERA5 in 2019, its assimilation in 2004: a
-  likely cause, not shown. Training ends in June 2019: expect larger errors of the currents after it, for persistence too.
-- After 2019 the Gamma score of precipitation reached 38 and the log anomaly 5.9 std.
+- **The variability of the currents** does not change at the surface. Below 1,000 m it jumps by 10 to 15 % in 2004–2005
+  (Argo in GLORYS12's assimilation), falls back in some ten years, and is 3 to 5 % larger in 2020–2025 than in 2015–2018.
+  Measure it around each year's own mean and cycle: around the climatology of the training years the error of the
+  extrapolation looks like a rise after 2019 (5 to 11 %, a mistake of the first version).
+- After 2019 the Gamma score of precipitation reaches 994 (8.8 in training) and the log anomaly 5.9 std. Such extremes need
+  the tails computed from logarithms: below e⁻⁷⁰⁰ scipy's `logsf` is infinite.
 
 ## Data: variables, periods, reading and writing
 

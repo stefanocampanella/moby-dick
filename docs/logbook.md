@@ -2513,6 +2513,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   climatology accepted missing days and periods too short for its terms; scales of another dataset were accepted; saved
   models did not hold their scales. The other, cells of constant salinity with a huge loss weight between PRs I and J, is
   solved by J.
+- The reviews of #42–#45 found 7 more, all fixed. Two were wrong results in the notebooks: a rise of the variability of the
+  currents after 2018 that was mostly the error of the extrapolated climatology, and a largest Gamma score of 38 where the
+  computation underflowed (994).
 - A review of the PRs of arco-make and ARCO-OCEAN found that the animation script failed on Python 3.14; fixed.
 - **Change** (PR O, `docs/normalization`): CLAUDE.md's section on the z-score stores, 300 lines, replaced by what holds
   now; TODO.md.
