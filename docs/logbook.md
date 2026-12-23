@@ -2470,3 +2470,14 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (PR L, `chore/jupytext`, on PR K): the four notebooks on the meshes become jupytext files (`.py`, percent
   format, no outputs), format only: they still import modules that have moved. Deleted, in the git history:
   `graphcast_demo`, `forward`, `grads` and `dataset_preparation`, which no longer ran. Dependency group `notebooks`.
+
+## 2026-12-23: notebooks on the climatology and the distribution shift (PR M)
+
+- **Change** (PR M, `docs/climatology-notebooks`): `climatology_harmonics.py` and `out_of_distribution.py`, on the full 1° record.
+- **Experiment:** 4 harmonics are within 0.5 % of the best choice for every variable and level (cross-validation by years). A
+  trend from 1993 brings the bias of July 2019 to 2023 from 2.0 to 0.7 interannual standard deviations for `zos` and from
+  1.1 to 0.7 for the surface temperature; it does nothing for salinity above 1,000 m, and a little harm for the velocities.
+- **Experiment:** scaled per level, 2 to 4 % of the inputs are beyond 3 standard deviations in any year; as z-scores up to 16 %
+  below 2,000 m in 2024–2026. The deep ocean still shifts by 0.8 to 1.5 standard deviations of the cells.
+- **Insight:** below the surface the anomalies of the currents become 5 to 11 % larger between 2018 and 2020, when the forcing
+  of GLORYS12 changed to ERA5, and below 1,000 m also in 2004–2005 (Argo). The wind does not. Training ends just before.
