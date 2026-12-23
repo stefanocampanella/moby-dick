@@ -75,9 +75,6 @@ def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, StandardizeC
   for path in inputs:
     if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
       raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
-  for path in inputs:
-    if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
-      raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
   logger.info(f"Using settings: {configs!r}")
   return configs
 
