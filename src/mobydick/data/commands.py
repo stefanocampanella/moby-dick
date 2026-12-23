@@ -73,15 +73,12 @@ def _set_up[Config: (ClimatologyConfig, DownloadConfig, MaskConfig, TendencyStdC
   configs = read_configs(config_path, schema=schema, overrides=overrides)
   if output_path.exists() and not overwrite:
     raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
+<<<<<<< HEAD
   for path in inputs:
     if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
       raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
-  for path in inputs:
-    if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
-      raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
-  for path in inputs:
-    if "://" not in path and output_path in ((resolved := pathlib.Path(path).resolve()), *resolved.parents):
-      raise click.ClickException(f"{output_path} is or contains the input {path}, which --overwrite would delete")
+=======
+>>>>>>> feature/climatology
   logger.info(f"Using settings: {configs!r}")
   return configs
 
