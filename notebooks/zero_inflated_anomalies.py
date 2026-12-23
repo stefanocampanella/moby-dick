@@ -48,7 +48,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import LogNorm
-from scipy import stats
+from scipy import special, stats
 from statsmodels.tools.sm_exceptions import InterpolationWarning
 from statsmodels.tsa.stattools import adfuller, kpss
 
@@ -353,30 +353,37 @@ with np.errstate(invalid="ignore", divide="ignore"):
   gamma_variance = windowed(amounts**2) / in_window - gamma_mean**2
 
 
+def gamma_score(x, shape):
+  """The normal score of x > 0 under a Gamma distribution of scale 1. Computed from logarithms: the probabilities of the
+  extremes are too small for floats, and beyond e⁻⁷⁰⁰ scipy's logarithms are infinite: there, the first term of the
+  expansion of each tail, with the sum of the others bounded by a geometric series."""
+  upper, lower = stats.gamma.logsf(x, shape), stats.gamma.logcdf(x, shape)
+  density = (shape - 1) * np.log(x) - x - special.gammaln(shape)
+  far, near = ~np.isfinite(upper), ~np.isfinite(lower)
+  upper[far] = (density - np.log1p(-(shape - 1) / np.maximum(x, shape)))[far]
+  lower[near] = (density + np.log(x / shape) - np.log1p(-np.minimum(x, shape) / (shape + 1)))[near]
+  # The quantile of the smaller of the two probabilities.
+  return np.where(upper < lower, -special.ndtri_exp(upper), special.ndtri_exp(lower))
+
+
 def gamma_scores(selected):
-  """Normal scores of the wet days among the selected ones, and the number without one; tail-safe, not clipped."""
+  """The scores of the wet days among the selected ones, and the number of those without one: no spread in the window, or
+  an amount of exactly the threshold."""
   scores, missing = [], 0
   for day in np.flatnonzero(selected):
     rainy = np.flatnonzero(wet[day])
     mean, variance = (statistic[day_of_year[day], rainy] for statistic in (gamma_mean, gamma_variance))
-    ok = variance > 1e-6 * mean**2
+    x = amounts[day, rainy].astype(float)
+    ok = (variance > 1e-6 * mean**2) & (x > 0)
     missing += (~ok).sum()
-    shape, scale = mean[ok] ** 2 / variance[ok], variance[ok] / mean[ok]
-    x = amounts[day, rainy[ok]].astype(float)
-    upper = stats.gamma.logsf(x, shape, scale=scale)
-    score = -stats.norm.ppf(np.exp(upper))
-    # Beyond what exp can represent: the asymptotic quantile.
-    extreme = upper < -700
-    score[extreme] = np.sqrt(-2 * upper[extreme])
-    low = upper > np.log(0.5)
-    score[low] = stats.norm.ppf(stats.gamma.cdf(x[low], shape[low], scale=scale[low]))
-    scores.append(score)
+    scores.append(gamma_score(x[ok] * mean[ok] / variance[ok], mean[ok] ** 2 / variance[ok]))
   return np.concatenate(scores), missing
 
 
 def tails(z):
   """Moments and tails of normalized values."""
-  z = z[np.isfinite(z)].astype(float)
+  z = z.astype(float)
+  assert np.isfinite(z).all()
   absolute = np.abs(z)
   return {
     "mean": z.mean(),
@@ -425,8 +432,8 @@ plt.show()
 # - The **log anomaly** is close to normal in both periods: 0.35 % of the values beyond 3 standard deviations in the
 #   years fitted, 0.43 % after them, and none beyond 6.2.
 # - The **Gamma score** is closer to normal in the years fitted, but not after them: 0.014 % of the wet days are
-#   beyond 5, twenty-five times more than before, up to 38. These are wet days where the standard deviation rested on
-#   a few similar ones. Earlier versions of this analysis clipped the score at 5, which hid them.
+#   beyond 5, 27 times more than before, up to 994. These are wet days where the standard deviation rested on a few
+#   similar ones. Earlier versions of this analysis clipped the score at 5, which hid them.
 # - The **occurrence anomaly** is bounded, and its mean after the years fitted is −0.008 standard deviations: slightly
 #   fewer wet days than expected.
 # - The **anomaly of ssrd** keeps its negative skewness, the same in both periods, with 1.5 % of the values beyond 3
@@ -492,7 +499,7 @@ for number in years:
   annual["ssrd"].append(radiation_anomaly[selected].mean(axis=0))
 
 figure, axes = plt.subplots(1, 3, figsize=(20, 4), layout="constrained")
-limits = {"occurrence": 0.05, "log amount": 0.15, "ssrd": 0.15}
+limits = {"occurrence": 0.1, "log amount": 0.15, "ssrd": 0.15}
 units = {"occurrence": "wet-day frequency", "log amount": "ln ratio", "ssrd": "std"}
 for axis, (name, values) in zip(axes, annual.items(), strict=True):
   values = np.stack(values).astype(float)
@@ -508,7 +515,10 @@ for axis, (name, values) in zip(axes, annual.items(), strict=True):
   ok = np.isfinite(trend)
   rms = np.sqrt((trend[ok] ** 2) @ area[ok] / area[ok].sum())
   mean = trend[ok] @ area[ok] / area[ok].sum()
-  print(f"{name}: mean trend {mean:+.4f}, rms {rms:.4f} {units[name]} per decade")
+  print(
+    f"{name}: mean trend {mean:+.4f}, rms {rms:.4f}, from {np.nanmin(trend):+.3f} to {np.nanmax(trend):+.3f} "
+    f"{units[name]} per decade"
+  )
 plt.show()
 
 # %% [markdown]
@@ -518,18 +528,18 @@ plt.show()
 # central Arctic, for precipitation; and in the Sahel, for the occurrence and `ssrd`.
 #
 # The maps show where the trends are: fewer wet days over the Congo basin, the Amazon and the central equatorial
-# Pacific (up to 0.04–0.05 in frequency per decade), more over the Barents and Kara seas; brighter skies where it
-# rains less over the ocean. Averaged over the globe they are small: a root mean square of 0.014 per decade for the
-# frequency of wet days and 0.03 for the logarithm of the amount, against standard deviations of 0.4 and 0.8. A trend of
-# precipitation in a reanalysis over regions with few observations, as over tropical land, should be compared with
-# observations before it is interpreted. This is why precipitation has no trend in the climatology.
+# Pacific (by up to 0.11 in frequency per decade, over the Congo basin), more over the Barents and Kara seas; brighter
+# skies where it rains less over the ocean. Averaged over the globe they are small: a root mean square of 0.014 per
+# decade for the frequency of wet days and 0.03 for the logarithm of the amount, against standard deviations of 0.4
+# and 0.8. A trend of precipitation in a reanalysis over regions with few observations, as over tropical land, should
+# be compared with observations before it is interpreted. This is why precipitation has no trend in the climatology.
 #
 # ## Summary
 #
 # - Precipitation is given to the models as two variables, the anomaly of the wet-day indicator and that of the
 #   logarithm of the amount on wet days, both without a trend.
 # - The logarithm needs no standard deviation per cell, so rare wet days no longer produce extreme values; the Gamma
-#   score did, up to 38.
+#   score did, up to 994.
 # - The mean logarithm is shrunk by a weight of two wet days, so that it is defined where it almost never rains.
 # - Shortwave radiation is an anomaly from the seasonal cycle and trend like the other variables, without a rule for
 #   the polar night, beside the radiation at the top of the atmosphere.
