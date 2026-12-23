@@ -147,7 +147,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | `scripts/` | portable launchers for Apptainer |
 | `clusters/` | cluster-specific environments, jobs and benchmarks |
 | `tests/` | pytest suite (synthetic data, CPU only) |
-| `notebooks/` | exploratory notebooks, not maintained with the code |
+| `notebooks/` | notebooks on the meshes, the data and the choices behind the models, as jupytext files |
 | `docs/` | logbook, findings on the data, slides of the ESiWACE3 hackathon on JUPITER |
 
 ## Code layout

@@ -32,18 +32,9 @@ starting with the date it was finished, followed by what was done and, when know
   steps; edge chunks cut the step-independent part from ~54 to ~35 GiB on the 120 km mesh (grid-mesh edge updates of
   encoder and decoder); the processor costs ~1.2 GiB per step at 50 km, ~2 GiB at 35-40 km (with chunks), 5.6-5.8 GiB on
   the fine mesh. **HIGH PRIORITY**
-* Fix the notebooks. (Medium priority)
-  * They import the module paths from before the subpackages refactoring (16 Dec 2026, #23: `mobydick.mesh_graph`,
-    `dataloader_utils`, …) and have not followed the library since; `mesh_comparison.ipynb` goes OOM.
-  * `forward.ipynb` needs a total rewrite: besides the configs (now `read_configs` with `TrainingConfig`), it uses
-    removed APIs (`ocean_mesh_utils`, `normalization.InputsAndResiduals`, `dataloader.ARCOTimeseriesSource`,
-    `training_utils.get_surface_mask` and `get_artifacts`) and Leonardo paths.
-  * `dataset_preparation.ipynb` prepares ARCO-OCEAN v1 data: marked stale (17 Dec 2026); rewrite it for v2's Icechunk
-    inputs or drop it.
-  * `spilhaus.ipynb` reads the mesh config with `read_configs` and `MeshGenerationConfig` (Nov 2026, not re-run).
-  * Finish the notebook with technical notes on data download and post-processing; integrate and revise the notebooks
-    that explain mesh generation.
-  * Then run them all with papermill and validate the results.
+* Update the four notebooks on the meshes (`check_mesh`, `mesh_comparison`, `multiscale_meshgraph`, `spilhaus`): they
+  import the module paths from before the subpackages refactoring (16 Dec 2026, #23) and read `.msh` files;
+  `mesh_comparison` goes OOM. Integrate and revise those that explain mesh generation. (Medium priority)
 * Implement optimization using autoregressive steps/noise injection. **HIGH PRIORITY**
 * Use a different GNN to encode processor mesh boundaries, exclude boundaries from processor message-passing steps.
   (Medium priority)
