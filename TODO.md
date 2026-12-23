@@ -4,19 +4,19 @@ Open items by area, with their priority. A finished item moves to **Done** at th
 starting with the date it was finished, followed by what was done and, when known, the PR or the report.
 
 ## Core
-* Regenerate the data from ARCO-OCEAN v2 and retrain (the code moved with #30–#35): the standardized store, the mask,
-  tendency_std and the graph stores at 1° first, then at 0.25°; checks on the first stores: the largest |z| per
-  variable and level in 2024–2026 against 1993–2023 (z is no longer capped: fixed caps return if the test years go far
-  beyond: in the 1° smoke test, 5 days of January 2025 put 1–9 % of the deep ocean values beyond |z| = 3, max 82;
-  CLAUDE.md), the largest `tp` score against the other forcings' tails, |z| > 10 in partial cells with small `seafrac`;
-  then the baselines (`demo_5000`, `production_run`) with scores per year and for the polar caps, and retire the v1
-  stores and their tendency_std. Rebuild the image first (icechunk). **EXTREME PRIORITY**
-* Deferred until the baselines' per-year scores exist (ARCO-OCEAN v2 plan):
-  * drift beyond the 1993–2023 normal (`zos` +1.0 in 2024–2026): subtract the daily global mean of `zos`, a per-cell
-    linear trend fitted on the training years, or a trend-aware normal in ARCO-OCEAN;
-  * a clearness-index score for `ssrd` (`ssrd` / TOA) instead of the night rule;
+* Make the data at 0.25° and retrain: `download`, `compute-mask`, `compute-climatology`, `make-training-store`,
+  `compute-scales` (done at 1° on 23 Dec 2026, CLAUDE.md), then the graph stores with the new mask. Measure the speed of
+  reading the Icechunk repository from a login node first: the copy is about 10 TB uncompressed, and the training store
+  as much. Then the baselines (`demo_5000`, `production_run`) with their errors by year and for the polar caps
+  (`moby-dick evaluate`), and delete the v1 stores. Rebuild the image first (icechunk). **EXTREME PRIORITY**
+* Anomalies against raw fields: `clusters/jupiter/slurm/representation_study.sh`, at 1° with both precisions, then at 0.25°
+  on the 50 km mesh × 16 (65–80 node-h; check the memory: the mesh has 29 % more vertices than before 16 Dec 2026).
+  **HIGH PRIORITY**
+* Ablations, once the baselines exist: `asinh` of `so` and `thetao`, the climatology without a trend, K.
+* Deferred until the baselines' errors by year exist:
+  * the bias that a linear trend leaves near the bottom (about one interannual standard deviation after 2019);
   * the rivers of ARCO-OCEAN v2.1;
-  * sea ice back among the targets (in v2 as `siconc`, `sivol`, `usic`, `vsic`; a zero-inflated encoding, as for `tp`).
+  * sea ice back among the targets (in v2 as `siconc`, `sivol`, `usic`, `vsic`; two features, as for `tp`).
 * Hierarchical processor on multiple meshes (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass
   messages over long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over
   50 km × 16 (8 Nov 2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs
@@ -134,6 +134,10 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 23 Dec 2026: normalization redesigned (#36–#45): a local copy of ARCO-OCEAN, climatology with a linear trend and scales
+  computed by moby-dick, anomalies or raw fields normalized per variable and level, precipitation as two log-based
+  features, `--set` for ablations, `moby-dick evaluate`; the choices documented in jupytext notebooks. Instead of the
+  statistics per cell of ARCO-OCEAN, which it no longer publishes, the caps, the floors and the night rule.
 * 17 Dec 2026: the data pipeline on ARCO-OCEAN v2 (#30–#35): Icechunk inputs with their snapshots recorded, v2
   variables and `seafrac` masks, sea ice left out, one store layout, `tp` as a hurdle, `ssrd` 0 at night, TOA in the store,
   a test period (2024-01 → 2026-06), tendency_std over the training years, no cap on z, sea-area loss weights.
