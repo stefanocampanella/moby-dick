@@ -682,7 +682,8 @@ geodesic edge features use `geometry/gis.py`.
   compute and saves a lot of GPU memory.
 - Avoid `lax.switch` inside the scan: host offloading there hits an XLA bug ("Expected instruction to have
   shape equal to…").
-- `edge_chunk_size > 0` updates large edge sets in remat'd chunks (`typed_graph_net._edge_update`). It saves GPU
+- `edge_chunk_size > 0` embeds (since 24 Dec 2026) and updates large edge sets in remat'd chunks
+  (`typed_graph_net.map_in_chunks`). It saves GPU
   memory but costs compute.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;

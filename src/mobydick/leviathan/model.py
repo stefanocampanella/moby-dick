@@ -379,7 +379,7 @@ class Leviathan(hk.Module, base.Predictor):
     new_mesh_nodes = mesh_nodes._replace(features=mesh_node_features)
 
     # Broadcast edge structural features to the required batch size.
-    edge_embedder = Embedder(**self._embedder_kwargs, name="grid2mesh_edge_embedder")
+    edge_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name="grid2mesh_edge_embedder")
     edge_features = edge_embedder(edges.features.astype(grid_node_input_features.dtype))
     edge_features = _add_batch_second_axis(edge_features, batch_size)
     new_edges = edges._replace(features=edge_features)
@@ -421,7 +421,7 @@ class Leviathan(hk.Module, base.Predictor):
     msg = "The setup currently requires to only have one kind of edge in the mesh GNN."
     assert len(mesh_graph.edges) == 1, msg
 
-    edge_embedder = Embedder(**self._embedder_kwargs, name="mesh_edge_embedder")
+    edge_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name="mesh_edge_embedder")
     edge_features = edge_embedder(edges.features.astype(latent_mesh_nodes.dtype))
     edge_features = _add_batch_second_axis(edge_features, batch_size)
     new_edges = edges._replace(features=edge_features)
@@ -462,7 +462,7 @@ class Leviathan(hk.Module, base.Predictor):
     new_mesh_nodes = mesh_nodes._replace(features=updated_latent_mesh_nodes)
     new_grid_nodes = grid_nodes._replace(features=latent_grid_nodes)
 
-    edge_embedder = Embedder(**self._embedder_kwargs, name="mesh2grid_edge_embedder")
+    edge_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name="mesh2grid_edge_embedder")
     edge_features = edge_embedder(edges.features.astype(latent_grid_nodes.dtype))
     edge_features = _add_batch_second_axis(edge_features, batch_size)
     new_edges = edges._replace(features=edge_features)

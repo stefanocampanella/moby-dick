@@ -14,6 +14,8 @@
 # limitations under the License.
 """Tests of the graph feature construction in model_utils."""
 
+import haiku as hk
+import jax
 import numpy as np
 import pytest
 
@@ -110,3 +112,21 @@ def test_stacked_channels_are_one_per_level_and_time():
   assert model_utils.stacked_channels(dataset) == {"surface": 1, "volume": 5, "static": 1}
   stacked = model_utils.dataset_to_stacked(dataset.drop_vars("static"))
   assert stacked.sizes["channels"] == 6
+
+
+def test_embedding_in_chunks_equals_embedding_at_once():
+  """Embedding in chunks of 4 rows (the last one padded) gives the parameters, values and gradients of the whole."""
+  features = np.random.default_rng(0).normal(size=(10, 3)).astype(np.float32)
+
+  def embedder(chunk_size):
+    options = {"mlp_hidden_dim": 8, "mlp_num_hidden_layers": 1, "output_dim": 5, "remat": True, "name": "embedder"}
+    return hk.transform(lambda x: model_utils.Embedder(**options, chunk_size=chunk_size)(x))
+
+  whole, chunked = embedder(0), embedder(4)
+  params = whole.init(jax.random.key(0), features)
+  assert jax.tree.map(np.shape, chunked.init(jax.random.key(0), features)) == jax.tree.map(np.shape, params)
+  results = [
+    jax.value_and_grad(lambda p, f=f: (f.apply(p, None, features) ** 2).sum())(params) for f in (whole, chunked)
+  ]
+  jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-5), *results)
+  np.testing.assert_allclose(chunked.apply(params, None, features), whole.apply(params, None, features), rtol=1e-5)

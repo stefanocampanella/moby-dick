@@ -33,6 +33,7 @@ from mobydick.geometry.gis import (
   equirectangular_crs,
   get_components_transform,
 )
+from mobydick.gnn import typed_graph_net
 
 NumpyInterface = Any
 TransformInterface = Any
@@ -440,13 +441,15 @@ def fixed_position_features(coordinates: jnp.ndarray) -> jnp.ndarray:
 
 @dataclasses.dataclass
 class Embedder(hk.Module):
-  """Embeds data"""
+  """Embeds data, one row per node or edge: with a positive chunk_size, in chunks of this many rows
+  (`typed_graph_net.map_in_chunks`)."""
 
   mlp_hidden_dim: int
   mlp_num_hidden_layers: int
   output_dim: int
   remat: bool = False
   prevent_cse: bool = False
+  chunk_size: int = 0
   name: str | None = None
 
   def __post_init__(self):
@@ -462,6 +465,9 @@ class Embedder(hk.Module):
     layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{self.name}_layer_norm")
     network = hk.Sequential([network, layer_norm])
 
+    def embed(features):
+      return typed_graph_net.map_in_chunks(network, self.chunk_size, features)
+
     if self.remat:
-      network = hk.remat(network, prevent_cse=self.prevent_cse)
-    return network(input_features)
+      embed = hk.remat(embed, prevent_cse=self.prevent_cse)
+    return embed(input_features)
