@@ -15,8 +15,6 @@
 # SIGTERM to the training processes 2 minutes before the time limit: they save a checkpoint at the next step all agree on
 # and exit with status 75; resume with --continue.
 #SBATCH --signal=TERM@120
-# After a node failure Slurm would run the same command again, which without --continue deletes the checkpoints.
-#SBATCH --no-requeue
 
 set -euo pipefail
 
@@ -24,9 +22,9 @@ usage() {
     cat <<'EOF'
 Usage: sbatch clusters/leonardo/slurm/train.slurm [--env-file FILE] [options] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME
 
-Train on whole nodes, one process per GPU, or evaluate a model with --evaluate (one process, one node). Submit from the project directory; sbatch options before the
-script path override the resources: --nodes=N, --time=..., and for tests --qos=boost_qos_dbg (at most 30 minutes, 8
-nodes and 2 jobs, with priority).
+Train on whole nodes, one process per GPU, or evaluate a model with --evaluate (one process). Submit from the project
+directory; sbatch options before the script path override the resources: --nodes=N, --time=..., and for tests
+--qos=boost_qos_dbg (at most 30 minutes, 8 nodes and 2 jobs, with priority).
   --env-file FILE   Bash environment (default: PROJECT_DIR/clusters/leonardo/.env)
 Other arguments are forwarded to scripts/train.sh; see its --help. Give each run its own --tb-dir: without it all runs
 log to DATA_ROOT/tensorboard.
