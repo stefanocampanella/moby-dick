@@ -139,6 +139,15 @@ GPUs, Jülich Supercomputing Centre):
 sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_dir
 ```
 
+`clusters/leonardo` has the environment and the Slurm jobs for the Leonardo booster (four 64 GB A100 per node, CINECA), set
+up for the data at 1°: `build.slurm` builds the images on the serial partition, `data.slurm` runs the commands that
+prepare the data there (the download) or on CPU nodes, `train.slurm` trains; each explains its use with `--help`.
+
+```bash
+sbatch clusters/leonardo/slurm/build.slurm moby-dick.sif moby-dick.def
+sbatch --qos=boost_qos_dbg clusters/leonardo/slurm/train.slurm demo_5000 model train_dir --set training_steps=200
+```
+
 ## Repository layout
 
 | Path | Contents |
