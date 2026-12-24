@@ -2572,3 +2572,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/interpolating-decoder`): `model.decoder = "interpolation"`: the change of the mesh's latent state over its
   steps, interpolated with the barycentric weights, is added to the grid's own latent state (`leviathan/prolongation.py`, the
   same function for the levels of a hierarchy). Decided with the maintainer; `gnn` stays the default.
+- **Fix** (`feature/interpolating-decoder`): a LayerNorm without offset after the linear map of the change. Without it, 3 of
+  4 runs of 1,000 steps at 1° (120 km × 8, one seed of two; 50/200 km × [4, 8, 4], both) stopped learning within 250 steps
+  and predicted persistence (validation loss 0.110; 0.083 for the other one, 0.079 with `gnn`). In the saved model the
+  mapped change had an rms of 26.8 against 1.4 for the grid's state, and 96 % of the hidden values of the output MLP were
+  below -6, where swish has no gradient.
