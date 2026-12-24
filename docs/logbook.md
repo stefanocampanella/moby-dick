@@ -2546,3 +2546,17 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight** (question of the maintainer, 23 Dec): a mesh is reproducible with the same builds of gmsh and seamsh; other builds
   differ by rounding, which the mesher amplifies. On Leonardo the 120 km mesh has the triangles of bjoe's.
 - **Open:** the 0.25° data do not fit in one 4-hour job of the serial partition (TODO.md).
+
+## 2026-12-24: GPU memory of Leviathan: a stack of small PRs
+
+- **Request** (maintainer): check the statements of a report on GPU memory optimizations (17 Dec, not in the repository) and
+  implement them in small PRs; test on the 1° data, on Leonardo, as JUPITER is unavailable. Then: the interpolating decoder
+  works in latent space and is designed with hierarchical meshes, as a multigrid V-cycle; the hierarchy in a PR of its own.
+- **Check** (compiled for CPU with the real graphs, before any change): at 0.25° with 50 km × 16 the decoder's edges are the
+  largest fixed cost (115.8 GiB planned, 85.7 with latents interpolated from the mesh and added to the grid's own state); at
+  1° they are not (21.6 and 20.7 GiB at 120 km × 8). Outputs interpolated from the mesh, as in the report, cannot represent
+  1-17 % of the variance of one day's changes at 0.25° (4-42 % with a mesh of 120 km).
+- **Change** (`fix/output-head-size`): with the concat trick, the first layer of an MLP had the output size instead of the
+  hidden size. Only the output network was affected (512 → 197 → 197 instead of 512 → 512 → 197), and `hidden_layers = 0`,
+  which gave two layers. Models and checkpoints made before cannot be used: applying one fails, except with `hidden_layers = 0`,
+  where its extra layer would be ignored without an error.

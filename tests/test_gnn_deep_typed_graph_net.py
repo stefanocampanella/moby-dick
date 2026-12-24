@@ -14,6 +14,8 @@
 # limitations under the License.
 """Tests of the configurable graph network (deep_typed_graph_net.py) on a small hand-made graph."""
 
+import itertools
+
 import haiku as hk
 import jax
 import numpy as np
@@ -87,6 +89,21 @@ def test_options(options):
   assert nodes.shape == (NUM_NODES, 5) and np.isfinite(nodes).all()
   if "edge_output_size" in options:
     assert output.edges[typed_graph.EdgeSetKey("e", ("n", "n"))].features.shape == (len(SENDERS), 3)
+
+
+@pytest.mark.parametrize("hidden_layers", [0, 1, 2])
+def test_the_concat_trick_has_the_layers_of_the_mlp(hidden_layers):
+  """With the concat trick (a first layer per argument, summed) the MLPs have as many layers, of the same sizes, as
+  without it. The first layer had the output size instead of the hidden size, which narrowed the output network (512 ->
+  197 -> 197 in Leviathan), and no hidden layers still gave two layers."""
+
+  def output_layers(use_concat_trick):
+    _, params = _run(use_concat_trick=use_concat_trick, mlp_num_hidden_layers=hidden_layers, mlp_hidden_size=6)
+    # The output network has one argument, so its first layer is not split; the names sort in the order of the layers.
+    return [params[name]["w"].shape for name in sorted(params) if "decoder_nodes_n" in name]
+
+  sizes = [8] + [6] * hidden_layers + [5]
+  assert output_layers(True) == output_layers(False) == list(itertools.pairwise(sizes))
 
 
 def test_repetitions_reuse_the_processor():

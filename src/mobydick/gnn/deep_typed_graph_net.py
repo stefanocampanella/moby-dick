@@ -201,17 +201,16 @@ class DeepTypedGraphNet(hk.Module):
         # https://github.com/NVIDIA/physicsnemo/blob/f4bc2336af73f9ab3e73f43e8a911267076b79ed/physicsnemo/nn/module/gnn_layers/mesh_graph_mlp.py#L369
         def concat_trick_mlp(*args, **kwargs):
           combined_args = tree.tree_flatten(args)[0] + tree.tree_flatten(kwargs)[0]
+          # The first layer of the MLP, split by argument, then the others: the layers of the branch without the trick.
+          first_size, *other_sizes = [self._mlp_hidden_size] * self._mlp_num_hidden_layers + [output_size]
           linear_layers = [
-            hk.Linear(output_size, name=name + f"_linear_concat_trick_arg_{n}") for n, _ in enumerate(combined_args)
+            hk.Linear(first_size, name=name + f"_linear_concat_trick_arg_{n}") for n, _ in enumerate(combined_args)
           ]
-          mlp = hk.nets.MLP(
-            output_sizes=[self._mlp_hidden_size] * (self._mlp_num_hidden_layers - 1) + [output_size],
-            name=name + "_mlp",
-            activation=self._activation,
-          )
           single_arg = sum(layer(arg) for layer, arg in zip(linear_layers, combined_args, strict=False))
-          single_arg = self._activation(single_arg)
-          return mlp(single_arg)
+          if not other_sizes:
+            return single_arg
+          mlp = hk.nets.MLP(output_sizes=other_sizes, name=name + "_mlp", activation=self._activation)
+          return mlp(self._activation(single_arg))
 
         return concat_trick_mlp
       else:
