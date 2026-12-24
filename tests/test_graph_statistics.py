@@ -718,6 +718,13 @@ def test_reach_matches_the_models_dependencies(steps):
     np.testing.assert_array_equal(dependencies, receptive_field, err_msg=f"node {node}")
 
 
+def test_the_steps_must_be_those_of_a_v_cycle():
+  """One number per mesh, as before the V-cycle, is an error for a hierarchy: the steps on the way up are missing."""
+  built = _built([icosahedral.get_multi_mesh_data(s) for s in (2, 1)], _grid(), 0.6)
+  with pytest.raises(ValueError, match="2 meshes need 3 numbers of steps"):
+    squashed.schedule(built, [1, 1])
+
+
 def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
   """On the way up the V-cycle each decoder ORs the coarser mesh's result into the finer mesh's state (skip
   connections, as in a U-Net), so the squashed graph of a hierarchy contains that of its finest mesh alone with the

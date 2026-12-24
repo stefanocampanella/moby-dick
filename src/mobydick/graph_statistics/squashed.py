@@ -156,9 +156,8 @@ def schedule(
   # The same matrix for every step: the list holds references, not copies.
   for level in range(max(np.flatnonzero(has_steps)) + 1):
     forward += [encoders[level], *[processors[level]] * steps_down[level]]
-  change: Operation | None = (
-    None  # How the change of the mesh `level + 1` reaches the mesh `level`, None if it has none.
-  )
+  # How the change of the mesh `level + 1` reaches the mesh `level`, None if it has none.
+  change: Operation | None = None
   for level in reversed(range(len(processors))):
     if has_steps[level]:
       forward += [change] if change else []
