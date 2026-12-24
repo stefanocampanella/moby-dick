@@ -48,6 +48,7 @@ from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.leviathan import features as model_utils
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.features import Embedder
+from mobydick.leviathan.prolongation import correct
 from mobydick.predictors import base, losses
 from mobydick.task import Task
 from mobydick.xarray_utils import xarray_jax
@@ -79,7 +80,9 @@ class Leviathan(hk.Module, base.Predictor):
     bipartite with edges going from mesh nodes to grid nodes such that each grid
     nodes is connected to the 3 vertices of the closest mesh triangle. The mesh2grid_gnn will operate in this graph. It will
     process the updated latent state of the mesh nodes, and the latent state
-    of the grid nodes, to produce the final output for the grid nodes.
+    of the grid nodes, to produce the final output for the grid nodes. With the
+    interpolating decoder (`LeviathanConfig.decoder`) the change of the mesh nodes
+    is interpolated on it instead (`leviathan.prolongation`).
 
   The model is built on top of `TypedGraph`s so the different types of nodes and
   edges can be stored and treated separately.
@@ -219,14 +222,15 @@ class Leviathan(hk.Module, base.Predictor):
       "grid2mesh", "grid_nodes", "mesh_nodes", encoder.senders, encoder.receivers
     )
     self._mesh_graph_structure = self._typed_graph("mesh", "mesh_nodes", "mesh_nodes", *mesh_graph.edges)
-    self._mesh2grid_graph_structure = self._typed_graph(
-      "mesh2grid",
-      "mesh_nodes",
-      "grid_nodes",
-      decoder.senders,
-      decoder.receivers,
-      edge_normalization=self._mesh2grid_edge_normalization_factor,
-    )
+    if self._settings.decoder == "gnn":
+      self._mesh2grid_graph_structure = self._typed_graph(
+        "mesh2grid",
+        "mesh_nodes",
+        "grid_nodes",
+        decoder.senders,
+        decoder.receivers,
+        edge_normalization=self._mesh2grid_edge_normalization_factor,
+      )
 
   def _typed_graph(
     self,
@@ -307,7 +311,12 @@ class Leviathan(hk.Module, base.Predictor):
     # [num_grid_nodes, batch, output_size]
     # One output per channel of the targets: a variable has one per depth level, or one without depth.
     num_outputs = sum(model_utils.stacked_channels(targets_template).values())
-    output_grid_nodes = self._run_mesh2grid_gnn(updated_latent_mesh_nodes, latent_grid_nodes, num_outputs)
+    if self._settings.decoder == "interpolation":
+      output_grid_nodes = self._run_interpolating_decoder(
+        latent_mesh_nodes, updated_latent_mesh_nodes, latent_grid_nodes, num_outputs
+      )
+    else:
+      output_grid_nodes = self._run_mesh2grid_gnn(updated_latent_mesh_nodes, latent_grid_nodes, num_outputs)
 
     # Convert output flat vectors for the grid nodes to the format of the output.
     # [num_grid_nodes, batch, output_size] ->
@@ -483,6 +492,29 @@ class Leviathan(hk.Module, base.Predictor):
     output_grid_nodes = mesh2grid_out.nodes["grid_nodes"].features
     assert output_grid_nodes.shape[0] == self._num_grid_nodes
     return output_grid_nodes
+
+  def _run_interpolating_decoder(
+    self,
+    latent_mesh_nodes: chex.Array,
+    updated_latent_mesh_nodes: chex.Array,
+    latent_grid_nodes: chex.Array,
+    num_outputs: int,
+  ) -> chex.Array:
+    """Adds the change of the mesh nodes' latent state over the message passing steps, interpolated, to the state of the
+    grid nodes, and extracts num_outputs features at each. Grid nodes too far from the mesh to be decoded keep their
+    state."""
+    settings = self._settings
+
+    def decode(before, after, latent_grid_nodes):
+      latent_grid_nodes = correct(
+        latent_grid_nodes, before, after, self._graphs.decoders[0], name="mesh2grid_prolongation"
+      )
+      sizes = [settings.latent_size] * settings.hidden_layers + [num_outputs]
+      return hk.nets.MLP(sizes, activation=jax.nn.swish, name="grid_node_output")(latent_grid_nodes)
+
+    if self._remat:
+      decode = hk.remat(decode, prevent_cse=self._prevent_cse)
+    return decode(latent_mesh_nodes, updated_latent_mesh_nodes, latent_grid_nodes)
 
   def _inputs_to_grid_node_features(
     self,

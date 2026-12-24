@@ -653,7 +653,7 @@ log) predicts GPU OOM before training starts.
 before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
 `connected_grid_nodes`, settings now gone; see "Graph stores"). Grid nodes are the unmasked points (what
 `connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
-model ignores the decoder weights (for the planned interpolating decoder). Saved models
+model uses the decoder weights only with the interpolating decoder. Saved models
 (`training/saved_model.py`, since 17 Dec 2026; before, an `.npz` of GraphCast's serialized `CheckPoint` dataclass,
 which cannot be loaded any more; in PR #25, of the same day, Orbax directories) are Zarr v3 directories written with zarr-python (no Orbax): the parameters (group `params`, the parameter
 `name` of Haiku module `path` as the array `params/<path>/<name>`, one chunk, Blosc-zstd with shuffle) and
@@ -667,7 +667,9 @@ may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the ta
 models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 `DeepTypedGraphNet`s (`gnn/deep_typed_graph_net.py`,
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
-(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). Feature construction is in `leviathan/features.py`;
+(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). With `decoder = "interpolation"` (24 Dec 2026) the
+decoder is a multigrid correction instead: grid state += interpolation of a linear map of the mesh state's change over the
+steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. Feature construction is in `leviathan/features.py`;
 geodesic edge features use `geometry/gis.py`.
 
 **Memory controls** (`[policy]`):
@@ -722,7 +724,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     nodes, radius `radius_query_fraction_edge_length` × the longest triangle edge at each vertex;
   - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: decoders, the 3 vertices of each receiver's closest face, with the
     barycentric `weights` of the closest point (float32; `geometry.basis.barycentric_coordinates`, one trimesh query),
-    the weights of the planned interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
+    the weights of the interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
     `inside` flag (unused). **Decoder cutoff** (15 Dec 2026, same rule for every decoder): a receiver whose orthogonal
     projection onto its closest face's plane is more than `decoder_circumradius_factor` circumradii (1.5 in every
     shipped config, ≥ 1 so that a node inside a face is never dropped) from the face's circumcentre gets no edges

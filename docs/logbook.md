@@ -2568,3 +2568,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/project-before-gather`): the layers of the senders and receivers in the edge MLPs of the message passing
   steps run once per node, before the gather; same parameters and results. For a given seed the initial values change, as
   the layers are created in another order.
+- **Change** (`feature/interpolating-decoder`): `model.decoder = "interpolation"`: the change of the mesh's latent state over its
+  steps, interpolated with the barycentric weights, is added to the grid's own latent state (`leviathan/prolongation.py`, the
+  same function for the levels of a hierarchy). Decided with the maintainer; `gnn` stays the default.

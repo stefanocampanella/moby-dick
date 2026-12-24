@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS-IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+import haiku as hk
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from mobydick.graphs import icosahedral, model_graphs
+from mobydick.leviathan.prolongation import correct, interpolate
+
+# A coarse mesh of 5 nodes in a plane and 4 finer nodes: node 2 has no decoder edges, node 3 is on a vertex. The receivers
+# are not in order.
+COARSE = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [5.0, 5.0]])
+DECODER = model_graphs.Bipartite(
+  senders=np.array([3, 1, 2, 0, 1, 2, 0, 1, 2]),
+  receivers=np.array([3, 3, 3, 0, 0, 0, 1, 1, 1]),
+  weights=np.array([1.0, 0.0, 0.0, 0.5, 0.25, 0.25, 0.2, 0.2, 0.6]),
+)
+FINE = np.array([[0.25, 0.25], [0.2, 0.6], [np.nan, np.nan], [1.0, 1.0]])
+
+
+def test_a_linear_field_is_interpolated_exactly():
+  """Latent features that are linear in the position are reproduced at the finer nodes, and nodes without decoder edges get
+  0: the weights go with their vertices, whatever the order of the edges."""
+
+  def field(positions):
+    return np.stack([positions[:, 0], 1 + 2 * positions[:, 0] - 3 * positions[:, 1]], axis=-1)[:, None]
+
+  expected = np.where(np.isnan(FINE[:, :1, None]), 0.0, field(FINE))
+  actual = interpolate(DECODER, jnp.asarray(field(COARSE), jnp.float32), len(FINE))
+  np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+
+def test_the_weights_are_not_rounded_to_bfloat16():
+  """The interpolation runs in float32, whatever the type of the state, and returns the type of the state."""
+  weights = np.array([0.501, 0.499, 0.0])  # In bfloat16: 0.5 and 0.5.
+  decoder = model_graphs.Bipartite(np.array([0, 1, 2]), np.zeros(3, int), weights)
+  values = jnp.asarray([[[1024.0]], [[-1024.0]], [[0.0]]], jnp.bfloat16)
+  result = interpolate(decoder, values, 1)
+  assert result.dtype == jnp.bfloat16
+  np.testing.assert_allclose(result.astype(jnp.float32), 2.048, rtol=2**-8)
+
+
+def _correct(fine, before, after, decoder):
+  transformed = hk.transform(lambda *states: correct(*states, decoder, name="prolongation"))
+  params = transformed.init(jax.random.key(0), fine, before, after)
+  return transformed.apply(params, None, fine, before, after), params
+
+
+def test_only_the_change_of_the_coarser_level_corrects_the_finer_one():
+  """A coarser level that leaves its state as it came gives no correction, whatever the state: this is the multigrid
+  correction, not the interpolation of the coarse state. A change reaches the decoded nodes only."""
+  rng = np.random.default_rng(0)
+  fine, before = rng.normal(size=(4, 2, 6)).astype(np.float32), rng.normal(size=(5, 2, 3)).astype(np.float32)
+  unchanged, params = _correct(fine, before, before, DECODER)
+  np.testing.assert_array_equal(unchanged, fine)
+  assert jax.tree.map(np.shape, params) == {"prolongation": {"w": (3, 6)}}
+  corrected, _ = _correct(fine, before, before + 1.0, DECODER)
+  np.testing.assert_array_equal(corrected[2], fine[2])
+  assert (np.abs(corrected - fine)[[0, 1, 3]].max(axis=(1, 2)) > 1e-3).all()
+
+
+@pytest.mark.parametrize("level", [0, 1])
+def test_every_decoder_of_a_hierarchy_is_a_prolongation(tiny_model, level):
+  """The same function serves mesh to grid and coarser mesh to finer mesh, with the decoders of the graph store: a
+  constant change gives a constant correction at every decoded node."""
+  meshes = [icosahedral.get_multi_mesh_data(splits) for splits in (2, 1)]
+  graphs = model_graphs.build(meshes, tiny_model.graphs().grid, 0.6, 1.5)
+  decoder = graphs.decoders[level]
+  num_senders = len(meshes[level].mesh_graph.vertices)
+  num_receivers = len(graphs.grid_points) if level == 0 else len(meshes[0].mesh_graph.vertices)
+  result = interpolate(decoder, jnp.ones((num_senders, 1, 2)), num_receivers)
+  decoded = np.isin(np.arange(num_receivers), decoder.receivers)
+  np.testing.assert_allclose(result, np.broadcast_to(decoded[:, None, None], result.shape), atol=1e-6)

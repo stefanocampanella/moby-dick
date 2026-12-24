@@ -76,6 +76,8 @@ latent_size = 512
 # validation loss for its cost; 40 km x 16 is 1.4 % lower at 2.2x the step time and needs edge_chunk_size = 262144.
 gnn_msg_steps = 16
 hidden_layers = 1
+# How the grid takes the result of the mesh: "gnn", or "interpolation" (of the change of the latent state, much less memory).
+decoder = "gnn"
 
 # Level weights sum to 1, so a volume variable's loss is about 1/49 of a surface variable's at 49 levels: a weight of
 # 1/49 makes the surface variable count as one volume variable. Change it with the number of levels.
