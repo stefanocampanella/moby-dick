@@ -99,6 +99,30 @@ def test_validation_ends_before_the_test_period(training_configs, reference):
     pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=3)
 
 
+def test_windows_of_several_steps(training_configs, reference):
+  """With `steps`, the targets and forcings are the days after the input, one per step and in order, up to train_end in
+  training and within the validation period in validation."""
+  dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
+  sections = _sections(training_configs, dataset)
+  one, three = (pipeline.get_map_dataset(**sections, seed=0, steps=steps) for steps in (1, 3))
+  sample = three[0]
+  assert sample is not None and one[0] is not None
+  assert sample[0].sizes["time"] == 1
+  days = [np.timedelta64(day, "D") for day in (1, 2, 3)]
+  assert sample[1]["time"].values.tolist() == sample[2]["time"].values.tolist() == np.array(days, "m8[ns]").tolist()
+
+  validation = pipeline.get_validation_dataset(**sections, num_samples=1, steps=3)
+  window = validation[0]
+  assert window is not None
+  inputs, targets, _ = window
+  expected = select_levels(reference, list(training_configs.task.levels))["thetao"]
+  read = [inputs["thetao"].isel(batch=0), targets["thetao"].isel(batch=0)]
+  for values, period in zip(read, (["2020-03-02"], ["2020-03-03", "2020-03-04", "2020-03-05"]), strict=True):
+    np.testing.assert_allclose(values.values, expected.sel(time=np.array(period, "M8[ns]")).values, atol=2e-6)
+  with pytest.raises(ValueError, match="validation period has 1"):
+    pipeline.get_validation_dataset(**sections, num_samples=2, steps=3)
+
+
 @pytest.mark.parametrize("num_workers", [0, 1])
 def test_stream_with_grain_workers(training_configs, num_workers):
   """Grain workers get the pickled pipeline and reopen the store; batches match those read in this process."""

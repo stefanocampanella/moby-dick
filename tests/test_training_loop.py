@@ -117,6 +117,21 @@ def test_latest_and_best_checkpoints_are_kept(tmp_path):
   ckpt_mngr.close()
 
 
+def test_checkpoints_ranked_by_the_rollouts(tmp_path):
+  """With best_metric = "rollout_loss" the best checkpoint is that of the best rollouts, although its one-step loss is not
+  the lowest, as after training on several steps; one whose rollouts diverged (NaN) is never the best."""
+  settings = CheckpointConfig(best_metric="rollout_loss", enable_async_checkpointing=False)
+  ckpt_mngr = orbax_utils.get_checkpoint_manager(tmp_path, settings, scored=True)
+  for step, one_step, rollout in ((9, 0.3, float("nan")), (19, 0.1, 2.0), (29, 0.2, 1.0), (39, 0.1, float("nan"))):
+    metrics = {orbax_utils.VALID_LOSS: one_step, orbax_utils.ROLLOUT_LOSS: rollout}
+    params = ocp.args.PyTreeSave({"w": jnp.full(2, step)})
+    ckpt_mngr.save(step, args=ocp.args.Composite(params=params), metrics=metrics, force=True)
+    ckpt_mngr.wait_until_finished()
+  assert ckpt_mngr.all_steps() == [29, 39]
+  assert ckpt_mngr.best_step() == 29
+  ckpt_mngr.close()
+
+
 def test_without_validation_the_latest_checkpoints_are_kept(tmp_path):
   checkpoints = CheckpointConfig(keep_latest=2, enable_async_checkpointing=False)
   ckpt_mngr = orbax_utils.get_checkpoint_manager(tmp_path, checkpoints, scored=False)

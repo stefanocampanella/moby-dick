@@ -2586,3 +2586,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight** (reviews of the stack): chunks that did not divide the rows took more memory than none, as every argument was
   padded in a copy (now the last chunk overlaps the one before). The statistics overstated the reach where a mesh without
   steps lies between others, and on edges with an interpolation weight of 0.
+
+## 2026-12-24: training and validation on several steps
+
+- **Request** (maintainer): 10-day autoregressive rollouts during validation, optimization of more than one step, and a sketch
+  of GraphCast's curriculum without launching several jobs by hand.
+- **Change** (`feature/autoregressive-training`): `autoregressive_steps`, `[validation.rollout]` and `checkpoints.best_metric`; the
+  pipeline reads windows of several steps. GraphCast's autoregressive predictor, unused until now, needed one fix around it:
+  the loss masks passed their layer thickness on to the predictions, whose structure then differed from that of the inputs.
+- **Experiment** (Leonardo, one A100, 1° data): 12 steps take 17.0 GiB against 15.1 for one at 120 km × 8, 47.5 against 45.3 at
+  50 km × 16, and 14.5 times the time. No skill measured yet.
+- **Sketch** (`docs/training-curriculum.md`): a prototype of the curriculum on a tiny model gives the same losses whole and
+  resumed around each change of phase. GraphCast's 1,000 updates per number of steps would cost twice our whole training: scaled
+  to our 40,000 updates it is about 125.

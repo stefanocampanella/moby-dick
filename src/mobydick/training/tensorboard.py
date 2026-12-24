@@ -56,3 +56,14 @@ class TensorboardLogger:
         self._summary.scalar(f"{prefix}/{key}", value, step=current_step)
       if lr is not None:
         self._summary.scalar("learning_rate", lr, step=current_step)
+
+  def log_rollouts(self, current_step: int, metrics: JAXLossAndDiagnostics) -> None:
+    """Write the losses of the rollouts (arrays over their steps): the mean over the steps, and that of each step."""
+    if jax.process_index() != 0:
+      return
+    loss, diagnostics = jax.device_get(metrics)
+    with self._summary_writer.as_default():
+      for key, values in {"loss": loss, **diagnostics}.items():
+        self._summary.scalar(f"rollout/{key}", values.mean(), step=current_step)
+        for index, value in enumerate(values, start=1):
+          self._summary.scalar(f"rollout_{key}/step_{index:02d}", value, step=current_step)

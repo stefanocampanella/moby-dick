@@ -25,6 +25,8 @@ license = """
   for the attribution statement. \
   """
 training_steps = 5_000
+# Steps predicted from the model's own predictions in each training step, all in the loss (time and data grow with them).
+autoregressive_steps = 1
 seed = 42
 
 [task]
@@ -161,8 +163,16 @@ save_interval_steps = 500
 # The latest checkpoints are kept for resuming, the best by validation loss for the final model.
 keep_latest = 1
 keep_best = 1
+# What "best" means: "valid_loss" (one step), or "rollout_loss" (the mean over [validation.rollout]), e.g. to train on several steps.
+best_metric = "valid_loss"
 
 # Validation loss on windows between grain_dataset.train_end and validation_end, the same windows in every run.
 [validation]
 interval_steps = 250
 num_samples = 128
+
+# Forecasts of 10 days, each day from the prediction of the one before, on windows evenly spaced over the same period.
+[validation.rollout]
+steps = 10
+interval_steps = 500
+num_samples = 32
