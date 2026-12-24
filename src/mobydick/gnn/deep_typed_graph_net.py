@@ -452,7 +452,8 @@ class DeepTypedGraphNet(hk.Module):
     )
 
   def _process_step(self, processor_network_k, latent_graph_prev_k: typed_graph.TypedGraph) -> typed_graph.TypedGraph:
-    """Single step of message passing with node/edge residual connections."""
+    """Single step of message passing with residual connections of the updated node and edge sets (those with a latent
+    size); the others pass as they are."""
 
     # One step of message passing.
     latent_graph_k = processor_network_k(latent_graph_prev_k)
@@ -460,11 +461,17 @@ class DeepTypedGraphNet(hk.Module):
     # Add residuals.
     nodes_with_residuals = {}
     for k, prev_set in latent_graph_prev_k.nodes.items():
-      nodes_with_residuals[k] = prev_set._replace(features=prev_set.features + latent_graph_k.nodes[k].features)
+      updated = k in self._node_latent_size
+      nodes_with_residuals[k] = (
+        prev_set._replace(features=prev_set.features + latent_graph_k.nodes[k].features) if updated else prev_set
+      )
 
     edges_with_residuals = {}
     for k, prev_set in latent_graph_prev_k.edges.items():
-      edges_with_residuals[k] = prev_set._replace(features=prev_set.features + latent_graph_k.edges[k].features)
+      updated = k.name in self._edge_latent_size
+      edges_with_residuals[k] = (
+        prev_set._replace(features=prev_set.features + latent_graph_k.edges[k].features) if updated else prev_set
+      )
 
     latent_graph_k = latent_graph_k._replace(nodes=nodes_with_residuals, edges=edges_with_residuals)
     return latent_graph_k

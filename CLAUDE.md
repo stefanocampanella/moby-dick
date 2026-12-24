@@ -649,7 +649,7 @@ log) predicts GPU OOM before training starts.
 `predictors/autoregressive.py` / `predictors/rollout.py` handle multi-step.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
-(`_graphs: model_graphs.ModelGraphs`, one mesh; a hierarchy is refused) and builds no connectivity (since 14 Dec 2026;
+(`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;
 before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
 `connected_grid_nodes`, settings now gone; see "Graph stores"). Grid nodes are the unmasked points (what
 `connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
@@ -669,7 +669,10 @@ models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
 (mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). With `decoder = "interpolation"` (24 Dec 2026) the
 decoder is a multigrid correction instead: grid state += interpolation of a linear map of the mesh state's change over the
-steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. Feature construction is in `leviathan/features.py`;
+steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. **Hierarchies** (24 Dec 2026) run as a
+V-cycle (`_run_v_cycle`) with this decoder and `gnn_msg_steps = [4, 8, 4]` (2 n − 1 numbers for n meshes): steps on a mesh,
+the learned encoder to the next one (it updates the coarser nodes only), its part of the cycle, its interpolated change
+added back, more steps with parameters of their own. Feature construction is in `leviathan/features.py`;
 geodesic edge features use `geometry/gis.py`.
 
 **Memory controls** (`[policy]`):

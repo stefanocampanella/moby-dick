@@ -27,7 +27,10 @@ class LeviathanConfig(BaseModel):
     default="leviathan", description="The model to train, a key of mobydick.models.MODELS."
   )
   latent_size: PositiveInt
-  gnn_msg_steps: PositiveInt
+  gnn_msg_steps: PositiveInt | tuple[NonNegativeInt, ...] = Field(
+    description="Message passing steps on the mesh; for a hierarchy, the steps along a V-cycle, on each mesh from the "
+    "finest to the coarsest and back: [4, 8, 4] for two meshes, [2, 2, 8, 2, 2] for three.",
+  )
   hidden_layers: NonNegativeInt
   per_variable_weights: dict[str, float] = Field(default_factory=dict)
   decoder: Literal["gnn", "interpolation"] = Field(
@@ -52,4 +55,17 @@ class LeviathanConfig(BaseModel):
   def check_decoder(self) -> "LeviathanConfig":
     if self.decoder != "gnn" and self.mesh2grid_edge_normalization_factor is not None:
       raise ValueError("mesh2grid_edge_normalization_factor applies to the edges of the gnn decoder only")
+    return self
+
+  @property
+  def cycle_steps(self) -> tuple[int, ...]:
+    """The message passing steps along the V-cycle: 2 n - 1 numbers for n meshes."""
+    return (self.gnn_msg_steps,) if isinstance(self.gnn_msg_steps, int) else self.gnn_msg_steps
+
+  @model_validator(mode="after")
+  def check_cycle(self) -> "LeviathanConfig":
+    if len(self.cycle_steps) % 2 == 0 or not any(self.cycle_steps):
+      raise ValueError(f"gnn_msg_steps must have 2 n - 1 numbers for n meshes, not all 0, not {self.gnn_msg_steps}")
+    if len(self.cycle_steps) > 1 and self.decoder != "interpolation":
+      raise ValueError('A hierarchy of meshes needs decoder = "interpolation"')
     return self

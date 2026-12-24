@@ -2571,3 +2571,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/interpolating-decoder`): `model.decoder = "interpolation"`: the change of the mesh's latent state over its
   steps, interpolated with the barycentric weights, is added to the grid's own latent state (`leviathan/prolongation.py`, the
   same function for the levels of a hierarchy). Decided with the maintainer; `gnn` stays the default.
+- **Change** (`feature/v-cycle`): Leviathan runs on hierarchies, as a multigrid V-cycle: `model.gnn_msg_steps = [4, 8, 4]` gives
+  the steps on each mesh on the way down and up; learned encoders between meshes, the interpolated change on the way up.
+  With one mesh the parameters and predictions are bit for bit those of before.
