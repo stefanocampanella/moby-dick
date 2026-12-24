@@ -2527,3 +2527,22 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   persistence, per validation day, variable and level, in the units of the fields; `scripts/train.sh --evaluate`;
   `clusters/jupiter/slurm/representation_study.sh` trains and evaluates both representations, by precision and seed, with
   the residual scales of the anomalies. Nothing submitted: the store of raw fields and its scales are to be made first.
+
+## 2026-12-24: Leonardo (PR Q)
+
+- **Request** (maintainer): JUPITER is unavailable for security updates and the holidays: prepare on CINECA's Leonardo the
+  images, the 1° data, the meshes and the scripts for short training experiments, before the memory optimizations of the
+  model. Work done over SSH from bjoe, 0:00–2:30 CET.
+- **Change** (PR Q, `feature/leonardo`): `clusters/leonardo` (environment, `build.slurm`, `data.slurm`, `train.slurm`), its bats
+  tests, and the image recipes, which did not build on x86-64: Spack's OpenSSL is in `lib64`, which the library path left
+  out; the mesh image, never built before, looked for the license texts in the wrong place, had no git to fetch seamsh and no
+  path to PROJ's database.
+- **Experiment:** both images built on the serial partition; the tests pass in both (856 in the training image, the mesh
+  tests skipped; 885 in the mesh image). The 1° data made there from S3 in an hour of jobs equal bjoe's to rounding.
+  1,000 training steps on 2 nodes, evaluated; a run stopped at the time limit and resumed. About 30 h of the GPU budget and
+  58 core-hours of `PNRR_MER`.
+- **Insight:** NVIDIA's CUDA 13.4 compatibility libraries work on the 535 driver of the nodes, against NVIDIA's current
+  tables, only with `apptainer run`. `--gpu-bind=single:1`, as on JUPITER, hides from three processes of four the GPU they ask for.
+- **Insight** (question of the maintainer, 23 Dec): a mesh is reproducible with the same builds of gmsh and seamsh; other builds
+  differ by rounding, which the mesher amplifies. On Leonardo the 120 km mesh has the triangles of bjoe's.
+- **Open:** the 0.25° data do not fit in one 4-hour job of the serial partition (TODO.md).

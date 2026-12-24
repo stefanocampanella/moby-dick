@@ -195,8 +195,8 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   bats-support v0.3.0, bats-assert v2.2.4 and bats-file v0.4.0 are git submodules in `tests/bats/helpers` (`git
   submodule update --init`); `common.bash` gives each test its own project directory and stand-ins (`stub`) for
   `apptainer`, `srun`, `sbatch` and `module`, which record their calls. They cover `scripts/data.sh`,
-  `scripts/train.sh` (skipped without GNU getopt, e.g. on macOS) and the JUPITER launchers (`train.slurm`,
-  `data.slurm`, `mesh_study.sh` with the real `demo_5000.toml`). Run `tests/bats/helpers/bats-core/bin/bats
+  `scripts/train.sh` (skipped without GNU getopt, e.g. on macOS), the JUPITER launchers (`train.slurm`,
+  `data.slurm`, `mesh_study.sh` with the real `demo_5000.toml`) and Leonardo's. Run `tests/bats/helpers/bats-core/bin/bats
   tests/bats` (a few seconds). ShellCheck checks them too (settings in `tests/bats/.shellcheckrc`).
 - CI (`.github/workflows/ci.yml`, GitHub Actions, pushes to `develop`/`main` and pull requests), five independent
   jobs: `lint` (ruff and ShellCheck hooks, `setup-python` and pre-commit only), `reuse` (the REUSE hook), `secrets`
@@ -247,6 +247,44 @@ or container runtimes) the outcome differs and has to be checked again. The imag
   the check (about 1 s) repeats in each container. The link itself was made when the image was built.
 - After a kernel driver upgrade to 615 or later, `cudaCheck` decides whether `lib.real` is used, and `exec` uses the
   host driver anyway: no rebuild needed for that.
+
+### Leonardo (CINECA)
+
+Since 24 Dec 2026 (`clusters/leonardo`; everything here checked on that day with the 1° data):
+- **Access:** SSH with a certificate of 12 hours (`step ssh login`). Login nodes stop a process after 10 minutes of CPU
+  time.
+- **Partitions:**
+  - `lrd_all_serial` (login nodes in the queue): the only place with internet and longer CPU time. Free; 4 cores (8
+    threads), 30,800 MB, 4 hours and one node per user *in all*, so full-size jobs run one at a time.
+    `--gres=tmpfs:200G` gives local disk.
+  - `boost_usr_prod`: 4 A100 of 64 GB, 32 cores, 502 GB per node, no local disk (10 GB `/tmp` in memory), no internet.
+    A node costs 32 h of budget per hour. `--qos=boost_qos_dbg`: 30 minutes, 8 nodes, 2 running jobs, started within
+    seconds.
+  - `dcgp_usr_prod`: 112 cores, 502 GB, no internet; 112 h per hour, with the accounts of the CPU partition (`saldo -b
+    --dcgp`); `dcgp_qos_dbg` for 30 minutes on 2 nodes.
+- **Images** are built on the serial partition (`build.slurm`; 16 min for the training image, 6 for the mesh image): user
+  namespaces, which Apptainer without root needs, are off on login nodes and on in all three partitions. `spack
+  containerize` takes a second on a login node.
+- **CUDA:** the kernel driver is 535.274.02 (CUDA 12.2). The image's CUDA 13.4 works on it through NVIDIA's forward
+  compatibility libraries, although NVIDIA's current tables start at driver 580. Only `apptainer run` finds them (NVIDIA's
+  entrypoint, as `train.sh` does); with `exec` JAX loads the host's library and finds no device.
+- **No `--gpu-bind`:** with it a process sees one GPU, number 0, while JAX asks for the GPU of the process's local number.
+- **Binds:** Apptainer mounts only the home and the current directory: `APPTAINER_BIND` in `.env`.
+- **Files:** checkout, images and the local copy of the dataset under `$WORK/{moby-dick,ocean_v2}`, the training store, scales,
+  mask and graph stores under `$FAST/ocean_v2` (1 TB each, not purged). `$SCRATCH` deletes files not accessed for 40 days.
+- **Data at 1°** (snapshot `V9FEYYEZJ3RTAQNDHXRG`): download 34 min on the serial partition (4 workers, 32 I/O threads;
+  about 170 MB/s, 24 GB of memory), then on one DCGP node mask 20 s, climatology 9 min (32 workers, 64 I/O threads), store of
+  anomalies 10 min (64), scales 7 min (32), 124 GB of memory at most, about 50 core-hours in all. Equal to bjoe's: the
+  shards of the copy compared bit for bit, the anomalies and scales to rounding.
+- **0.25° does not fit in one serial job:** about 5.5 TB at that speed take 9 hours, and `download` cannot resume or append
+  (TODO.md).
+- **Meshes:** `uniform_120km` made there has the same triangles as bjoe's, its vertices within 1 µm; the store in use is
+  bjoe's. Different builds of the mesher (the laptop's) give different meshes (see "Meshes"): copy graph stores.
+- **Training** (`demo_5000` at 1°, 120 km × 8, 8 cores per process): 0.65 s per step on 1 and on 2 nodes (data 0.02 s), the first
+  step ends 75 s after launch, 16.9 GiB of GPU memory planned per device. A preempted run saves and resumes.
+  One start took 300 s, compiling 4 to 7 times slower than usual, and did not recur: cause unknown.
+  1,000 steps on 2 nodes (warm-up 100, decay to step 1,000; 17 min): validation loss 0.097 at step 250, 0.079 at the end;
+  errors over persistence 0.80 for `zos`, 0.87 for `thetao` and about 0.5 for `uo` and `vo` near the surface.
 
 ## Local copy of the dataset
 
@@ -741,7 +779,11 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   minimum of the fields. Invalid settings and an existing output fail before meshing.
 - **Tests:** `tests/test_meshing_config.py` validates the shipped configs (and that uniform ones name their size) and
   meshes a synthetic coastline (a ring at 70°S, 1000 km, 0.5 s).
-- **Reproducibility:** regenerating `uniform_120km` with the current code gives identical vertices and triangles.
+- **Reproducibility:** regenerating a mesh with the same builds of gmsh and seamsh gives the same triangles (23–24 Dec 2026,
+  `uniform_120km`: bit-identical on one machine, vertices within 1 µm on another processor). Other builds give another
+  mesh of the same quality (94,640 vertices on the laptop, 94,591 on bjoe): rounding decides which points the mesher
+  inserts, and shifting the coastline by 0.01 mm changes it as much. The config does not identify a mesh, the graph store
+  does: copy it.
 - **Fixed on 30 Oct 2026:**
   - `write_ocean_mesh` wrote the whole mesh with every view (`PostProcessing.SaveMesh = 1`); now only with the first.
     Files written before then hold the mesh once per view (twice for the uniform meshes): they still read correctly.
@@ -1013,7 +1055,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       micromamba `mambaorg/micromamba:2.10.0`, `containers/mesh-environment.yml`: conda-forge GDAL 3.13.1 and gmsh
       4.15.2 with `python-gmsh`, which has the pip metadata, so `pip install ".[mesh]"` keeps it; PyPI has no aarch64
       gmsh wheel) has no NVIDIA software and can be published as a GPL-3.0-or-later combination with sources and
-      licence texts (`/licenses`). It was not built on the laptop (no Apptainer): build it on JUPITER and run the mesh
+      licence texts (`/licenses`). It was first built on 24 Dec 2026 (four fixes) and passes the mesh
       tests in it. The CI job `tests` uses the same environment file.
     - Native libraries: GDAL, PROJ MIT; GEOS LGPL-2.1 (dynamically linked: fine); gcc runtime GPL with the runtime
       exception; Spack's and Ubuntu's readline (GPL-3.0) are not linked by GDAL; OpenCASCADE (with gmsh) LGPL-2.1.
