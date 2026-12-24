@@ -67,10 +67,19 @@ def test_only_the_change_of_the_coarser_level_corrects_the_finer_one():
   fine, before = rng.normal(size=(4, 2, 6)).astype(np.float32), rng.normal(size=(5, 2, 3)).astype(np.float32)
   unchanged, params = _correct(fine, before, before, DECODER)
   np.testing.assert_array_equal(unchanged, fine)
-  assert jax.tree.map(np.shape, params) == {"prolongation": {"w": (3, 6)}}
+  assert jax.tree.map(np.shape, params) == {"prolongation": {"w": (3, 6)}, "prolongation_layer_norm": {"scale": (6,)}}
   corrected, _ = _correct(fine, before, before + 1.0, DECODER)
   np.testing.assert_array_equal(corrected[2], fine[2])
   assert (np.abs(corrected - fine)[[0, 1, 3]].max(axis=(1, 2)) > 1e-3).all()
+
+
+def test_the_correction_is_bounded():
+  """However much the coarser level's state changes, the correction has the size of the other updates of a latent state:
+  without the normalization, the output layer's activations saturated and most trainings stopped learning."""
+  rng = np.random.default_rng(0)
+  fine, before = np.zeros((4, 2, 64), np.float32), rng.normal(size=(5, 2, 64)).astype(np.float32)
+  corrected, _ = _correct(fine, before, before + 1e3 * rng.normal(size=before.shape).astype(np.float32), DECODER)
+  assert np.sqrt(np.mean(np.square(corrected), axis=-1)).max() < 1.01
 
 
 @pytest.mark.parametrize("level", [0, 1])
