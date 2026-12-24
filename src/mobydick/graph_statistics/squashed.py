@@ -31,17 +31,20 @@ L hops: true for L = 1, and (I + P)^(L+1) x = (I + P)^L x OR P (I + P)^L x adds 
 hops, which are the nodes within L + 1 hops. This is the OR of the powers of P that the comment of `mobydick.graphs.pruning`
 sums, computed one step at a time.
 
-The schedule (`schedule`) is a V-cycle, as in the planned hierarchical processor (mesh 0 the finest, L_i steps on
-mesh i):
-  grid -> mesh 0, L_0 steps, mesh 0 -> mesh 1, L_1 steps, ..., mesh K-1 -> mesh K-2, ..., mesh 1 -> mesh 0,
-  mesh 0 -> grid.
-On the way up, each decoder adds the coarser mesh's result to the finer mesh's state computed on the way down (the
-skip connections of a U-Net): x_{i-1} <- x_{i-1} OR (D_i x_i), with x_{i-1} the state after its L_{i-1} steps. The
-finer state is kept, so the paths that never leave mesh i-1 still count; replacing it by D_i x_i would lose them.
-There are no message passing steps on the way up. For one mesh with L steps, and for two meshes:
+The schedule (`schedule`) is the V-cycle of the model (`mobydick.leviathan.model`; mesh 0 the finest, L_i steps on mesh i on
+the way down and U_i on the way up; the coarsest mesh K has only L_K):
+  grid -> mesh 0, L_0 steps, mesh 0 -> mesh 1, L_1 steps, ..., mesh K-1 -> mesh K, L_K steps,
+  mesh K -> mesh K-1, U_(K-1) steps, ..., mesh 1 -> mesh 0, U_0 steps, mesh 0 -> grid.
+On the way up, each decoder adds the coarser mesh's result to the finer mesh's state computed on the way down:
+x_{i-1} <- x_{i-1} OR (D_i x_i), with x_{i-1} the state after its L_{i-1} steps. The finer state is kept, so the paths that
+never leave mesh i-1 still count; replacing it by D_i x_i would lose them. What a mesh hands back is the change of its
+state: one without steps hands on only what it gets from the coarser ones, and nothing if they have none either. The edges
+between meshes interpolate, so those with a weight of 0 are left out; those from mesh 0 to the grid all count, as in the
+"gnn" decoder (with "interpolation" the reach is an upper bound at the few grid points on an edge of a face). For one mesh with L steps, and
+for two meshes:
 
-  S = I + D_0 (I + P_0)^L_0 E_0
-  S = I + D_0 [(I + P_0)^L_0 + D_1 (I + P_1)^L_1 E_1 (I + P_0)^L_0] E_0
+  S = I + D_0 (I + P_0)^L E_0
+  S = I + D_0 (I + P_0)^U_0 [I + D_1 (I + P_1)^L_1 E_1] (I + P_0)^L_0 E_0
 
 (I: every grid node keeps its own input, so the squashed graph has a self-loop at every node; the statistics leave
 them out.)
@@ -107,8 +110,9 @@ class Operation:
 
 
 def adjacency(graph: Graph) -> scipy.sparse.csr_array:
-  """The boolean adjacency matrix of `graph`: True at (receiver, sender) for every edge."""
-  edges = np.ones(len(graph.senders), dtype=bool)
+  """The boolean adjacency matrix of `graph`: True at (receiver, sender) for every edge that carries information, all but
+  those with an interpolation weight of 0."""
+  edges = np.ones(len(graph.senders), dtype=bool) if graph.weights is None else graph.weights != 0
   shape = (graph.receiver_nodes.size, graph.sender_nodes.size)
   # Duplicate edges are summed when converting to CSR, which for booleans is OR.
   return scipy.sparse.csr_array((edges, (graph.receivers, graph.senders)), shape=shape)
@@ -119,6 +123,12 @@ def _operation(graph: Graph) -> Operation:
   return Operation(graph.name, graph.sender_nodes.name, graph.receiver_nodes.name, matrix, matrix.T.tocsr())
 
 
+def _compose(second: Operation, first: Operation) -> Operation:
+  """`first`, then `second` on its result only, not on the state of the level in between."""
+  matrix = (second.matrix @ first.matrix).tocsr()
+  return Operation(f"{first.name}, {second.name}", first.source, second.target, matrix, matrix.T.tocsr())
+
+
 def graph_operations(graphs: Sequence[Graph]) -> dict[str, Operation]:
   """The operation of every graph, by name: build them once when several schedules use them."""
   return {graph.name: _operation(graph) for graph in graphs}
@@ -127,18 +137,37 @@ def graph_operations(graphs: Sequence[Graph]) -> dict[str, Operation]:
 def schedule(
   graphs: Sequence[Graph], steps: Sequence[int], operations: dict[str, Operation] | None = None
 ) -> list[Operation]:
-  """The operations of a forward pass in V-cycle order: each encoder (finest first) followed by `steps[i]` message
-  passing steps on its mesh i, then the decoders (coarsest first); `graphs` are those of `graphs.model_graphs`, and
-  `operations` those of `graph_operations` (built here if not given)."""
+  """The operations of a forward pass: a V-cycle with `steps` message passing steps along it, on each mesh from the finest
+  to the coarsest and back (2 n - 1 numbers for n meshes, the model's gnn_msg_steps); `graphs` are those of
+  `graphs.model_graphs`, and `operations` those of `graph_operations` (built here if not given)."""
   operations = operations or graph_operations(graphs)
   encoders = [operations[g.name] for g in graphs if g.kind == "encoder"]
   processors = [operations[g.name] for g in graphs if g.kind == "processor"]
-  decoders = [operations[g.name] for g in graphs if g.kind == "decoder"]
+  decoders = [operations[g.name] for g in graphs if g.kind == "decoder"][::-1]  # Finest first, as the others.
+  if len(steps) != 2 * len(processors) - 1:
+    raise ValueError(f"{len(processors)} meshes need {2 * len(processors) - 1} numbers of steps, not {list(steps)}")
+  steps_down, steps_up = steps[: len(processors)], steps[::-1][: len(processors) - 1]
+  if len(steps) == 1:
+    return [encoders[0], *[processors[0]] * steps[0], decoders[0]]
+  has_steps = [bool(steps[i] or steps[-1 - i]) for i in range(len(processors))]
+  if not any(has_steps):
+    return []  # No mesh changes its state: none hands anything back.
   forward = []
-  for encoder, processor, mesh_steps in zip(encoders, processors, steps, strict=True):
-    # The same matrix for every step: the list holds references, not copies.
-    forward += [encoder, *[processor] * mesh_steps]
-  return forward + decoders
+  # The same matrix for every step: the list holds references, not copies.
+  for level in range(max(np.flatnonzero(has_steps)) + 1):
+    forward += [encoders[level], *[processors[level]] * steps_down[level]]
+  change: Operation | None = (
+    None  # How the change of the mesh `level + 1` reaches the mesh `level`, None if it has none.
+  )
+  for level in reversed(range(len(processors))):
+    if has_steps[level]:
+      forward += [change] if change else []
+      forward += [processors[level]] * (steps_up[level] if level < len(steps_up) else 0)
+      change = decoders[level]
+    elif change:
+      # The change of a mesh without steps is the correction it gets, not the state its encoder gave it.
+      change = _compose(decoders[level], change)
+  return [*forward, change] if change else forward
 
 
 def node_sizes(graphs: Sequence[Graph]) -> dict[str, int]:
@@ -190,7 +219,7 @@ def squashed_statistics(
   rng: np.random.Generator,
   operations: dict[str, Operation] | None = None,
 ) -> dict[str, Any]:
-  """Statistics of the squashed grid-to-grid graph of `graphs` with `steps[i]` message passing steps on mesh i, from
+  """Statistics of the squashed grid-to-grid graph of `graphs` with `steps` along the V-cycle (`schedule`), from
   the sampled grid nodes `nodes`, as senders (forward: out-degrees, horizon, domains of influence) and as receivers
   (backward: in-degrees, receptive fields). Self-loops are left out."""
   grid = next(g.sender_nodes for g in graphs if g.kind == "encoder")
@@ -228,7 +257,9 @@ def squashed_statistics(
   pairs = np.concatenate(distances) if distances else np.zeros(0)
   pair_weights = np.concatenate(weights) if weights else np.zeros(0)
   return {
-    "message_passing_steps": described("Message passing steps on each mesh, finest first (V-cycle)", list(steps)),
+    "message_passing_steps": described(
+      "Message passing steps along the V-cycle: on each mesh, finest first, and back", list(steps)
+    ),
     "nodes": described("Grid nodes (unmasked points)", num_nodes),
     "sampled_nodes": described("Grid nodes sampled as senders (forward) and as receivers (backward)", len(nodes)),
     "edges": described(
@@ -275,7 +306,7 @@ def steps_to_connect(
   targets: np.ndarray,
   max_steps: int,
 ) -> int | None:
-  """The fewest message passing steps (the same on every mesh) with which the input at some grid node of `sources`
+  """The fewest message passing steps (the same on every mesh, on the way down and up) with which the input at some grid node of `sources`
   reaches the output at some grid node of `targets` (boolean masks over the grid nodes), or None if `max_steps` are not
   enough. Reach grows with the steps (each step ORs into the state), so a bisection finds it."""
   grid = next(g.sender_nodes for g in graphs if g.kind == "encoder")
@@ -283,7 +314,7 @@ def steps_to_connect(
   num_meshes = sum(g.kind == "processor" for g in graphs)
 
   def connected(steps: int) -> bool:
-    forward = schedule(graphs, [steps] * num_meshes, operations)
+    forward = schedule(graphs, [steps] * (2 * num_meshes - 1), operations)
     return bool(np.any(propagate(forward, sizes, grid.name, sources[:, None])[:, 0] & targets))
 
   if not (sources.any() and targets.any() and connected(max_steps)):
@@ -307,7 +338,7 @@ def basin_connectivity(
   operations: dict[str, Operation] | None = None,
 ) -> dict[str, Any]:
   """Connectivity of a basin and its nearby ocean (boolean masks over the grid nodes) in the squashed graph with
-  `steps[i]` message passing steps on mesh i: the shares of each region's nodes whose input reaches the other region
+  `steps` along the V-cycle (`schedule`): the shares of each region's nodes whose input reaches the other region
   (exact, from the union of each region: one column each, backward), and the fewest steps that connect them in each
   direction. Nodes in both regions (polygons meeting at a strait) count for the basin only: shared nodes would link
   the regions with no step at all."""

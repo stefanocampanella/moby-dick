@@ -135,8 +135,8 @@ class GraphStatisticsConfig(BaseModel):
   )
   message_passing_steps: list[NonNegativeInt] = Field(
     min_length=1,
-    description="Message passing steps of each mesh's processor, finest first (the model's gnn_msg_steps for one "
-    "mesh; in a hierarchy, the steps on each mesh on the way down the V-cycle)",
+    description="The model's gnn_msg_steps: [16] for one mesh; for a hierarchy the steps along the V-cycle, on each mesh "
+    "from the finest to the coarsest and back, e.g. [4, 8, 4] for two meshes",
   )
   num_sources: NonNegativeInt = Field(
     default=32,

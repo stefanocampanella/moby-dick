@@ -57,6 +57,7 @@ class Graph:
   sender_nodes: NodeSet
   receiver_nodes: NodeSet
   mesh: MeshGraph | None = None
+  weights: np.ndarray | None = None  # Of the interpolation, for the decoders between meshes.
 
 
 def graph_list(graphs: ModelGraphs) -> list[Graph]:
@@ -76,6 +77,7 @@ def graph_list(graphs: ModelGraphs) -> list[Graph]:
     encoders.append(Graph(f"{lower.name}_to_{nodes.name}", "encoder", encoder.senders, encoder.receivers, lower, nodes))
     senders, receivers = (np.asarray(e) for e in mesh.edges)
     processors.append(Graph(nodes.name, "processor", senders, receivers, nodes, nodes, mesh))
-    decoders.append(Graph(f"{nodes.name}_to_{lower.name}", "decoder", decoder.senders, decoder.receivers, nodes, lower))
+    name, weights = f"{nodes.name}_to_{lower.name}", decoder.weights if level else None
+    decoders.append(Graph(name, "decoder", decoder.senders, decoder.receivers, nodes, lower, weights=weights))
     lower = nodes
   return encoders + processors + decoders[::-1]
