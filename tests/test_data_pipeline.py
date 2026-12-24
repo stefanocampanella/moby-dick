@@ -123,6 +123,19 @@ def test_windows_of_several_steps(training_configs, reference):
     pipeline.get_validation_dataset(**sections, num_samples=2, steps=3)
 
 
+def test_steps_longer_than_the_spacing_of_the_inputs_are_rejected(training_configs):
+  """With two input days and steps of two days, a prediction fed back would be two days after the last input but taken as
+  the next day: an error, not wrong inputs from the second step on. One step, or one input day, is fine."""
+  dataset = stores.get_dataset(training_configs.dataset, training_configs.task.levels)
+  sections = _sections(training_configs, dataset)
+  sections["grain_dataset"] = sections["grain_dataset"].model_copy(update={"target_lead_times": "2D"})
+  assert len(pipeline.get_map_dataset(**sections, seed=0, steps=2)) > 0
+  sections["task"] = sections["task"].model_copy(update={"input_duration": "2D"})
+  assert len(pipeline.get_map_dataset(**sections, seed=0)) > 0
+  with pytest.raises(ValueError, match="more than one time"):
+    pipeline.get_map_dataset(**sections, seed=0, steps=2)
+
+
 @pytest.mark.parametrize("num_workers", [0, 1])
 def test_stream_with_grain_workers(training_configs, num_workers):
   """Grain workers get the pickled pipeline and reopen the store; batches match those read in this process."""

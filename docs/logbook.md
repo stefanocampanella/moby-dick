@@ -2599,3 +2599,7 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Sketch** (`docs/training-curriculum.md`): a prototype of the curriculum on a tiny model gives the same losses whole and
   resumed around each change of phase. GraphCast's 1,000 updates per number of steps would cost twice our whole training: scaled
   to our 40,000 updates it is about 125.
+- **Fix** (review of the PR): checkpoints without the rollouts' loss rank last instead of stopping a continued run; a SIGTERM
+  before the rollouts skips them, as they may outlast the two minutes before the time limit; validation waits for each batch, so
+  that windows do not pile up on the GPU; steps longer than the spacing of several input times are refused; a warning when a
+  model trained on several steps is chosen by one; no rollouts in the JUBE benchmark, whose memory peak they would set.

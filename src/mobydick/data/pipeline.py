@@ -33,7 +33,7 @@ from mobydick.data.source import (
   TrainingStoreSource,
 )
 from mobydick.data.stores import level_selection
-from mobydick.data.windows import _get_steps_per_window, extract_inputs_targets_forcings
+from mobydick.data.windows import _get_steps_per_window, _get_time_resolution, extract_inputs_targets_forcings
 from mobydick.task import Levels, Task
 from mobydick.xarray_utils import xarray_jax
 
@@ -132,6 +132,13 @@ def _get_source(
   end_date: str | None = None,
 ) -> TrainingStoreSource:
   """Windows of the store between start_date and end_date (included), as long as one input and target period."""
+  resolution = pd.Timedelta(_get_time_resolution(dataset))
+  if len(target_lead_times) > 1 and pd.Timedelta(task.input_duration) > resolution != target_lead_times[0]:
+    # The predictions are appended to the inputs, whose times are `resolution` apart.
+    raise ValueError(
+      f"Several steps of {target_lead_times[0]} cannot follow inputs of more than one time, {resolution} apart: use one "
+      "input time, or steps of that length"
+    )
   return TrainingStoreSource(
     store.path,
     levels=level_selection(levels),

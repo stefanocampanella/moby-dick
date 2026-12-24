@@ -205,6 +205,12 @@ def run(
     loss, diagnostics = make_predictor(static_data).loss_per_step(inputs=inputs, targets=targets, forcings=forcings)
     return xarray_jax.jax_data(loss), xarray_jax.jax_vars(diagnostics)
 
+  chosen_by_one_step = configs.validation is not None and configs.checkpoints.best_metric == checkpoints.VALID_LOSS
+  if configs.autoregressive_steps > 1 and chosen_by_one_step:
+    logger.warning(
+      "Training on several steps with the final model chosen by its loss on one step: it may be one from before this "
+      "training, if continued. Set checkpoints.best_metric = 'rollout_loss' to choose it by the rollouts."
+    )
   optimizer, schedule = get_optimizer(configs)
 
   # Validation windows are read in this process (no Grain workers), only when the validation loss is computed.
@@ -316,7 +322,8 @@ def run(
           batch = next_batch_on_device(iterator, device_mesh=device_mesh)
           with jax.sharding.set_mesh(device_mesh):
             # Keys by batch, the same at every validation.
-            metrics.append(batch_fn(params, np.int32(batch_index), batch, static_data))
+            # Waited for, so that the windows of the next batches do not pile up on the device.
+            metrics.append(jax.block_until_ready(batch_fn(params, np.int32(batch_index), batch, static_data)))
       finally:
         iterator.close()
       return jax.tree_util.tree_map(lambda *values: jax.numpy.mean(jax.numpy.stack(values), axis=0), *metrics)
@@ -355,7 +362,15 @@ def run(
         logger.info(
           f"Step {current_step} validation: loss {validation_metrics[0]:.5f}, {time.perf_counter() - compute_end:.1f} s"
         )
-      if rollout is not None and rollout_dataset is not None and due(current_step, rollout.interval_steps):
+      # All processes agree on the point at which to stop after a SIGTERM (JAX's preemption sync point, whose number must
+      # grow). There are two in each step: before the rollouts, which take long and are then skipped, and after them.
+      preempted = ckpt_mngr.reached_preemption(2 * current_step)
+      if (
+        not preempted
+        and rollout is not None
+        and rollout_dataset is not None
+        and due(current_step, rollout.interval_steps)
+      ):
         rollout_start = time.perf_counter()
         rollout_metrics = jax.device_get(validate(params, rollout_dataset, rollout_step))
         losses = rollout_metrics[0]
@@ -364,12 +379,11 @@ def run(
           f"Step {current_step} rollouts: loss {losses.mean():.5f}, first step {losses[0]:.5f}, last step "
           f"{losses[-1]:.5f}, {time.perf_counter() - rollout_start:.1f} s"
         )
-      # All processes agree on the step at which to save after a SIGTERM (JAX's preemption sync point). Checked after
-      # validation, so that a SIGTERM during validation is acted on at this step, and a save step keeps its loss.
-      preempted = ckpt_mngr.reached_preemption(current_step)
+      preempted = preempted or ckpt_mngr.reached_preemption(2 * current_step + 1)
       checkpoint_start = time.perf_counter()
       if preempted or due(current_step, configs.checkpoints.save_interval_steps):
-        # Regular saves coincide with validation steps (checked by TrainingConfig), so they carry the best metric.
+        # Regular saves coincide with validation steps (checked by TrainingConfig), so they carry the best metric, unless
+        # a preemption skipped the rollouts.
         checkpoints.save_checkpoint(
           ckpt_mngr=ckpt_mngr,
           step=current_step,

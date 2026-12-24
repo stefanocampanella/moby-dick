@@ -68,8 +68,9 @@ def get_checkpoint_manager(
   logger.info(f"Reading from and saving checkpoints to {ckpt_path}")
 
   def best_metric(metrics: Mapping[str, float]) -> float:
-    # A rollout may diverge, and comparisons with NaN would leave the checkpoints unsorted.
-    value = metrics[checkpoints.best_metric]
+    # Last: checkpoints without this metric (saved with another best_metric, before --continue), and those whose rollouts
+    # diverged, as comparisons with NaN would leave the checkpoints unsorted.
+    value = metrics.get(checkpoints.best_metric, math.inf)
     return math.inf if math.isnan(value) else value
 
   policies: list[ocp.checkpoint_managers.PreservationPolicy] = [
