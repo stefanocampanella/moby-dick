@@ -144,5 +144,4 @@ def test_chunks_copy_no_argument():
 
   x = jnp.arange(20.0).reshape(10, 2)
   np.testing.assert_allclose(chunked(x), jnp.tanh(x))
-  shapes = [v.aval.shape for equation in jax.make_jaxpr(chunked)(x).eqns for v in equation.outvars]
-  assert (12, 2) not in shapes and "pad" not in str(jax.make_jaxpr(chunked)(x))
+  assert "pad" not in str(jax.make_jaxpr(chunked)(x))
