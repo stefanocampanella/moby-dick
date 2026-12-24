@@ -686,6 +686,8 @@ geodesic edge features use `geometry/gis.py`.
   (`typed_graph_net.map_in_chunks`). It saves GPU
   memory but costs compute.
 - `node_chunk_size > 0` does the same for the nodes (since 24 Dec 2026).
+- The edge MLPs of the steps project the senders and receivers on the nodes and gather the results (`project_nodes_fn`,
+  since 24 Dec 2026): (x W)[idx] = x[idx] W, with some 6 edges per node.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of

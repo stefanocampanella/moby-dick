@@ -2565,3 +2565,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/chunked-embedders`): `edge_chunk_size` also applies to the embedders of the edges; the loop over
   chunks is one function, `typed_graph_net.map_in_chunks`.
 - **Change** (`feature/node-chunks`): `policy.node_chunk_size`, for the embedding and the updates of the nodes.
+- **Change** (`feature/project-before-gather`): the layers of the senders and receivers in the edge MLPs of the message passing
+  steps run once per node, before the gather; same parameters and results. For a given seed the initial values change, as
+  the layers are created in another order.

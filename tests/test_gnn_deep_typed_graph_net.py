@@ -18,6 +18,7 @@ import itertools
 
 import haiku as hk
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from jax import checkpoint_policies
@@ -178,3 +179,38 @@ def test_offloading_keeps_the_step_inputs_on_the_host(offload):
   expected = jax.value_and_grad(_loss)(params)
   actual = jax.jit(jax.value_and_grad(lambda p: _loss(p, policy=policy)))(params)
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-5), actual, expected)
+
+
+@pytest.mark.parametrize("edge_chunk_size", [0, 2])
+def test_projecting_the_nodes_first_equals_gathering_them_first(edge_chunk_size):
+  """The edge MLP applies the layers of the senders and receivers to the nodes and gathers their outputs. Values and
+  gradients are those of the MLP written out here, which gathers the nodes on the edges first, with the same parameters."""
+  graph = _graph()
+  (key,) = graph.edges
+  nodes, edges = graph.nodes["n"].features, graph.edges[key].features
+  options = {
+    "embed_nodes": False,
+    "embed_edges": False,
+    "node_latent_size": {"n": 3},
+    "edge_latent_size": {"e": 2},
+    "num_message_passing_steps": 1,
+    "node_output_size": None,
+    "activation": "swish",
+  }
+  _, params = _run(**options)
+
+  def network(params):
+    chunked = hk.transform(lambda g: _network(edge_chunk_size=edge_chunk_size, **options)(g))
+    return chunked.apply(params, None, graph).edges[key].features
+
+  def gathered_first(params):
+    step = {name.split("processor_edges_e_")[1]: p for name, p in params.items() if "processor_edges_e_" in name}
+    args = (edges, nodes[SENDERS], nodes[RECEIVERS])
+    layers = [step[f"linear_concat_trick_arg_{n}"] for n in range(3)]
+    x = jax.nn.swish(sum(arg @ layer["w"] + layer["b"] for arg, layer in zip(args, layers, strict=True)))
+    x = x @ step["mlp/~/linear_0"]["w"] + step["mlp/~/linear_0"]["b"]
+    x = (x - x.mean(-1, keepdims=True)) / jnp.sqrt(x.var(-1, keepdims=True) + 1e-5)
+    return edges + x * step["layer_norm"]["scale"] + step["layer_norm"]["offset"]
+
+  results = [(f(params), jax.grad(lambda p, f=f: (f(p) ** 3).sum())(params)) for f in (network, gathered_first)]
+  jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-4), *results)
