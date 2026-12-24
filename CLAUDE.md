@@ -671,10 +671,12 @@ built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form enc
 geodesic edge features use `geometry/gis.py`.
 
 **Memory controls** (`[policy]`):
-- Every block is `hk.remat`'d with `save_and_offload_only_these_names`; the names are `embedder`,
-  `graph_embedder`, `message_passing`, `graph_output`.
-- These names mark block outputs, so offloading them to pinned host memory takes effect only with
-  `remat_loss = true`, which checkpoints the whole loss.
+- Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
+  features entering each step: (mesh nodes + processor edges) × 1 KiB per step in bfloat16, 1.5 GiB at 50 km.
+- `offload_step_inputs = true` keeps them in pinned host memory (`deep_typed_graph_net.STEP_INPUT`, named inside the
+  remat of the step, so that the scan stacks them there). Until 24 Dec 2026 the names marked the outputs of the blocks,
+  which a block never keeps: offloading did nothing by default, and with `remat_loss = true` (a checkpoint around the
+  whole loss, removed) the backward pass rebuilt the stack of states on the device.
 - `scan = true` runs the processor with `lax.scan` over parameters stacked from `hk.lift`'d per-step params. It
   shares the parameter tree with the unrolled version (checkpoints are interchangeable), costs a few percent of
   compute and saves a lot of GPU memory.

@@ -43,7 +43,6 @@ from mobydick.training.predictor import (
   JAXLossAndDiagnostics,
   Params,
   get_params,
-  get_policy,
   get_predictor,
 )
 from mobydick.training.saved_model import is_saved_model, save_model
@@ -248,17 +247,12 @@ def run(
     assert tensorboard_logdir is not None  # the option has a default
     tb_logger = TensorboardLogger(tensorboard_logdir)
 
-    # The policy names the outputs of rematerialized blocks: only a checkpoint around them can offload those.
-    local_loss_fn = loss_fn.apply
-    if configs.policy.remat_loss:
-      local_loss_fn = jax.checkpoint(local_loss_fn, policy=get_policy(configs))
-
     # The model is deterministic and ignores the rng; a key per step and device is passed for probabilistic variants.
     # Built inside jit from the seed and the step: the same on every process, and reproducible after a restart.
     def step_key(stream: int, step) -> jax.Array:
       return jax.random.fold_in(jax.random.fold_in(jax.random.key(configs.seed), stream), step)
 
-    parallel_loss_fn = data_parallel(local_loss_fn, device_mesh)
+    parallel_loss_fn = data_parallel(loss_fn.apply, device_mesh)
     parallel_eval_fn = data_parallel(loss_fn.apply, device_mesh)
 
     @partial(jax.jit, donate_argnums=(0, 1))

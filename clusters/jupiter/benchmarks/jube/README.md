@@ -47,7 +47,7 @@ was zarr_v2 (the loader results of 29 Oct 2026 compare all six formats: within 3
 Each case runs twice (`rep=1,2`, different seeds) for 60 training steps. Modifiers: `quick` (one repetition of 30
 steps), `long` (1024 steps, 3 hour time limit), `devel` (develbooster reservation), `dryrun` (check the generated job
 scripts with `bash -n` instead of submitting them), `small_buffers` (one sample per Grain worker and reader prefetch
-buffer instead of two), `offload` (`policy.remat_loss = true`: the named activations go to pinned host memory),
+buffer instead of two), `offload` (`policy.offload_step_inputs = true`: pinned host memory; until 24 Dec 2026 `policy.remat_loss`),
 `edge_chunks` (`policy.edge_chunk_size = 262144`), `fine`, `msg12`, `msg16` (model size), and for `memfit`
 `one_worker` (1x2) or `no_workers` (0x4), which leave more host memory for offloading.
 

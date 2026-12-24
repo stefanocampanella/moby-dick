@@ -26,6 +26,7 @@ import xarray as xr
 from jax import checkpoint_policies as cp
 
 from mobydick.data.source import InputsTargetsForcings
+from mobydick.gnn.deep_typed_graph_net import STEP_INPUT
 from mobydick.graphs.graph_store import read_graph_store
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.models import MODELS
@@ -53,16 +54,16 @@ def get_graphs(configs: TrainingConfig) -> ModelGraphs:
   return read_graph_store(configs.graph.path)
 
 
-def get_policy(configs: TrainingConfig) -> Callable:
+def get_policy(configs: TrainingConfig) -> Callable | None:
+  """What rematerialized blocks keep for the backward pass besides their inputs: nothing, or, with
+  `policy.offload_step_inputs`, the inputs of the message passing steps, on the host."""
+  if not configs.policy.offload_step_inputs:
+    return None
   return cp.save_and_offload_only_these_names(
-    **configs.policy.model_dump(
-      include={
-        "names_which_can_be_saved",
-        "names_which_can_be_offloaded",
-        "offload_src",
-        "offload_dst",
-      }
-    )
+    names_which_can_be_saved=[],
+    names_which_can_be_offloaded=[STEP_INPUT],
+    offload_src="device",
+    offload_dst="pinned_host",
   )
 
 

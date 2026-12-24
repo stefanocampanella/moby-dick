@@ -20,6 +20,7 @@ import haiku as hk
 import jax
 import numpy as np
 import pytest
+from jax import checkpoint_policies
 
 from mobydick.gnn import deep_typed_graph_net, typed_graph
 
@@ -138,3 +139,42 @@ def test_aggregate_normalization_requires_a_sum():
   """Normalizing the aggregated messages only makes sense for sums."""
   with pytest.raises(AssertionError):
     hk.transform(lambda: _network(aggregate_edges_for_nodes_fn="segment_mean", aggregate_normalization=2.0)).init(None)
+
+
+def _loss(params, **options):
+  """A scalar of the outputs of a scanned processor of 3 steps, to differentiate."""
+  settings = {"num_message_passing_steps": 3, "scan": True, "remat": True, "prevent_cse": False, **options}
+  output = hk.transform(lambda g: _network(**settings)(g)).apply(params, None, _graph())
+  return (output.nodes["n"].features ** 2).sum()
+
+
+@pytest.mark.parametrize("offload", [False, True])
+def test_offloading_keeps_the_step_inputs_on_the_host(offload):
+  """The scan of the forward pass stacks the node and edge features that enter each step, for the backward pass: with the
+  offload policy each is sent to the host inside the loop, so that the stack is never on the device. Naming the outputs
+  of the steps, as before, moved nothing."""
+  policy = None
+  if offload:
+    policy = checkpoint_policies.save_and_offload_only_these_names(
+      names_which_can_be_saved=[],
+      names_which_can_be_offloaded=[deep_typed_graph_net.STEP_INPUT],
+      offload_src="device",
+      offload_dst="pinned_host",
+    )
+  _, params = _run(num_message_passing_steps=3)
+  jaxpr = jax.make_jaxpr(jax.grad(lambda p: _loss(p, policy=policy)))(params)
+  forward = next(e for e in jaxpr.eqns if e.primitive.name == "scan" and not e.params["reverse"])
+  body = forward.params["jaxpr"].jaxpr
+  puts = [e for e in body.eqns if e.primitive.name == "device_put" and "Host" in str(e.params["devices"])]
+  on_host = {variable for equation in puts for variable in equation.outvars}
+  stacked = {
+    inner.aval.shape: inner in on_host
+    for outer, inner in zip(forward.outvars, body.outvars, strict=True)
+    if outer.aval.shape == (3, *inner.aval.shape)  # ty: ignore[unresolved-attribute]  # arrays, so with a shape
+  }
+  assert stacked[(NUM_NODES, 8)] == stacked[(len(SENDERS), 8)] == offload
+  assert not any(host for shape, host in stacked.items() if shape not in {(NUM_NODES, 8), (len(SENDERS), 8)})
+
+  expected = jax.value_and_grad(_loss)(params)
+  actual = jax.jit(jax.value_and_grad(lambda p: _loss(p, policy=policy)))(params)
+  jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-5), actual, expected)

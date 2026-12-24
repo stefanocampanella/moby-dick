@@ -49,6 +49,9 @@ from jax.ad_checkpoint import checkpoint_name
 
 from mobydick.gnn import typed_graph, typed_graph_net
 
+# The name, for the remat policies, of the latent features that enter a message passing step.
+STEP_INPUT = "message_passing_input"
+
 
 class DeepTypedGraphNet(hk.Module):
   """Deep Graph Neural Network.
@@ -139,7 +142,7 @@ class DeepTypedGraphNet(hk.Module):
         useful when using segment_sum, but should not be combined with
         segment_mean.
       remat: Whether to use remat.
-      policy: remat policy.
+      policy: remat policy; the latent features entering each step have the name `STEP_INPUT`.
       prevent_cse: Whether to prevent common subexpression elimination.
       scan: Whether to use scan to reduce compilation times.
       edge_chunk_size: If positive, update edge sets with more edges in chunks of this many edges (see
@@ -253,9 +256,7 @@ class DeepTypedGraphNet(hk.Module):
     }
 
     def _embedder_network(graph):
-      graph = typed_graph_net.GraphMapFeatures(**embedder_kwargs)(graph)
-      graph = jax.tree_util.tree_map(lambda xs: checkpoint_name(xs, "graph_embedder"), graph)
-      return graph
+      return typed_graph_net.GraphMapFeatures(**embedder_kwargs)(graph)
 
     if self._remat:
       _embedder_network = hk.remat(_embedder_network, policy=self._policy, prevent_cse=self._prevent_cse)
@@ -284,7 +285,18 @@ class DeepTypedGraphNet(hk.Module):
     # parameters (see `_process`). Note that we can use `modules.InteractionNetwork` because it also outputs the
     # messages as updated edge latent features.
     def _processor_network(graph):
-      graph = typed_graph_net.InteractionNetwork(
+      # The backward pass of a step recomputes it from its input, which is all that is kept of it: named inside the
+      # remat, a policy can move it to the host, also when the steps run in a scan. Only the features: the indices of
+      # the edges are the same at every step.
+      nodes, edges = jax.tree.map(
+        lambda x: checkpoint_name(x, STEP_INPUT),
+        ({k: s.features for k, s in graph.nodes.items()}, {k: s.features for k, s in graph.edges.items()}),
+      )
+      graph = graph._replace(
+        nodes={k: s._replace(features=nodes[k]) for k, s in graph.nodes.items()},
+        edges={k: s._replace(features=edges[k]) for k, s in graph.edges.items()},
+      )
+      return typed_graph_net.InteractionNetwork(
         update_edge_fn=_build_update_fns_for_edge_types(
           build_mlp_with_maybe_layer_norm,
           graph_template,
@@ -301,8 +313,6 @@ class DeepTypedGraphNet(hk.Module):
         include_sent_messages_in_node_update=(self._include_sent_messages_in_node_update),
         edge_chunk_size=self._edge_chunk_size,
       )(graph)
-      graph = jax.tree_util.tree_map(lambda xs: checkpoint_name(xs, "message_passing"), graph)
-      return graph
 
     if self._remat:
       _processor_network = hk.remat(_processor_network, policy=self._policy, prevent_cse=self._prevent_cse)
@@ -323,9 +333,7 @@ class DeepTypedGraphNet(hk.Module):
     }
 
     def _output_network(graph):
-      graph = typed_graph_net.GraphMapFeatures(**output_kwargs)(graph)
-      graph = jax.tree_util.tree_map(lambda xs: checkpoint_name(xs, "graph_output"), graph)
-      return graph
+      return typed_graph_net.GraphMapFeatures(**output_kwargs)(graph)
 
     if self._remat:
       _output_network = hk.remat(_output_network, policy=self._policy, prevent_cse=self._prevent_cse)
