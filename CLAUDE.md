@@ -668,8 +668,8 @@ models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 `DeepTypedGraphNet`s (`gnn/deep_typed_graph_net.py`,
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
 (mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). With `decoder = "interpolation"` (24 Dec 2026) the
-decoder is a multigrid correction instead: grid state += interpolation of a linear map of the mesh state's change over the
-steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. **Hierarchies** (24 Dec 2026) run as a
+decoder is a multigrid correction instead: grid state += interpolation of a linear map and LayerNorm of the mesh state's change over
+the steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. **Hierarchies** (24 Dec 2026) run as a
 V-cycle (`_run_v_cycle`) with this decoder and `gnn_msg_steps = [4, 8, 4]` (2 n − 1 numbers for n meshes): steps on a mesh,
 the learned encoder to the next one (it updates the coarser nodes only), its part of the cycle, its interpolated change
 added back, more steps with parameters of their own. Feature construction is in `leviathan/features.py`;
