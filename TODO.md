@@ -20,21 +20,20 @@ starting with the date it was finished, followed by what was done and, when know
   * the bias that a linear trend leaves near the bottom (about one interannual standard deviation after 2019);
   * the rivers of ARCO-OCEAN v2.1;
   * sea ice back among the targets (in v2 as `siconc`, `sivol`, `usic`, `vsic`; two features, as for `tp`).
-* Hierarchical processor on multiple meshes (long-range edges on the ocean mesh): the coarser meshes of a hierarchy pass
-  messages over long distances, as the icosahedral multi-mesh does; the multi-mesh improved `zos` by 16.7 % over
-  50 km × 16 (8 Nov 2026) while losing 10-31 % on the other targets for lack of ocean resolution. The hierarchy configs
-  and the graphs between levels exist (#19, #21; CLAUDE.md, Meshes); Leviathan still refuses a hierarchy.
-  **HIGH PRIORITY**
-* Interpolating (projection) decoder: predictions on the grid interpolated from the mesh with the barycentric weights
-  of the decoders, which the graph stores hold (`weights`), instead of the mesh2grid GNN; with routines to fit fields
-  on the meshes and project them back to the grid, and the reconstruction errors (the ideas of the ICLR25 proposal).
-  **HIGH PRIORITY**
-* Memory optimizations. First break down GPU memory by component (encoder, processor, decoder), e.g. with the xprof
-  memory profile, and record reference numbers. Indirect numbers from the memfit sweep (XLA plan against message passing
-  steps, 50 levels, `results/2026-10-29-memfit-alllevels`): up to 70 km the plan is flat at 50-57 GiB whatever the
-  steps; edge chunks cut the step-independent part from ~54 to ~35 GiB on the 120 km mesh (grid-mesh edge updates of
-  encoder and decoder); the processor costs ~1.2 GiB per step at 50 km, ~2 GiB at 35-40 km (with chunks), 5.6-5.8 GiB on
-  the fine mesh. **HIGH PRIORITY**
+* GPU memory and decoder at 0.25°, on JUPITER (code and 1° numbers: #47–#54, CLAUDE.md, "Measurements of the memory
+  controls"). **HIGH PRIORITY**
+  * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack): each decoder,
+    `offload_step_inputs` (its cost on GH200 against 60–70 % on A100), `edge_chunk_size`, `node_chunk_size` (remove it
+    if it saves little here too), then the finest mesh that fits.
+  * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins, as at 1°,
+    and remove the GNN decoder. If it loses, update the GNN decoder's edges in chunks of receivers.
+  * Hierarchies as V-cycles against one mesh of the same cost, `zos` above all: the icosahedral multi-mesh improved it
+    by 16.7 % over 50 km × 16 (8 Nov 2026) and lost 10–31 % on the other targets for lack of ocean resolution.
+* Fields fitted on the meshes and projected back to the grid, with the reconstruction errors (the ideas of the ICLR25
+  proposal). (Medium priority)
+* Clean-up of the GNN layers, which changes the parameter tree: the GNN decoder has parameters for updating the mesh
+  nodes that nothing uses, and the split layers of an MLP have one bias per argument, of which only the sum matters, and
+  initial values scaled to one argument's size instead of all. (Low priority)
 * Update the four notebooks on the meshes (`check_mesh`, `mesh_comparison`, `multiscale_meshgraph`, `spilhaus`): they
   import the module paths from before the subpackages refactoring (16 Dec 2026, #23) and read `.msh` files;
   `mesh_comparison` goes OOM. Integrate and revise those that explain mesh generation. (Medium priority)
@@ -144,6 +143,9 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 24 Dec 2026: GPU memory of Leviathan and hierarchies (#47–#54), measured at 1° on Leonardo: step inputs offloaded to
+  host memory, embedders and nodes in chunks, node projections before the gather, an interpolating decoder in latent
+  space, hierarchies as V-cycles, graph statistics along them.
 * 23 Dec 2026: normalization redesigned (#36–#45): a local copy of ARCO-OCEAN, climatology with a linear trend and scales
   computed by moby-dick, anomalies or raw fields normalized per variable and level, precipitation as two log-based
   features, `--set` for ablations, `moby-dick evaluate`; the choices documented in jupytext notebooks. Instead of the

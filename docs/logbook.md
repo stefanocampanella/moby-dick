@@ -2586,6 +2586,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight** (reviews of the stack): chunks that did not divide the rows took more memory than none, as every argument was
   padded in a copy (now the last chunk overlaps the one before). The statistics overstated the reach where a mesh without
   steps lies between others, and on edges with an interpolation weight of 0.
+- **Experiment** (Leonardo, 1° data; tables in CLAUDE.md, "Measurements of the memory controls"): offloading the step
+  inputs takes 50 km × 16 from 48.5 to 20.1 GiB for 69 % more time, edge chunks with their embedders to 14.3; projecting
+  before the gather makes a step 17–20 % faster. With all of them 25 km × 16 runs in 30 GiB.
+- **Experiment** (1,000 steps, batch 8): the interpolating decoder is 6 % better than the GNN one at 120 km × 8. An MLP
+  in place of its linear map (question of the maintainer) is not better, and its two seeds differ by 3.5 %. Meshes finer
+  than the 1° data do worse, and a 300 km level under the 120 km mesh, with a coarse coastline or the ocean's full
+  coverage, changes nothing.
+- **Correction** (maintainer): the 200 km level of `hierarchy_50km_coast_20km` is coarse; its median edge by number of
+  triangles is short because the coast has most of them. By area the median triangle is 183 km wide.
+- **Decision:** defaults unchanged; the comparisons at 0.25° are for JUPITER (TODO.md).
 
 ## 2026-12-24: training and validation on several steps
 

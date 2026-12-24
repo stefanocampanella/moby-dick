@@ -707,6 +707,53 @@ geodesic edge features use `geometry/gis.py`.
 - The edge MLPs of the steps project the senders and receivers on the nodes and gather the results (`project_nodes_fn`,
   since 24 Dec 2026): (x W)[idx] = x[idx] W, with some 6 edges per node.
 
+**Measurements of the memory controls** (24 Dec 2026, Leonardo, 1° data, one A100 of 64 GB per process; planned device
+memory in GiB and seconds per step; `mesh x steps`). At 1° the grid has 45,328 sea points, so the decoder is small and
+the processor of the fine meshes dominates; the savings on the grid's side show only at 0.25°.
+
+| Setting | 120 km x 8 | 50 km x 16 | 25 km x 8 |
+|---|---|---|---|
+| before the stack (#46) | 16.9, 0.61 | 48.5, 2.85 | 79.7, out of memory |
+| step inputs offloaded (#48) | 10.0, 1.00 | 20.1, 4.80 | 43.3, 8.65 |
+| + edge chunks of 262,144, embedders included (#49) | | 14.3, 5.12 | 27.9, 7.61 |
+| + node chunks of 131,072 (#50) | | 12.7, 5.85 | 27.0, 8.65 |
+| nodes projected before the gather, nothing else (#51) | 16.0, 0.51 | 46.3, 2.28 | |
+| #54 (GNN decoder), offloading and both chunks | | 12.7, 4.99 | 29.6, 7.89 |
+
+- **What to use:** nothing while the model fits; then `offload_step_inputs`, which saves most (50 km x 16: 48.5 → 20.1
+  GiB) for 60-70 % more time over PCIe (less is expected on GH200, not measured); then `edge_chunk_size`. Node chunks
+  save under 2 GiB at 1° and cost time: only as a last resort, until 0.25° is measured.
+- **Host memory:** offloading takes the same amount there, per process (24 GiB at 50 km x 16, 77 at 25 km x 16). Beyond
+  64 GiB XLA's pool must be raised: `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB`.
+- **Projecting before the gather** makes a step 17-20 % faster without other settings; with edge chunks it takes about 2
+  GiB more.
+- **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with all three (30.0 GiB, 14.9 s per step).
+
+**Decoder, mesh size and hierarchy at 1°** (24 Dec 2026, Leonardo; 1,000 steps at batch 8, 2 nodes; validation loss, one
+value per seed; seeds differ by at most 0.6 %, except with the MLP):
+
+| Mesh x steps | Decoder | Validation loss | s per step |
+|---|---|---|---|
+| 120 km x 8 | GNN | 0.0787, 0.0782 | 0.53 |
+| 120 km x 8 | interpolation | 0.0740, 0.0738 | 0.51 |
+| 120 km x 8 | interpolation, an MLP instead of the linear map | 0.0760, 0.0787 | 0.52 |
+| 120 km x 16 | interpolation | 0.0765 | 0.95 |
+| 200 km x 8 | interpolation | 0.0748 | 0.43 |
+| 85 km x 8 | interpolation | 0.0757 | 0.65 |
+| 60 km x 8 | interpolation | 0.0843 | 0.95 |
+| 50 km x 8 | interpolation | 0.0863 | 1.21 |
+| 50 / 200 km [4, 8, 4] | interpolation | 0.0870, 0.0868 | 1.65 |
+| 120 / 300 km [4, 8, 4], coarse coastline at 300 km | interpolation | 0.0745, 0.0741 | 0.60 |
+| 120 / 300 km [4, 8, 4], 20 km coastline | interpolation | 0.0741 | 0.88 |
+
+- **The interpolating decoder is 6 % better** than the GNN one, on every target, at the same cost. `gnn` stays the
+  default until it is compared at 0.25°, where its memory matters too (planned for CPU: 86 against 116 GiB at 50 km x
+  16).
+- **Meshes finer than the data do worse at 1°:** the best is about 120 km, against points 111 km apart. Only 30 % of the
+  area of the 50 km mesh gets grid points directly, 88 % at 120 km. It says nothing against 50 km at 0.25° (28 km).
+- **The 300 km level changes nothing** in these runs. Neither do 16 steps instead of 8 help, unlike in the study of 29
+  Oct 2026 at 0.25°, which trained on 20 times more samples: <!-- LONG RUNS -->
+
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
 the training store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
