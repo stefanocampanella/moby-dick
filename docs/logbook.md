@@ -2564,3 +2564,4 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   blocks, which are never kept, and `remat_loss` rebuilt the stack of step states on the device.
 - **Change** (`feature/chunked-embedders`): `edge_chunk_size` also applies to the embedders of the edges; the loop over
   chunks is one function, `typed_graph_net.map_in_chunks`.
+- **Change** (`feature/node-chunks`): `policy.node_chunk_size`, for the embedding and the updates of the nodes.

@@ -101,9 +101,10 @@ def test_graph_map_features():
 
 
 @pytest.mark.parametrize("chunk_size", [1, 3, 4, 100])
-def test_edge_chunks_equal_the_whole_update(chunk_size):
-  """Updating the edges in chunks (the last one padded with edges from node 0 to node 0, dropped afterwards) gives
-  the same edges, nodes and gradients as updating them at once, also with a learned edge function."""
+@pytest.mark.parametrize("option", ["edge_chunk_size", "node_chunk_size"])
+def test_chunks_equal_the_whole_update(option, chunk_size):
+  """Updating the edges or the nodes in chunks (the last one padded, for edges with edges from node 0 to node 0, dropped
+  afterwards) gives the same edges, nodes and gradients as updating them at once, also with learned functions."""
   rng = np.random.default_rng(0)
   num_nodes, num_edges = 5, 11
   nodes = rng.normal(size=(num_nodes, 3)).astype(np.float32)
@@ -119,7 +120,7 @@ def test_edge_chunks_equal_the_whole_update(chunk_size):
       del s, g
       return hk.Linear(3, name="node")(jnp.concatenate([n, r["e"]], axis=-1))
 
-    network = typed_graph_net.GraphNetwork({"e": edge_fn}, {"n": node_fn}, edge_chunk_size=chunk_size)
+    network = typed_graph_net.GraphNetwork({"e": edge_fn}, {"n": node_fn}, **{option: chunk_size})
     # Node features are JAX arrays in the model (chunks index them with traced indices).
     graph = network(_graph(jnp.asarray(nodes), edges, senders, receivers, context=np.zeros((1, 0), np.float32)))
     return graph.edges[KEY].features, graph.nodes["n"].features

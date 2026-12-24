@@ -63,6 +63,9 @@ class PolicyConfig(BaseModel):
     description="If positive, embed and update edge sets with more edges in chunks of this many edges, one after the other, "
     "so that only one chunk of gathered features and MLP intermediates is alive at a time. 0: off.",
   )
+  node_chunk_size: NonNegativeInt = Field(
+    default=0, description="The same for the embedding and the updates of the nodes. 0: off."
+  )
   bfloat16: bool = Field(
     default=True,
     description="Run the model in bfloat16. False: in float32, with twice the memory, e.g. for inputs whose daily "

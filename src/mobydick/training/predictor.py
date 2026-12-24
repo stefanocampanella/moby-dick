@@ -91,6 +91,7 @@ def get_predictor(
     _policy=get_policy(configs),
     _prevent_cse=configs.policy.prevent_cse,
     _edge_chunk_size=configs.policy.edge_chunk_size,
+    _node_chunk_size=configs.policy.node_chunk_size,
   )
 
   # Modify inputs/outputs of the model to handle conversion to from/to float32 to/from BFloat16.

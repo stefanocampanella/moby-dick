@@ -107,6 +107,7 @@ class DeepTypedGraphNet(hk.Module):
     prevent_cse: bool = True,
     scan: bool = False,
     edge_chunk_size: int = 0,
+    node_chunk_size: int = 0,
     name: str = "DeepTypedGraphNet",
   ):
     """Inits the model.
@@ -147,6 +148,7 @@ class DeepTypedGraphNet(hk.Module):
       scan: Whether to use scan to reduce compilation times.
       edge_chunk_size: If positive, update edge sets with more edges in chunks of this many edges (see
         `typed_graph_net.GraphNetwork`).
+      node_chunk_size: The same for the updates of the node sets.
       name: Name of the model.
     """
 
@@ -175,6 +177,7 @@ class DeepTypedGraphNet(hk.Module):
     self._prevent_cse = prevent_cse
     self._scan = scan
     self._edge_chunk_size = edge_chunk_size
+    self._node_chunk_size = node_chunk_size
 
     if aggregate_normalization:
       # using aggregate_normalization only makes sense with segment_sum.
@@ -312,6 +315,7 @@ class DeepTypedGraphNet(hk.Module):
         aggregate_edges_for_nodes_fn=aggregate_fn,
         include_sent_messages_in_node_update=(self._include_sent_messages_in_node_update),
         edge_chunk_size=self._edge_chunk_size,
+        node_chunk_size=self._node_chunk_size,
       )(graph)
 
     if self._remat:

@@ -94,6 +94,7 @@ class Leviathan(hk.Module, base.Predictor):
   _prevent_cse: bool = False
   _scan: bool = False
   _edge_chunk_size: int = 0
+  _node_chunk_size: int = 0
   _name: str | None = None
 
   def __post_init__(self):
@@ -141,6 +142,7 @@ class Leviathan(hk.Module, base.Predictor):
       "prevent_cse": self._prevent_cse,
       "scan": False,
       "edge_chunk_size": self._edge_chunk_size,
+      "node_chunk_size": self._node_chunk_size,
       "name": "grid2mesh_gnn",
     }
 
@@ -165,6 +167,7 @@ class Leviathan(hk.Module, base.Predictor):
       "prevent_cse": self._prevent_cse,
       "scan": self._scan,
       "edge_chunk_size": self._edge_chunk_size,
+      "node_chunk_size": self._node_chunk_size,
       "name": "mesh_gnn",
     }
 
@@ -190,6 +193,7 @@ class Leviathan(hk.Module, base.Predictor):
       "prevent_cse": self._prevent_cse,
       "scan": False,
       "edge_chunk_size": self._edge_chunk_size,
+      "node_chunk_size": self._node_chunk_size,
       "name": "mesh2grid_gnn",
     }
 
@@ -362,7 +366,7 @@ class Leviathan(hk.Module, base.Predictor):
       [grid_node_input_features, _add_batch_second_axis(grid_node_positions, batch_size)],
       axis=-1,
     )
-    grid_node_embedder = Embedder(**self._embedder_kwargs, name="grid_node_embedder")
+    grid_node_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._node_chunk_size, name="grid_node_embedder")
     grid_node_features = grid_node_embedder(grid_node_inputs)
     new_grid_nodes = grid_nodes._replace(features=grid_node_features)
 
@@ -373,7 +377,7 @@ class Leviathan(hk.Module, base.Predictor):
     # input channels "to make sure capacity of the embedder is identical"; the mesh node embedder has its own
     # parameters, so the zeros only made its first layer's initial weights smaller (fan-in C + 4 instead of 4) and cost
     # a matrix product: without them, validation losses and step times were the same within noise (Nov 2026).
-    mesh_node_embedder = Embedder(**self._embedder_kwargs, name="mesh_node_embedder")
+    mesh_node_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._node_chunk_size, name="mesh_node_embedder")
     mesh_node_features = mesh_node_embedder(mesh_node_positions)
     mesh_node_features = _add_batch_second_axis(mesh_node_features, batch_size)
     new_mesh_nodes = mesh_nodes._replace(features=mesh_node_features)

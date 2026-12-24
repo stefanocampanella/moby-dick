@@ -685,6 +685,7 @@ geodesic edge features use `geometry/gis.py`.
 - `edge_chunk_size > 0` embeds (since 24 Dec 2026) and updates large edge sets in remat'd chunks
   (`typed_graph_net.map_in_chunks`). It saves GPU
   memory but costs compute.
+- `node_chunk_size > 0` does the same for the nodes (since 24 Dec 2026).
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
