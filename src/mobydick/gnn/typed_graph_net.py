@@ -24,6 +24,7 @@ import jax
 import jax.numpy as jnp
 import jax.tree_util as tree
 import jraph
+import numpy as np
 
 from mobydick.gnn import typed_graph
 
@@ -49,17 +50,23 @@ def map_in_chunks(fn: Callable, chunk_size: int, *args: jraph.ArrayTree) -> jrap
   if chunk_size <= 0 or num_rows <= chunk_size:
     return fn(*args)
 
-  # The last chunk is padded with zeros (for indices, node 0), dropped afterwards.
+  # The last chunk ends at the last row, so it repeats rows of the one before, dropped afterwards: padding the rows to a
+  # multiple of chunk_size would copy every argument, as large as what the chunks save.
   num_chunks = -(-num_rows // chunk_size)
-  padding = num_chunks * chunk_size - num_rows
-  padded = tree.tree_map(lambda x: jnp.pad(jnp.asarray(x), [(0, padding)] + [(0, 0)] * (jnp.ndim(x) - 1)), args)
+  starts = np.minimum(np.arange(num_chunks) * chunk_size, num_rows - chunk_size)
 
-  def chunk_fn(carry, chunk_i):
-    chunk = tree.tree_map(lambda x: jax.lax.dynamic_slice_in_dim(x, chunk_i * chunk_size, chunk_size), padded)
+  def chunk_fn(carry, start):
+    chunk = tree.tree_map(lambda x: jax.lax.dynamic_slice_in_dim(x, start, chunk_size), args)
     return carry, fn(*chunk)
 
-  _, chunks = hk.scan(hk.remat(chunk_fn), None, jnp.arange(num_chunks))
-  return tree.tree_map(lambda x: x.reshape((num_chunks * chunk_size,) + x.shape[2:])[:num_rows], chunks)
+  def join(x):
+    repeated = num_chunks * chunk_size - num_rows
+    if not repeated:
+      return x.reshape((num_rows,) + x.shape[2:])
+    return jnp.concatenate([x[:-1].reshape((-1,) + x.shape[2:]), x[-1, repeated:]])
+
+  _, chunks = hk.scan(hk.remat(chunk_fn), None, jnp.asarray(starts))
+  return tree.tree_map(join, chunks)
 
 
 def GraphNetwork(  # pylint: disable=invalid-name
