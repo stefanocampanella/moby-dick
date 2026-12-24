@@ -2558,7 +2558,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   1-17 % of the variance of one day's changes at 0.25° (4-42 % with a mesh of 120 km).
 - **Change** (`fix/output-head-size`): with the concat trick, the first layer of an MLP had the output size instead of the
   hidden size. Only the output network was affected (512 → 197 → 197 instead of 512 → 512 → 197), and `hidden_layers = 0`,
-  which gave two layers. Models and checkpoints made before do not load.
+  which gave two layers. Models and checkpoints made before cannot be used: applying one fails, except with `hidden_layers = 0`,
+  where its extra layer would be ignored without an error.
 - **Change** (`feature/offload-step-inputs`): `policy.offload_step_inputs` keeps the input of every message passing step in
   host memory. It replaces the lists of names, `offload_src`, `offload_dst` and `remat_loss`: the names marked outputs of
   blocks, which are never kept, and `remat_loss` rebuilt the stack of step states on the device.

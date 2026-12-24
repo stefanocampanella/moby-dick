@@ -21,9 +21,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jax import checkpoint_policies
 
 from mobydick.gnn import deep_typed_graph_net, typed_graph
+from mobydick.training.config import PolicyConfig
+from mobydick.training.predictor import get_policy
 
 NUM_NODES = 4
 SENDERS, RECEIVERS = np.array([0, 1, 2, 3, 0]), np.array([1, 2, 3, 0, 2])
@@ -154,14 +155,7 @@ def test_offloading_keeps_the_step_inputs_on_the_host(offload):
   """The scan of the forward pass stacks the node and edge features that enter each step, for the backward pass: with the
   offload policy each is sent to the host inside the loop, so that the stack is never on the device. Naming the outputs
   of the steps, as before, moved nothing."""
-  policy = None
-  if offload:
-    policy = checkpoint_policies.save_and_offload_only_these_names(
-      names_which_can_be_saved=[],
-      names_which_can_be_offloaded=[deep_typed_graph_net.STEP_INPUT],
-      offload_src="device",
-      offload_dst="pinned_host",
-    )
+  policy = get_policy(PolicyConfig(offload_step_inputs=offload))
   _, params = _run(num_message_passing_steps=3)
   jaxpr = jax.make_jaxpr(jax.grad(lambda p: _loss(p, policy=policy)))(params)
   forward = next(e for e in jaxpr.eqns if e.primitive.name == "scan" and not e.params["reverse"])
