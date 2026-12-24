@@ -115,7 +115,7 @@ def test_stacked_channels_are_one_per_level_and_time():
 
 
 def test_embedding_in_chunks_equals_embedding_at_once():
-  """Embedding in chunks of 4 rows (the last one padded) gives the parameters, values and gradients of the whole."""
+  """Embedding in chunks of 4 rows (the last one repeating rows of the one before) gives the parameters, values and gradients of the whole."""
   features = np.random.default_rng(0).normal(size=(10, 3)).astype(np.float32)
 
   def embedder(chunk_size):
