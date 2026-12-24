@@ -15,6 +15,8 @@
 # SIGTERM to the training processes 2 minutes before the time limit: they save a checkpoint at the next step all agree on
 # and exit with status 75; resume with --continue.
 #SBATCH --signal=TERM@120
+# After a node failure Slurm would run the same command again, which without --continue deletes the checkpoints.
+#SBATCH --no-requeue
 
 set -euo pipefail
 
@@ -22,7 +24,7 @@ usage() {
     cat <<'EOF'
 Usage: sbatch clusters/leonardo/slurm/train.slurm [--env-file FILE] [options] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME
 
-Train (or evaluate) on whole nodes, one process per GPU. Submit from the project directory; sbatch options before the
+Train on whole nodes, one process per GPU, or evaluate a model with --evaluate (one process, one node). Submit from the project directory; sbatch options before the
 script path override the resources: --nodes=N, --time=..., and for tests --qos=boost_qos_dbg (at most 30 minutes, 8
 nodes and 2 jobs, with priority).
   --env-file FILE   Bash environment (default: PROJECT_DIR/clusters/leonardo/.env)
@@ -63,5 +65,10 @@ set +a
 mkdir -p "$PROJECT_DIR/logs/training"
 # srun does not inherit --cpus-per-task from sbatch (Slurm >= 22.05): without it each task gets one core.
 export SRUN_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-8}
-exec srun --kill-on-bad-exit=1 --label --output="$PROJECT_DIR/logs/training/%j.log" \
+# moby-dick evaluate is not parallel: several processes would share a GPU and write the same store.
+STEP_SIZE=()
+for ARGUMENT in "$@"; do
+    [[ $ARGUMENT != --evaluate ]] || STEP_SIZE=(--nodes=1 --ntasks=1)
+done
+exec srun ${STEP_SIZE[@]+"${STEP_SIZE[@]}"} --kill-on-bad-exit=1 --label --output="$PROJECT_DIR/logs/training/%j.log" \
     "$PROJECT_DIR/scripts/train.sh" --project-dir "$PROJECT_DIR" "$@"

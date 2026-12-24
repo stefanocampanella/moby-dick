@@ -48,6 +48,14 @@ ${PROJECT}/scripts/train.sh --project-dir ${PROJECT} --continue --bind 'a b:/dat
     assert_line --index 1 'DATASET=/site/dataset SRUN_CPUS_PER_TASK=8'
 }
 
+@test "train.slurm evaluates with one process, whatever the job's size" {
+    run bash "${SLURM}/train.slurm" --evaluate demo model ckpt
+    assert_success
+    run calls
+    assert_line --index 0 --partial 'srun --nodes=1 --ntasks=1 --kill-on-bad-exit=1 '
+    assert_line --index 0 --partial ' --evaluate demo model ckpt'
+}
+
 @test "train.slurm exits with the status of the step (75: preempted)" {
     stub srun 'exit 75'
     run bash "${SLURM}/train.slurm" demo model ckpt
