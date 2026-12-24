@@ -85,3 +85,10 @@ def test_every_decoder_of_a_hierarchy_is_a_prolongation(tiny_model, level):
   result = interpolate(decoder, jnp.ones((num_senders, 1, 2)), num_receivers)
   decoded = np.isin(np.arange(num_receivers), decoder.receivers)
   np.testing.assert_allclose(result, np.broadcast_to(decoded[:, None, None], result.shape), atol=1e-6)
+
+
+def test_a_decoder_without_weights_cannot_interpolate():
+  """The weights are optional in the graphs: without them the interpolation says what is missing."""
+  decoder = model_graphs.Bipartite(DECODER.senders, DECODER.receivers)
+  with pytest.raises(ValueError, match="weights of the decoder"):
+    interpolate(decoder, jnp.zeros((5, 1, 2)), 4)
