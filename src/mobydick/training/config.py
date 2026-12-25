@@ -45,14 +45,14 @@ class PolicyConfig(BaseModel):
 
   offload_step_inputs: bool = Field(
     default=False,
-    description="Keep the inputs of the message passing steps, which the backward pass recomputes the steps from, in "
-    "pinned host memory instead of on the device: the memory of the device then hardly depends on the number of steps, at "
-    "the cost of the transfers.",
+    description="Keep the inputs of the message passing steps (encoder and decoder included), which the backward pass "
+    "recomputes the steps from, in pinned host memory instead of on the device: the memory of the device then hardly "
+    "depends on the number of steps, at the cost of the transfers. Use it with prevent_cse.",
   )
   prevent_cse: bool = Field(
-    default=False,
-    description="Prevent XLA from merging the recomputation of rematerialized blocks with their forward pass. JAX "
-    "recommends it outside of scan: without it, XLA may keep the activations that remat should discard.",
+    default=True,
+    description="Prevent XLA from merging the recomputation of rematerialized blocks with their forward pass, which would "
+    "keep the activations that remat should discard. Steps in a scan do not need it and are left out.",
   )
   scan: bool = Field(
     default=False,
