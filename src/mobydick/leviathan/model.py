@@ -117,7 +117,6 @@ class Leviathan(hk.Module, base.Predictor):
       "mlp_num_hidden_layers": self._settings.hidden_layers,
       "output_dim": self._settings.latent_size,
       "remat": self._remat,
-      "policy": self._policy,
       "prevent_cse": self._prevent_cse,
     }
 

@@ -20,7 +20,7 @@
         <tag name="devel">Use the develbooster reservation</tag>
         <tag name="dryrun">Check job scripts with bash -n instead of submitting them</tag>
         <tag name="small_buffers">Buffer one sample per Grain worker and in the reader prefetch, instead of two</tag>
-        <tag name="offload">Offload the named activations: checkpoint with the policy around the whole loss (policy.remat_loss = true)</tag>
+        <tag name="offload">Keep the inputs of the message passing steps in host memory (policy.offload_step_inputs = true)</tag>
         <tag name="edge_chunks">Update edges in chunks of 262144 (policy.edge_chunk_size)</tag>
     </tags>
 
@@ -158,7 +158,7 @@
             <sub source="(?m)^gnn_msg_steps = \d+" dest="gnn_msg_steps = $msg_steps" mode="regex"/>
             <sub source="(?m)^save_interval_steps = [\d_]+" dest="save_interval_steps = $ckpt_interval" mode="regex"/>
             <sub source="(?m)^io_threads = \d+" dest="io_threads = $io_threads" mode="regex"/>
-            <sub source="(?m)^remat_loss = \w+" dest="remat_loss = true" mode="regex" tag="offload"/>
+            <sub source="(?m)^offload_step_inputs = \w+" dest="offload_step_inputs = true" mode="regex" tag="offload"/>
             <sub source="(?m)^edge_chunk_size = \d+" dest="edge_chunk_size = 262144" mode="regex" tag="edge_chunks"/>
         </substituteset>
 
