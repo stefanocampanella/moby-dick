@@ -15,18 +15,22 @@
 """Tests of the Leviathan model (model.py): the checks of its inputs and graphs, scan, initialization."""
 
 import dataclasses
+import re
 
 import haiku as hk
 import jax
 import numpy as np
 import pytest
 import xarray as xr
+from jax.extend.core import subjaxprs
 
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.mesh import faces_to_edges
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.model import Leviathan, _check_rollout_inputs
 from mobydick.task import Task
+from mobydick.training.config import PolicyConfig
+from mobydick.training.predictor import get_policy
 from mobydick.xarray_utils import xarray_jax
 
 
@@ -289,6 +293,42 @@ def test_scan_and_unrolled_processor_are_interchangeable(tiny_model, options):
   expected = unrolled.apply(params, None, inputs, targets, forcings)
   actual = scanned.apply(params, None, inputs, targets, forcings)
   np.testing.assert_allclose(actual["zos"].data, expected["zos"].data, rtol=FLOAT32_RTOL, atol=FLOAT32_ATOL)
+
+
+def _gradient(tiny_model, **options):
+  """The gradient of a scalar of the predictions, as a function of the parameters, and parameters."""
+  batch = tiny_model.batch
+
+  def loss(inputs, targets, forcings):
+    predictions = tiny_model.leviathan(scan=True, _remat=True, **options)(inputs, targets, forcings)
+    return xarray_jax.unwrap_data((predictions["zos"] ** 2).sum())
+
+  model = hk.transform(loss)
+  return jax.grad(lambda params: model.apply(params, None, *batch)), model.init(jax.random.key(0), *batch)
+
+
+def test_prevent_cse_keeps_the_recomputation(tiny_model):
+  """XLA merges the recomputation of the blocks outside the scan with their forward pass, and then keeps the activations
+  that remat should discard. With prevent_cse the compiled program has the matrix products of both passes."""
+
+  def matrix_products(prevent_cse: bool) -> int:
+    gradient, params = _gradient(tiny_model, _prevent_cse=prevent_cse)
+    return len(re.findall(r" = \S+ dot\(", str(jax.jit(gradient).lower(params).compile().as_text())))
+
+  assert matrix_products(True) > matrix_products(False)
+
+
+@pytest.mark.parametrize(("offload", "expected"), [(False, 0), (True, 8)])
+def test_the_step_inputs_of_every_graph_are_offloaded(tiny_model, offload, expected):
+  """The encoder and the decoder are message passing steps too: with offloading, the features of their two node sets and
+  of their edges go to the host, as those of the nodes and edges of the processor (3 + 2 + 3 arrays)."""
+  gradient, params = _gradient(tiny_model, _policy=get_policy(PolicyConfig(offload_step_inputs=offload)))
+
+  def transfers(jaxpr) -> int:
+    here = sum(e.primitive.name == "device_put" and "Host" in str(e.params["devices"]) for e in jaxpr.eqns)
+    return here + sum(transfers(inner) for inner in subjaxprs(jaxpr))
+
+  assert transfers(jax.make_jaxpr(gradient)(params).jaxpr) == expected
 
 
 def test_grid_nodes_are_the_unmasked_points(tiny_model):

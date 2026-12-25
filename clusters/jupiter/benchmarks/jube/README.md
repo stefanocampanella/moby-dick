@@ -85,7 +85,7 @@ comparable with the current ones. Findings that still guide the sweeps:
   more than unrolled (50 km with 16 message passing steps, 40 km with 8); offloading (`offload`) saves about 10 % of GPU
   memory for 8 to 87 GiB of pinned host memory and fills host memory with 2 Grain workers; edge chunks of 262144 fit 40
   km with 16 steps and 35 km with 12; the fine mesh (704078 nodes) fits with none. `model.connected_grid_nodes` (grid nodes for
-  the unmasked points only, always since 14 Dec 2026) saved 4.7 GiB (median); `prevent_cse` did not move the limit. The limit is about 85 GiB per GPU (95 % of a GH200's 96
+  the unmasked points only, always since 14 Dec 2026) saved 4.7 GiB (median); `prevent_cse` did not move the limit then (it does with the code of 25 Dec 2026: CLAUDE.md, "Memory controls"). The limit is about 85 GiB per GPU (95 % of a GH200's 96
   GB, `XLA_PYTHON_CLIENT_MEM_FRACTION=.95` in `.env`); training logs the memory XLA plans for a step (`Memory usage` in
   task-0.err), also for cases that do not fit.
 - Results measured before 78997d4 (2026-10-22) are not valid: `DeepTypedGraphNet` discarded all message passing steps.
