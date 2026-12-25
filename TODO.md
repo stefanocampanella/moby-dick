@@ -22,6 +22,8 @@ starting with the date it was finished, followed by what was done and, when know
   * sea ice back among the targets (in v2 as `siconc`, `sivol`, `usic`, `vsic`; two features, as for `tp`).
 * GPU memory and decoder at 0.25°, on JUPITER (code and 1° numbers: #47–#54, CLAUDE.md, "Measurements of the memory
   controls"). **HIGH PRIORITY**
+  * First: `production_run.toml` may not fit without `offload_step_inputs` or the interpolating decoder (about 84 GiB
+    planned, the limit is about 85).
   * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack): each decoder,
     `offload_step_inputs` (its cost on GH200 against 60–70 % on A100), `edge_chunk_size`, `node_chunk_size` (remove it
     if it saves little here too), then the finest mesh that fits.

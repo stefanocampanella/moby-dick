@@ -2634,5 +2634,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight:** the gain appears only after 2,000 steps, so the runs of 1,000 steps of 24 Dec could not see it. This
   agrees with the study of 29 Oct 2026 at 0.25°, where more steps helped.
 - **Experiment** (1,000 steps, two seeds, equal parameters): SwiGLU and bilinear layers tie with swish, QRes is 3.6 %
-  worse and 60 % slower. All fit at 0.25° with 50 km × 16 on one A100 and work with the memory settings.
+  worse and 60 % slower. At 0.25° with 50 km × 16 all ran on one A100 with the step inputs offloaded
+  (33–37 GiB); without, they were only planned (56–60 GiB), at the limit of 64 GB.
 - **Decision** (maintainer): swish stays; no more work on activations.

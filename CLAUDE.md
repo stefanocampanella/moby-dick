@@ -775,7 +775,7 @@ one seed). Errors: RMSE over that of persistence after one day, mean over the le
 with a product of two linear maps A and B, 296 wide to have the parameters of 512 with swish). Decided by the
 maintainer: swish stays.
 
-| Hidden layer | Validation loss | s per step | 0.25°, 50 km x 16: GiB | with offloading: GiB, s per step |
+| Hidden layer | Validation loss | s per step | 0.25°, 50 km x 16: GiB (plan) | with offloading: GiB, s per step |
 |---|---|---|---|---|
 | swish(A) | 0.0740, 0.0738 | 0.51 | 59.5 | 36.6, 4.73 |
 | SwiGLU, swish(A) B | 0.0741, 0.0742 | 0.52 | 58.4 | 35.5, 4.82 |
@@ -783,13 +783,20 @@ maintainer: swish stays.
 | QRes, swish(A B + A) | 0.0762, 0.0770 | 0.83 | 56.2 | 33.4, 6.82 |
 
 **0.25° on one A100** (25 Dec 2026; synthetic fields on the real graphs, 50 km x 16, batch 1, swish; about 2 GiB below
-what a training logs): what JUPITER should confirm with real trainings.
+what a training logs): what JUPITER should confirm with real trainings. Planned with XLA's limit raised to 95 % of 96 GB
+(`--xla_gpu_memory_limit_slop_factor=142`). The cases without settings, here and in the table above, are plans only,
+not run; those with a time ran.
 
-| Decoder | no settings | offloading | offloading and edge chunks | and node chunks |
+| Decoder | no settings (plan) | offloading | offloading and edge chunks | and node chunks |
 |---|---|---|---|---|
 | interpolation | 59.5 GiB | 36.6 GiB, 4.73 s | 25.6 GiB, 5.45 s | 22.3 GiB, 5.56 s |
 | GNN | 81.7 GiB | 50.6 GiB, 4.87 s | | 26.1 GiB, 5.77 s |
 
+- **The defaults may not fit 50 km x 16 any more:** with the GNN decoder and no settings, as in `production_run.toml`, a
+  training would need about 84 GiB, against about 85 on a GH200 of 96 GB (the 74 GiB of 29 Oct 2026 were on a mesh with
+  fewer vertices), and several autoregressive steps add to it. Start with `offload_step_inputs = true` or the
+  interpolating decoder. The latter needs about 61.5 GiB without settings: at the limit of a 64 GB card (about 61), so
+  offload there.
 - The interpolating decoder saves 22 GiB. Node chunks save 3 GiB for 2 % more time, better than at 1°. Edge chunks
   without offloading: 49.3 GiB, 3.44 s. Offloading takes 24.4 GiB of host memory.
 
