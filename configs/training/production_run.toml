@@ -127,10 +127,12 @@ skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progre
 asinh = []
 
 [policy]
-# Keep the inputs of the message passing steps in host memory (less device memory, slower steps).
+# Keep the inputs of the message passing steps, encoder and decoder included, in host memory (less device memory, slower
+# steps).
 offload_step_inputs = false
-# Remat options of the blocks: prevent_cse (recommended by JAX outside of scan) and scan over message passing.
-prevent_cse = false
+# Remat options of the blocks: prevent_cse (without it XLA keeps much of what remat should discard outside the scan) and
+# scan over message passing.
+prevent_cse = true
 scan = true
 # Embed and update edge sets with more edges in chunks of this many edges (0: off).
 edge_chunk_size = 0

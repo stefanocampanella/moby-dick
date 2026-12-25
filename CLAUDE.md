@@ -692,9 +692,14 @@ geodesic edge features use `geometry/gis.py`.
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
   features entering each step: (mesh nodes + processor edges) × 1 KiB per step in bfloat16, 1.5 GiB at 50 km.
 - `offload_step_inputs = true` keeps them in pinned host memory (`deep_typed_graph_net.STEP_INPUT`, named inside the
-  remat of the step, so that the scan stacks them there). Until 24 Dec 2026 the names marked the outputs of the blocks,
-  which a block never keeps: offloading did nothing by default, and with `remat_loss = true` (a checkpoint around the
-  whole loss, removed) the backward pass rebuilt the stack of states on the device.
+  remat of the step, so that the scan stacks them there), those of the encoder and the decoder included. Until 24 Dec
+  2026 the names marked the outputs of the blocks, which a block never keeps: offloading did nothing by default, and
+  with `remat_loss = true` (a checkpoint around the whole loss, removed) the backward pass rebuilt the stack of states
+  on the device.
+- `prevent_cse = true` (default since 25 Dec 2026) keeps XLA from merging the recomputation of the blocks outside the scan
+  (embedders, encoder, decoder, output) with their forward pass, which kept their activations on the device: with the GNN
+  decoder at 0.25° and 50 km x 16, 81.7 → 62.6 GiB planned. The scan of the processor does not need it, unless it has one
+  step (XLA inlines it).
 - `scan = true` runs the processor with `lax.scan` over parameters stacked from `hk.lift`'d per-step params. It
   shares the parameter tree with the unrolled version (checkpoints are interchangeable), costs a few percent of
   compute and saves a lot of GPU memory.
