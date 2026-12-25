@@ -2611,3 +2611,5 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   its own, then two experiments at 1° (about 650 h of the GPU budget on Leonardo): the learning rate of the phase, and 2 to 6 steps.
 - **Change** (`feature/training-curriculum`): `autoregressive_steps` takes a curriculum, `production_run.toml` uses it. Training on
   several steps now requires `best_metric = "rollout_loss"` (a warning before).
+- **Fix** (review of the PR): the windows of the last phase are built before the first step, so that settings without them fail at
+  the start; the number of Grain workers recorded in the checkpoints follows the phase, as Grain may choose another one.

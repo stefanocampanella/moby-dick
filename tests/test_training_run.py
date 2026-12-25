@@ -314,6 +314,20 @@ def test_curriculum(setup, tmp_path):
   assert re.findall(losses, resumed.stderr) == re.findall(losses, whole.stderr) != []
 
 
+def test_a_curriculum_fails_at_the_start_if_its_windows_do_not_exist(setup, tmp_path):
+  """Windows of several steps that cannot be read (here steps of two days after two daily inputs) stop the run before its
+  first step, not after all the training on one step."""
+  outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
+  options = ["--set", "autoregressive_steps={first_step = 1, every = 1, up_to = 3}", "--set", "task.input_duration=2D"]
+  options += ["--set", "grain_dataset.target_lead_times=2D", "--set", "checkpoints.best_metric=rollout_loss"]
+  # Rollouts of one step on few windows, so that validation, whose windows are made first, does not stop the run itself.
+  options += ["--set", "validation.rollout.steps=1", "--set", "grain_dataset.local_batch_size=1"]
+  options += ["--set", "validation.num_samples=1", "--set", "validation.rollout.num_samples=1"]
+  run = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
+  assert run.returncode != 0 and "cannot follow inputs of more than one time" in run.stderr
+  assert "Step 0 timings" not in run.stderr
+
+
 def test_train_on_raw_fields_in_float32(
   setup, local_copy_path, climatology_path, store_settings, write_config, tmp_path
 ):
