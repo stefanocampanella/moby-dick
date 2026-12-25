@@ -2637,3 +2637,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   worse and 60 % slower. At 0.25° with 50 km × 16 all ran on one A100 with the step inputs offloaded
   (33–37 GiB); without, they were only planned (56–60 GiB), at the limit of 64 GB.
 - **Decision** (maintainer): swish stays; no more work on activations.
+
+## 2026-12-25: `prevent_cse` (revision of the offloading PR)
+
+- **Request** (maintainer, notes on #48): XLA undoes the remat of the blocks outside the scan; the encoder and the decoder are
+  offloaded too, which the PR did not say; tests for both.
+- **Check:** right on both counts. The compiled gradient has fewer matrix products than the recomputation needs, and 8 arrays
+  go to the host, not 2.
+- **Experiment** (Leonardo, one A100; 50 km × 16, GNN decoder): at 1°, 48.6 → 42.4 GiB, and with offloading 20.4 → 15.3, for
+  1 % more time. At 0.25° (synthetic fields, code of #56), 81.7 → 62.6 GiB planned, and with offloading 50.6 → 25.9, for 9 %.
+- **Change** (`feature/offload-step-inputs`): `prevent_cse` is true by default and in the training configs. It is left out where
+  the scan loops, where it would take 0.6–1.3 GiB more, but not in a processor of one step, whose loop XLA inlines.
+- **Choice** (as the notes suggest): the encoder's and decoder's inputs stay among those offloaded. At 0.25° they are
+  2–5 GiB, which save 2 GiB on the device for 3–8 % more time.
