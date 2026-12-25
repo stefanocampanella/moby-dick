@@ -2603,3 +2603,11 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   before the rollouts skips them, as they may outlast the two minutes before the time limit; validation waits for each batch, so
   that windows do not pile up on the GPU; steps longer than the spacing of several input times are refused; a warning when a
   model trained on several steps is chosen by one; no rollouts in the JUBE benchmark, whose memory peak they would set.
+
+## 2026-12-25: the training curriculum
+
+- **Request** (maintainer): 125 updates per number of autoregressive steps are too few; discuss how to size the last phase.
+- **Decision** (maintainer): up to 4 steps, 1,000 updates each; the final model by its 10-day error alone; the curriculum in a PR of
+  its own, then two experiments at 1° (about 650 h of the GPU budget on Leonardo): the learning rate of the phase, and 2 to 6 steps.
+- **Change** (`feature/training-curriculum`): `autoregressive_steps` takes a curriculum, `production_run.toml` uses it. Training on
+  several steps now requires `best_metric = "rollout_loss"` (a warning before).

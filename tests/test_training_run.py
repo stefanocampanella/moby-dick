@@ -22,6 +22,7 @@ one-process "cluster" on localhost.
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -94,6 +95,8 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
   text = PRODUCTION_CONFIG.read_text()
   for pattern, replacement in (
     (r"^training_steps = [\d_]+", "training_steps = STEPS"),
+    (r"^autoregressive_steps = .*?$", "autoregressive_steps = 1"),
+    (r"^best_metric = .*?$", 'best_metric = "valid_loss"'),
     (r"^input_variables = \[.*?\]", f"input_variables = {INPUT_VARIABLES}"),
     (r"^target_variables = \[.*?\]", 'target_variables = ["thetao", "zos"]'),
     (
@@ -290,6 +293,25 @@ def test_train_on_two_steps(setup, tmp_path):
   best = int(re.findall(r"final model from step (\d+)", run.stderr)[0])
   assert best == 2 * int(np.argmin(rollouts)) + 1
   assert load_model(outputs["model"]).params
+
+
+def test_curriculum(setup, tmp_path):
+  """The number of autoregressive steps grows during a run, and a run stopped where it changes and continued gives the same
+  losses as the whole one: the number comes from the training step, and the new windows start from their beginning."""
+  outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
+  options = ["--set", "autoregressive_steps={first_step = 1, every = 1, up_to = 3}"]
+  options += ["--set", "checkpoints.best_metric=rollout_loss"]
+  losses = r"Step 3 (?:validation|rollouts): loss ([\d.]+)"
+  whole = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
+  assert whole.returncode == 0, whole.stderr[-5000:]
+  assert re.findall(r"Training on (\d) autoregressive steps", whole.stderr) == ["1", "2", "3"]
+
+  shutil.rmtree(outputs["train"] / "3")  # As if stopped after step 1, the last one on 2 autoregressive steps.
+  resumed = _train(setup["configs"][TRAINING_STEPS], outputs, *options, "--continue", "--overwrite")
+  assert resumed.returncode == 0, resumed.stderr[-5000:]
+  assert re.findall(r"Training on (\d) autoregressive steps", resumed.stderr) == ["3"]
+  assert re.findall(r"Step (\d+) timings", resumed.stderr) == ["2", "3"]
+  assert re.findall(losses, resumed.stderr) == re.findall(losses, whole.stderr) != []
 
 
 def test_train_on_raw_fields_in_float32(
