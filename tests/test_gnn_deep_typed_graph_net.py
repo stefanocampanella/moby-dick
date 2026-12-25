@@ -15,6 +15,7 @@
 """Tests of the configurable graph network (deep_typed_graph_net.py) on a small hand-made graph."""
 
 import itertools
+import re
 
 import haiku as hk
 import jax
@@ -223,3 +224,15 @@ def test_a_node_set_without_latent_size_passes_as_it_is():
   output, _ = _run(graph, node_latent_size={"r": 8}, **options)
   np.testing.assert_array_equal(output.nodes["s"].features, nodes["s"].features)
   assert not np.allclose(output.nodes["r"].features, nodes["r"].features)
+
+
+def test_a_scan_of_one_step_keeps_the_recomputation():
+  """XLA inlines a loop of one step, and would then merge its recomputation with the forward pass: prevent_cse, left out of
+  longer scans, applies to it, so that the compiled gradient has the matrix products of the unrolled step."""
+  _, params = _run(num_message_passing_steps=1)
+
+  def matrix_products(scan: bool) -> int:
+    gradient = jax.grad(lambda p: _loss(p, num_message_passing_steps=1, scan=scan, prevent_cse=True))
+    return len(re.findall(r" dot\(", str(jax.jit(gradient).lower(params).compile().as_text())))
+
+  assert matrix_products(scan=True) == matrix_products(scan=False)
