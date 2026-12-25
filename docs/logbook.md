@@ -2623,3 +2623,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   several steps now requires `best_metric = "rollout_loss"` (a warning before).
 - **Fix** (review of the PR): the windows of the last phase are built before the first step, so that settings without them fail at
   the start; the number of Grain workers recorded in the checkpoints follows the phase, as Grain may choose another one.
+
+## 2026-12-25: longer runs of the hierarchy, and activations
+
+- **Request** (maintainer): repeat the comparison of steps and hierarchy with batches of 32; is a gated swish, a
+  bilinear layer or QRes worth having, and would it fit in memory at 0.25°?
+- **Experiment** (Leonardo, 1° data, 5,000 steps at batch 32, one seed; tables in CLAUDE.md, "Longer runs at 1°"):
+  against 120 km × 8, 16 steps lower the validation loss by 2.9 % and a 300 km level by 4.0 %, for 85 and 71 % more time
+  per step; `zos` gains 9 % with either.
+- **Insight:** the gain appears only after 2,000 steps, so the runs of 1,000 steps of 24 Dec could not see it. This
+  agrees with the study of 29 Oct 2026 at 0.25°, where more steps helped.
+- **Experiment** (1,000 steps, two seeds, equal parameters): SwiGLU and bilinear layers tie with swish, QRes is 3.6 %
+  worse and 60 % slower. All fit at 0.25° with 50 km × 16 on one A100 and work with the memory settings.
+- **Decision** (maintainer): swish stays; no more work on activations.

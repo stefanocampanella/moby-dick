@@ -27,8 +27,9 @@ starting with the date it was finished, followed by what was done and, when know
     if it saves little here too), then the finest mesh that fits.
   * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins, as at 1°,
     and remove the GNN decoder. If it loses, update the GNN decoder's edges in chunks of receivers.
-  * Hierarchies as V-cycles against one mesh of the same cost, `zos` above all: the icosahedral multi-mesh improved it
-    by 16.7 % over 50 km × 16 (8 Nov 2026) and lost 10–31 % on the other targets for lack of ocean resolution.
+  * Hierarchies as V-cycles against one mesh of the same cost, `zos` above all, in trainings of at least 5,000 steps (at
+    1° the gain, 4 % with a 300 km level under 120 km × 8, shows only after 2,000): the icosahedral multi-mesh improved
+    it by 16.7 % over 50 km × 16 (8 Nov 2026) and lost 10–31 % on the other targets for lack of ocean resolution.
 * Fields fitted on the meshes and projected back to the grid, with the reconstruction errors (the ideas of the ICLR25
   proposal). (Medium priority)
 * Clean-up of the GNN layers, which changes the parameter tree: the GNN decoder has parameters for updating the mesh
@@ -122,12 +123,11 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Long-term goals
 
-* Experiment with gated activations.
 * Implement smoothing (Gaussian blurring) within the dataloader, as an alternative to different dataset resolution, as
   they do in Samudra.
 * Investigate the potential of computing advection terms for tracers explicitly, or other techniques that take tracer
   gradients into account.
-* Investigate the potential of bilinear MLPs, or bilinear forms for feature augmentation.
+* Investigate the potential of bilinear forms for feature augmentation (bilinear MLPs: no gain, 25 Dec 2026).
 * Implement the CPRS-based losses and code for ensemble generation (conditional layer normalizations, as in
   adaspeech/aifs-cprs, and sharding).
 * Investigate the impact on performance of free-running vs reanalysis datasets, spatial and temporal resolution,
@@ -143,6 +143,8 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 25 Dec 2026: gated activations tried (SwiGLU, bilinear, QRes) at 1°: no gain over swish with equal parameters, which
+  stays (CLAUDE.md, "Activations").
 * 24 Dec 2026: GPU memory of Leviathan and hierarchies (#47–#54), measured at 1° on Leonardo: step inputs offloaded to
   host memory, embedders and nodes in chunks, node projections before the gather, an interpolating decoder in latent
   space, hierarchies as V-cycles, graph statistics along them.

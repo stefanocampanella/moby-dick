@@ -747,12 +747,51 @@ value per seed; seeds differ by at most 0.6 %, except with the MLP):
 | 120 / 300 km [4, 8, 4], 20 km coastline | interpolation | 0.0741 | 0.88 |
 
 - **The interpolating decoder is 6 % better** than the GNN one, on every target, at the same cost. `gnn` stays the
-  default until it is compared at 0.25°, where its memory matters too (planned for CPU: 86 against 116 GiB at 50 km x
-  16).
+  default until it is compared at 0.25°, where its memory matters too (last table).
 - **Meshes finer than the data do worse at 1°:** the best is about 120 km, against points 111 km apart. Only 30 % of the
   area of the 50 km mesh gets grid points directly, 88 % at 120 km. It says nothing against 50 km at 0.25° (28 km).
-- **The 300 km level changes nothing** in these runs. Neither do 16 steps instead of 8 help, unlike in the study of 29
-  Oct 2026 at 0.25°, which trained on 20 times more samples: <!-- LONG RUNS -->
+- **Reach pays only in longer trainings.** At 1,000 steps neither a 300 km level nor 16 steps instead of 8 help; at
+  5,000 steps both do, as 16 steps did in the study of 29 Oct 2026 at 0.25° (next table). Do not judge depth or
+  hierarchies on 1,000 steps.
+
+**Longer runs at 1°** (25 Dec 2026, Leonardo; interpolating decoder, 5,000 steps at batch 32, about 16 epochs, 8 nodes,
+one seed). Errors: RMSE over that of persistence after one day, mean over the levels, 128 dates from Jul 2019 to Dec
+2023.
+
+| Mesh x steps | Validation loss | `so` | `thetao` | `uo` | `vo` | `zos` | s per step | GiB |
+|---|---|---|---|---|---|---|---|---|
+| 120 km x 8 | 0.04765 | 0.804 | 0.716 | 0.611 | 0.584 | 0.541 | 0.52 | 15.1 |
+| 120 km x 16 | 0.04626 (-2.9 %) | 0.802 | 0.717 | 0.605 | 0.579 | 0.491 | 0.96 | 20.2 |
+| 120 / 300 km [4, 8, 4], 20 km coastline | 0.04574 (-4.0 %) | 0.798 | 0.710 | 0.600 | 0.575 | 0.494 | 0.89 | 22.8 |
+
+- **Eight more steps help, more so on the 300 km mesh:** `zos` gains 9 % either way. The hierarchy also gains 0.8 % on
+  `thetao` and `so`, where 16 steps on one mesh gain at most 0.3 %, and takes 8 % less time, with 2.6 GiB more.
+- The hierarchy against 120 km x 16 is a difference of 1.1 % between single runs (seeds differed by up to 0.6 % at 1,000
+  steps): likely, not certain. The three validation losses were within 1.2 % at 1,000 steps and 0.4 % at 2,000; they
+  part after that.
+- Not compared at equal cost: 120 km x 8 could train for 70-85 % more steps in the same time.
+
+**Activations** (25 Dec 2026; 120 km x 8, interpolating decoder, 1,000 steps at batch 8, seeds 1 and 2; hidden layers
+with a product of two linear maps A and B, 296 wide to have the parameters of 512 with swish). Decided by the
+maintainer: swish stays.
+
+| Hidden layer | Validation loss | s per step | 0.25°, 50 km x 16: GiB | with offloading: GiB, s per step |
+|---|---|---|---|---|
+| swish(A) | 0.0740, 0.0738 | 0.51 | 59.5 | 36.6, 4.73 |
+| SwiGLU, swish(A) B | 0.0741, 0.0742 | 0.52 | 58.4 | 35.5, 4.82 |
+| bilinear, A B | 0.0741, 0.0740 | 0.53 | 57.1 | 34.2, 4.78 |
+| QRes, swish(A B + A) | 0.0762, 0.0770 | 0.83 | 56.2 | 33.4, 6.82 |
+
+**0.25° on one A100** (25 Dec 2026; synthetic fields on the real graphs, 50 km x 16, batch 1, swish; about 2 GiB below
+what a training logs): what JUPITER should confirm with real trainings.
+
+| Decoder | no settings | offloading | offloading and edge chunks | and node chunks |
+|---|---|---|---|---|
+| interpolation | 59.5 GiB | 36.6 GiB, 4.73 s | 25.6 GiB, 5.45 s | 22.3 GiB, 5.56 s |
+| GNN | 81.7 GiB | 50.6 GiB, 4.87 s | | 26.1 GiB, 5.77 s |
+
+- The interpolating decoder saves 22 GiB. Node chunks save 3 GiB for 2 % more time, better than at 1°. Edge chunks
+  without offloading: 49.3 GiB, 3.44 s. Offloading takes 24.4 GiB of host memory.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
