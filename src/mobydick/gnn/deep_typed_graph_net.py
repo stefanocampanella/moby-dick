@@ -287,7 +287,7 @@ class DeepTypedGraphNet(hk.Module):
     def _processor_network(graph):
       # The backward pass of a step recomputes it from its input, which is all that is kept of it: named inside the
       # remat, a policy can move it to the host, also when the steps run in a scan. Only the features: the indices of
-      # the edges are the same at every step.
+      # the edges are the same at every step. The encoder and the decoder are steps too, and their inputs move as well.
       nodes, edges = jax.tree.map(
         lambda x: checkpoint_name(x, STEP_INPUT),
         ({k: s.features for k, s in graph.nodes.items()}, {k: s.features for k, s in graph.edges.items()}),
@@ -315,7 +315,12 @@ class DeepTypedGraphNet(hk.Module):
       )(graph)
 
     if self._remat:
-      _processor_network = hk.remat(_processor_network, policy=self._policy, prevent_cse=self._prevent_cse)
+      # The forward and backward passes of a scan are separate loops, which XLA does not merge: preventing it would only
+      # take memory. XLA inlines a loop of one step, which is then like the blocks outside the scan.
+      in_loop = self._scan and self._num_message_passing_steps > 1
+      _processor_network = hk.remat(
+        _processor_network, policy=self._policy, prevent_cse=self._prevent_cse and not in_loop
+      )
     self._processor_network = _processor_network
 
     # The output MLPs converts edge/node latent features into the output sizes.

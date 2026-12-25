@@ -15,6 +15,7 @@
 """Tests of the configurable graph network (deep_typed_graph_net.py) on a small hand-made graph."""
 
 import itertools
+import re
 
 import haiku as hk
 import jax
@@ -172,3 +173,15 @@ def test_offloading_keeps_the_step_inputs_on_the_host(offload):
   expected = jax.value_and_grad(_loss)(params)
   actual = jax.jit(jax.value_and_grad(lambda p: _loss(p, policy=policy)))(params)
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-5), actual, expected)
+
+
+def test_a_scan_of_one_step_keeps_the_recomputation():
+  """XLA inlines a loop of one step, and would then merge its recomputation with the forward pass: prevent_cse, left out of
+  longer scans, applies to it, so that the compiled gradient has the matrix products of the unrolled step."""
+  _, params = _run(num_message_passing_steps=1)
+
+  def matrix_products(scan: bool) -> int:
+    gradient = jax.grad(lambda p: _loss(p, num_message_passing_steps=1, scan=scan, prevent_cse=True))
+    return len(re.findall(r" dot\(", str(jax.jit(gradient).lower(params).compile().as_text())))
+
+  assert matrix_products(scan=True) == matrix_products(scan=False)
