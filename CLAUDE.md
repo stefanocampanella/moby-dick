@@ -725,11 +725,12 @@ is small and the processor of the fine meshes dominates; at 0.25° see the last 
 | + edge chunks of 262,144 | | 12.8, 4.51 | 27.8, 6.96 |
 | + node chunks of 131,072 | | 12.1, 5.02 | 30.6, 8.02 |
 
-- **What to use:** the defaults while the model fits; then `offload_step_inputs`, which saves most (50 km x 16: 39.9 →
-  15.5 GiB) for 75-90 % more time over PCIe (less is expected on GH200, not measured); then `edge_chunk_size`, for
-  meshes finer than 50 km (25 km: -11.5 GiB, no slower) or the GNN decoder at 0.25° (-4 GiB with offloading, -11
-  without). Elsewhere it now saves under 3 GiB: its scan also kept XLA from undoing the remat, which `prevent_cse` does
-  without it.
+- **What to use:** the defaults while the model fits. If a little is missing, `edge_chunk_size` alone where it saves
+  enough: the GNN decoder at 0.25° (-11 GiB for a much smaller cost than offloading, last table). Otherwise
+  `offload_step_inputs`, which saves most (50 km x 16: 39.9 → 15.5 GiB) for 75-90 % more time over PCIe (less is
+  expected on GH200, not measured), and with it `edge_chunk_size` for meshes finer than 50 km (25 km: -11.5 GiB, no
+  slower) or the GNN decoder at 0.25° (-4 GiB). Elsewhere edge chunks save under 3 GiB: their scan also kept XLA from
+  undoing the remat, which `prevent_cse` does without it.
 - **Node chunks are not worth their time:** at best 0.7 GiB for 11 % more time; at 25 km and at 0.25° they take more
   memory than none.
 - **`prevent_cse`** (#48 alone, 50 km x 16): 48.6 → 42.4 GiB for 1 % more time; with offloading 20.4 → 15.3.
@@ -812,7 +813,8 @@ only, too large to run.
 | interpolation | offloading, edge and node chunks | 22.3 GiB, 5.56 s | 19.1 GiB, 5.71 s |
 
 - **`production_run.toml` should fit on a GH200 of 96 GB:** about 65 GiB in a training, against a limit of about 85. On
-  64 GB the GNN decoder needs offloading; the interpolating one does not.
+  64 GB the GNN decoder needs edge chunks (51.2 GiB, 3.73 s) or, for more room, offloading (25.9 GiB, 5.34 s); the
+  interpolating one needs neither.
 - The interpolating decoder saves 18 GiB without other settings and 8 with offloading.
 - Offloading includes the inputs of the encoder and decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
