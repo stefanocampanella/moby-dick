@@ -712,27 +712,33 @@ geodesic edge features use `geometry/gis.py`.
 - The edge MLPs of the steps project the senders and receivers on the nodes and gather the results (`project_nodes_fn`,
   since 24 Dec 2026): (x W)[idx] = x[idx] W, with some 6 edges per node.
 
-**Measurements of the memory controls** (24 Dec 2026, Leonardo, 1° data, one A100 of 64 GB per process; planned device
-memory in GiB and seconds per step; `mesh x steps`). At 1° the grid has 45,328 sea points, so the decoder is small and
-the processor of the fine meshes dominates; the savings on the grid's side show only at 0.25°.
+**Measurements of the memory controls** (25 Dec 2026, Leonardo, 1° data, one A100 of 64 GB per process, GNN decoder;
+planned device memory in GiB and seconds per step; `mesh x steps`). At 1° the grid has 45,328 sea points, so the decoder
+is small and the processor of the fine meshes dominates; at 0.25° see the last table.
 
 | Setting | 120 km x 8 | 50 km x 16 | 25 km x 8 |
 |---|---|---|---|
 | before the stack (#46) | 16.9, 0.61 | 48.5, 2.85 | 79.7, out of memory |
-| step inputs offloaded (#48) | 10.0, 1.00 | 20.1, 4.80 | 43.3, 8.65 |
-| + edge chunks of 262,144, embedders included (#49) | | 14.3, 5.12 | 27.9, 7.61 |
-| + node chunks of 131,072 (#50) | | 12.7, 5.85 | 27.0, 8.65 |
-| nodes projected before the gather, nothing else (#51) | 16.0, 0.51 | 46.3, 2.28 | |
-| #54 (GNN decoder), offloading and both chunks | | 12.7, 4.99 | 29.6, 7.89 |
+| the whole stack with its defaults (`prevent_cse`) | 12.9, 0.52 | 39.9, 2.31 | 72.2, out of memory |
+| + edge chunks of 262,144 | | 37.9, 3.01 | 66.3, out of memory |
+| step inputs offloaded | 6.8, 0.93 | 15.5, 4.34 | 39.3, 7.25 |
+| + edge chunks of 262,144 | | 12.8, 4.51 | 27.8, 6.96 |
+| + node chunks of 131,072 | | 12.1, 5.02 | 30.6, 8.02 |
 
-- **What to use:** nothing while the model fits; then `offload_step_inputs`, which saves most (50 km x 16: 48.5 → 20.1
-  GiB) for 60-70 % more time over PCIe (less is expected on GH200, not measured); then `edge_chunk_size`. Node chunks
-  save under 2 GiB at 1° and cost time: only as a last resort, until 0.25° is measured.
-- **Host memory:** offloading takes the same amount there, per process (24 GiB at 50 km x 16, 77 at 25 km x 16). Beyond
-  64 GiB XLA's pool must be raised: `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB`.
-- **Projecting before the gather** makes a step 17-20 % faster without other settings; with edge chunks it takes about 2
-  GiB more.
-- **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with all three (30.0 GiB, 14.9 s per step).
+- **What to use:** the defaults while the model fits; then `offload_step_inputs`, which saves most (50 km x 16: 39.9 →
+  15.5 GiB) for 75-90 % more time over PCIe (less is expected on GH200, not measured); then `edge_chunk_size`, for
+  meshes finer than 50 km (25 km: -11.5 GiB, no slower) or the GNN decoder at 0.25° (-4 GiB with offloading, -11
+  without). Elsewhere it now saves under 3 GiB: its scan also kept XLA from undoing the remat, which `prevent_cse` does
+  without it.
+- **Node chunks are not worth their time:** at best 0.7 GiB for 11 % more time; at 25 km and at 0.25° they take more
+  memory than none.
+- **`prevent_cse`** (#48 alone, 50 km x 16): 48.6 → 42.4 GiB for 1 % more time; with offloading 20.4 → 15.3.
+- **Host memory:** offloading takes the same amount there, per process (25 GiB at 50 km x 16, 39 at 25 km x 8, 77 at 25
+  km x 16). Beyond 64 GiB XLA's pool must be raised: `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB`.
+- **Projecting before the gather** (#51, before `prevent_cse`) makes a step 17-20 % faster without other settings; with
+  edge chunks it takes about 2 GiB more.
+- **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with all three settings (30.0 GiB, 14.9 s per step, before
+  `prevent_cse`).
 
 **Decoder, mesh size and hierarchy at 1°** (24 Dec 2026, Leonardo; 1,000 steps at batch 8, 2 nodes; validation loss, one
 value per seed; seeds differ by at most 0.6 %, except with the MLP):
@@ -777,8 +783,8 @@ one seed). Errors: RMSE over that of persistence after one day, mean over the le
 - Not compared at equal cost: 120 km x 8 could train for 70-85 % more steps in the same time.
 
 **Activations** (25 Dec 2026; 120 km x 8, interpolating decoder, 1,000 steps at batch 8, seeds 1 and 2; hidden layers
-with a product of two linear maps A and B, 296 wide to have the parameters of 512 with swish). Decided by the
-maintainer: swish stays.
+with a product of two linear maps A and B, 296 wide to have the parameters of 512 with swish; memory
+before `prevent_cse`). Decided by the maintainer: swish stays.
 
 | Hidden layer | Validation loss | s per step | 0.25°, 50 km x 16: GiB (plan) | with offloading: GiB, s per step |
 |---|---|---|---|---|
@@ -787,23 +793,30 @@ maintainer: swish stays.
 | bilinear, A B | 0.0741, 0.0740 | 0.53 | 57.1 | 34.2, 4.78 |
 | QRes, swish(A B + A) | 0.0762, 0.0770 | 0.83 | 56.2 | 33.4, 6.82 |
 
-**0.25° on one A100** (25 Dec 2026; synthetic fields on the real graphs, 50 km x 16, batch 1, swish; about 2 GiB below
-what a training logs): what JUPITER should confirm with real trainings. Planned with XLA's limit raised to 95 % of 96 GB
-(`--xla_gpu_memory_limit_slop_factor=142`). The cases without settings, here and in the table above, are plans only,
-not run; those with a time ran.
+**0.25° on one A100** (25 Dec 2026; synthetic fields on the real graphs, 50 km x 16, batch 1; device memory, host memory
+and seconds per step; about 2 GiB below what a training logs): what JUPITER should confirm with real trainings. Planned
+with XLA's limit raised to 95 % of 96 GB (`--xla_gpu_memory_limit_slop_factor=142`); cases without a time are plans
+only, too large to run.
 
-| Decoder | no settings (plan) | offloading | offloading and edge chunks | and node chunks |
-|---|---|---|---|---|
-| interpolation | 59.5 GiB | 36.6 GiB, 4.73 s | 25.6 GiB, 5.45 s | 22.3 GiB, 5.56 s |
-| GNN | 81.7 GiB | 50.6 GiB, 4.87 s | | 26.1 GiB, 5.77 s |
+| Decoder | Settings | `prevent_cse = false` | `prevent_cse = true` (default) |
+|---|---|---|---|
+| GNN | none | 81.7 GiB | 62.6 GiB |
+| GNN | edge chunks | 56.4 GiB, 3.66 s | 51.2 GiB, 3.73 s |
+| GNN | offloading | 50.6 GiB, host 24.4, 4.88 s | 25.9 GiB, host 29.2, 5.34 s |
+| GNN | offloading, edge chunks | 30.0 GiB, 5.64 s | 22.1 GiB, 6.10 s |
+| GNN | offloading, edge and node chunks | 26.1 GiB, 5.77 s | 23.4 GiB, 6.26 s |
+| interpolation | none | 59.5 GiB | 44.2 GiB, 2.74 s |
+| interpolation | edge chunks | 49.3 GiB, 3.45 s | 44.7 GiB, 3.53 s |
+| interpolation | offloading | 36.6 GiB, host 24.4, 4.77 s | 18.1 GiB, host 26.3, 4.96 s |
+| interpolation | offloading, edge chunks | 25.6 GiB, 5.45 s | 17.8 GiB, 5.61 s |
+| interpolation | offloading, edge and node chunks | 22.3 GiB, 5.56 s | 19.1 GiB, 5.71 s |
 
-- **The defaults may not fit 50 km x 16 any more:** with the GNN decoder and no settings, as in `production_run.toml`, a
-  training would need about 84 GiB, against about 85 on a GH200 of 96 GB (the 74 GiB of 29 Oct 2026 were on a mesh with
-  fewer vertices), and several autoregressive steps add to it. Start with `offload_step_inputs = true` or the
-  interpolating decoder. The latter needs about 61.5 GiB without settings: at the limit of a 64 GB card (about 61), so
-  offload there.
-- The interpolating decoder saves 22 GiB. Node chunks save 3 GiB for 2 % more time, better than at 1°. Edge chunks
-  without offloading: 49.3 GiB, 3.44 s. Offloading takes 24.4 GiB of host memory.
+- **`production_run.toml` should fit on a GH200 of 96 GB:** about 65 GiB in a training, against a limit of about 85. On
+  64 GB the GNN decoder needs offloading; the interpolating one does not.
+- The interpolating decoder saves 18 GiB without other settings and 8 with offloading.
+- Offloading includes the inputs of the encoder and decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
+  19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
+  the setting.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of

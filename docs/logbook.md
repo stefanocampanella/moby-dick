@@ -2650,3 +2650,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   the scan loops, where it would take 0.6–1.3 GiB more, but not in a processor of one step, whose loop XLA inlines.
 - **Choice** (as the notes suggest): the encoder's and decoder's inputs stay among those offloaded. At 0.25° they are
   2–5 GiB, which save 2 GiB on the device for 3–8 % more time.
+- **Experiment** (code of #56): with `prevent_cse` and offloading, edge chunks save only 0.2 GiB (interpolating decoder)
+  and 4 GiB (GNN) at 0.25° with 50 km × 16, against 11 and 21 without `prevent_cse`; at 1° with 25 km × 8 still 11.5.
+  Node chunks take more memory than none in these cases. The memory tables in CLAUDE.md are measured again.
