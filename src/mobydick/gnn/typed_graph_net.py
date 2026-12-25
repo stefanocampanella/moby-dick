@@ -24,6 +24,7 @@ import jax
 import jax.numpy as jnp
 import jax.tree_util as tree
 import jraph
+import numpy as np
 
 from mobydick.gnn import typed_graph
 
@@ -39,6 +40,33 @@ GNUpdateNodeFn = Callable[
 ]
 
 GNUpdateGlobalFn = Callable[[Mapping[str, NodeFeatures], Mapping[str, EdgeFeatures], Globals], Globals]
+
+
+def map_in_chunks(fn: Callable, chunk_size: int, *args: jraph.ArrayTree) -> jraph.ArrayTree:
+  """fn(*args) for a function that works row by row (one row per node or edge, along the first axis of every array): with a
+  positive chunk_size and more rows than that, on chunks of chunk_size rows, one after the other and each rematerialized,
+  so that the intermediates of only one chunk are alive at a time."""
+  num_rows = jnp.shape(tree.tree_leaves(args)[0])[0]
+  if chunk_size <= 0 or num_rows <= chunk_size:
+    return fn(*args)
+
+  # The last chunk ends at the last row, so it repeats rows of the one before, dropped afterwards: padding the rows to a
+  # multiple of chunk_size would copy every argument, as large as what the chunks save.
+  num_chunks = -(-num_rows // chunk_size)
+  starts = np.minimum(np.arange(num_chunks) * chunk_size, num_rows - chunk_size)
+
+  def chunk_fn(carry, start):
+    chunk = tree.tree_map(lambda x: jax.lax.dynamic_slice_in_dim(x, start, chunk_size), args)
+    return carry, fn(*chunk)
+
+  def join(x):
+    repeated = num_chunks * chunk_size - num_rows
+    if not repeated:
+      return x.reshape((num_rows,) + x.shape[2:])
+    return jnp.concatenate([x[:-1].reshape((-1,) + x.shape[2:]), x[-1, repeated:]])
+
+  _, chunks = hk.scan(hk.remat(chunk_fn), None, jnp.asarray(starts))
+  return tree.tree_map(join, chunks)
 
 
 def GraphNetwork(  # pylint: disable=invalid-name
@@ -152,27 +180,7 @@ def _edge_update(graph, edge_fn, edge_set_key, chunk_size=0):
     received_attributes = tree.tree_map(lambda n: n[chunk_receivers], receiver_nodes.features)
     return edge_fn(edge_features, sent_attributes, received_attributes, chunk_global_features)
 
-  if chunk_size <= 0 or sum_n_edge <= chunk_size:
-    new_features = update(edge_set.features, senders, receivers, global_features)
-    return edge_set._replace(features=new_features)
-
-  # Chunks of `chunk_size` edges, the last one padded (with edges from node 0 to node 0, dropped afterwards).
-  num_chunks = -(-sum_n_edge // chunk_size)
-  padding = num_chunks * chunk_size - sum_n_edge
-
-  def pad(x):
-    return jnp.pad(jnp.asarray(x), [(0, padding)] + [(0, 0)] * (jnp.ndim(x) - 1))
-
-  per_edge = tree.tree_map(pad, (edge_set.features, senders, receivers, global_features))
-
-  def chunk_update(carry, chunk_i):
-    chunk = tree.tree_map(lambda x: jax.lax.dynamic_slice_in_dim(x, chunk_i * chunk_size, chunk_size), per_edge)
-    return carry, update(*chunk)
-
-  _, chunked_features = hk.scan(hk.remat(chunk_update), None, jnp.arange(num_chunks))
-  new_features = tree.tree_map(
-    lambda x: x.reshape((num_chunks * chunk_size,) + x.shape[2:])[:sum_n_edge], chunked_features
-  )
+  new_features = map_in_chunks(update, chunk_size, edge_set.features, senders, receivers, global_features)
   return edge_set._replace(features=new_features)
 
 
