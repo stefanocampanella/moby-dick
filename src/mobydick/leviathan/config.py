@@ -17,7 +17,7 @@ from them and saved with them."""
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
 
 
 class LeviathanConfig(BaseModel):
@@ -30,6 +30,13 @@ class LeviathanConfig(BaseModel):
   gnn_msg_steps: PositiveInt
   hidden_layers: NonNegativeInt
   per_variable_weights: dict[str, float] = Field(default_factory=dict)
+  decoder: Literal["gnn", "interpolation"] = Field(
+    default="gnn",
+    description="How the grid takes the result of the mesh. gnn: a message passing step from the 3 vertices around each "
+    "grid point, as in GraphCast. interpolation: the change of the mesh's latent state over its steps, interpolated with "
+    "the barycentric weights of the graph store and added to the grid point's own latent state (a multigrid correction): "
+    "no arrays over the edges, much less memory on fine grids.",
+  )
   mesh2grid_edge_normalization_factor: Annotated[float, Field(gt=0)] | None = None
   level_weights_coord: str = Field(
     default="depth",
@@ -40,3 +47,9 @@ class LeviathanConfig(BaseModel):
   level_weights_decreasing: bool = Field(
     default=True, description="Whether the level weights decrease as the coordinate grows (deeper levels weigh less)."
   )
+
+  @model_validator(mode="after")
+  def check_decoder(self) -> "LeviathanConfig":
+    if self.decoder != "gnn" and self.mesh2grid_edge_normalization_factor is not None:
+      raise ValueError("mesh2grid_edge_normalization_factor applies to the edges of the gnn decoder only")
+    return self
