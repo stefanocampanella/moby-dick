@@ -2614,6 +2614,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   that windows do not pile up on the GPU; steps longer than the spacing of several input times are refused; a warning when a
   model trained on several steps is chosen by one; no rollouts in the JUBE benchmark, whose memory peak they would set.
 
+## 2026-12-25: the training curriculum
+
+- **Request** (maintainer): 125 updates per number of autoregressive steps are too few; discuss how to size the last phase.
+- **Decision** (maintainer): up to 4 steps, 1,000 updates each; the final model by its 10-day error alone; the curriculum in a PR of
+  its own, then two experiments at 1° (about 650 h of the GPU budget on Leonardo): the learning rate of the phase, and 2 to 6 steps.
+- **Change** (`feature/training-curriculum`): `autoregressive_steps` takes a curriculum, `production_run.toml` uses it. Training on
+  several steps now requires `best_metric = "rollout_loss"` (a warning before).
+- **Fix** (review of the PR): the windows of the last phase are built before the first step, so that settings without them fail at
+  the start; the number of Grain workers recorded in the checkpoints follows the phase, as Grain may choose another one.
+
 ## 2026-12-25: `prevent_cse` (revision of the offloading PR)
 
 - **Request** (maintainer, notes on #48): XLA undoes the remat of the blocks outside the scan; the encoder and the decoder are

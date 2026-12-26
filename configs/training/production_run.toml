@@ -21,9 +21,10 @@ license = """
   see the README at https://github.com/stefanocampanella/arco-ocean \
   for the attribution statement. \
   """
-training_steps = 40_000
-# Steps predicted from the model's own predictions in each training step, all in the loss (time and data grow with them).
-autoregressive_steps = 1
+training_steps = 43_000
+# Steps predicted from the model's own predictions in each training step, all in the loss (time and data grow with them): a
+# number, or as here 1 until first_step, then 2, and one more every `every` training steps, up to up_to.
+autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 4 }
 seed = 42
 
 [task]
@@ -143,7 +144,8 @@ name = 'warmup_cosine_decay_schedule'
 init_value = 0.0
 peak_value = 1.0e-3
 warmup_steps = 1000
-decay_steps = 39_000
+# The learning rate stays at end_value from here: the training on several autoregressive steps.
+decay_steps = 40_000
 end_value = 3.0e-7
 
 [[optimizer.gradient_transformation]]
@@ -159,12 +161,13 @@ weight_decay = 0.1
 [checkpoints]
 # Also saved after the last step and at a preemption. A multiple of validation.interval_steps.
 save_interval_steps = 500
-# The latest checkpoints are kept for resuming, the best by validation loss for the final model (the best one) and
+# The latest checkpoints are kept for resuming, the best for the final model (the best one) and
 # for comparing per-variable losses, where another checkpoint may do better.
 keep_latest = 1
 keep_best = 5
-# What "best" means: "valid_loss" (one step), or "rollout_loss" (the mean over [validation.rollout]), e.g. to train on several steps.
-best_metric = "valid_loss"
+# What "best" means: "valid_loss" (one step), or "rollout_loss" (the mean over [validation.rollout]), needed to
+# train on several autoregressive steps.
+best_metric = "rollout_loss"
 
 # Validation loss on windows between grain_dataset.train_end and validation_end, the same windows in every run.
 [validation]

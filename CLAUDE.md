@@ -654,10 +654,12 @@ loss their mean and the gradient through all of them. Every step is recomputed i
 decoder; GiB planned, seconds per step), 120 km x 8: k = 1 15.1, 0.50; 2 15.6, 1.18; 4 16.2, 2.39; 12 17.0, 7.13; 50 km x 16: 1
 45.3, 2.29; 4 46.5, 11.1 (21.5, 19.0 with the step inputs offloaded); 12 47.5, 33.3: memory hardly grows, a step costs 1.2 times
 its share. `[validation.rollout]` computes 10-day forecasts every 500 steps on windows of the validation period (TensorBoard:
-`rollout/<name>` the mean, `rollout_<name>/step_<k>` by step). `checkpoints.best_metric = "rollout_loss"` chooses the final model by them;
-with the default, `valid_loss` (one step), a model trained further on several steps may lose to one from before.
+`rollout/<name>` the mean, `rollout_<name>/step_<k>` by step). `checkpoints.best_metric = "rollout_loss"` chooses the final model by them,
+and is required above one step (with `valid_loss` a model from before that training may win).
 Masks must carry no coordinates that the inputs lack: predictions take them, and the state fed back then differs from the first.
-A curriculum in one run is sketched in `docs/training-curriculum.md`.
+**Curriculum** (25 Dec 2026, `docs/training-curriculum.md`): `autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 4 }`,
+in `production_run.toml` (43,000 steps, +27 % of compute): one run on 1, then 2, 3 and 4 steps, the number computed from the training
+step. The loop opens new windows and compiles again at each change; `demo_5000.toml` and the JUBE benchmarks stay on one step.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
 (`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;

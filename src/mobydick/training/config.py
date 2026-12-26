@@ -171,16 +171,33 @@ class ValidationConfig(BaseModel):
   rollout: RolloutConfig | None = Field(default=None, description="Also validate on rollouts of several steps")
 
 
+class CurriculumConfig(BaseModel):
+  """The number of autoregressive steps as a function of the training step: 1 until first_step, then 2, and one more every
+  `every` training steps, up to up_to."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  first_step: PositiveInt = Field(description="The first training step on 2 autoregressive steps")
+  every: PositiveInt = Field(description="Training steps on each number of autoregressive steps")
+  up_to: int = Field(ge=2, description="The largest number of autoregressive steps")
+
+  def steps_at(self, training_step: int) -> int:
+    if training_step < self.first_step:
+      return 1
+    return min(2 + (training_step - self.first_step) // self.every, self.up_to)
+
+
 class TrainingConfig(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   description: str = ""
   license: str = ""
   training_steps: PositiveInt
-  autoregressive_steps: PositiveInt = Field(
+  autoregressive_steps: PositiveInt | CurriculumConfig = Field(
     default=1,
     description="Steps the model predicts from its own predictions in each training step: the loss is their mean, and its "
-    "gradient goes through all of them. Time and data grow in proportion.",
+    "gradient goes through all of them. Time and data grow in proportion. A number, or a curriculum that raises it during "
+    "training.",
   )
   seed: NonNegativeInt
   graph: GraphStoreConfig
@@ -195,6 +212,10 @@ class TrainingConfig(BaseModel):
   optimizer: OptimizerConfig
   checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
   validation: ValidationConfig | None = None
+
+  def autoregressive_steps_at(self, training_step: int) -> int:
+    steps = self.autoregressive_steps
+    return steps.steps_at(training_step) if isinstance(steps, CurriculumConfig) else steps
 
   @model_validator(mode="after")
   def check_asinh(self) -> "TrainingConfig":
@@ -223,4 +244,20 @@ class TrainingConfig(BaseModel):
           f"checkpoints.save_interval_steps ({self.checkpoints.save_interval_steps}) must be a multiple of "
           f"validation.rollout.interval_steps ({rollout.interval_steps}): checkpoints are ranked by the loss of the rollouts."
         )
+    return self
+
+  @model_validator(mode="after")
+  def check_autoregressive_steps(self) -> "TrainingConfig":
+    steps = self.autoregressive_steps
+    if isinstance(steps, CurriculumConfig):
+      end = steps.first_step + (steps.up_to - 1) * steps.every
+      if self.training_steps < end:
+        raise ValueError(
+          f"training_steps ({self.training_steps}) ends before the last phase of autoregressive_steps, at {end}"
+        )
+    if steps != 1 and self.validation is not None and self.checkpoints.best_metric != "rollout_loss":
+      raise ValueError(
+        "autoregressive_steps above 1 needs checkpoints.best_metric = 'rollout_loss': the final model would be the best on "
+        "one step, maybe one from before the training on several"
+      )
     return self
