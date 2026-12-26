@@ -39,6 +39,9 @@ GNUpdateNodeFn = Callable[
   NodeFeatures,
 ]
 
+# Signature: (features of the sender nodes, of the receiver nodes) -> what the edge function gets of each, still per node.
+ProjectNodesFn = Callable[[NodeFeatures, NodeFeatures], tuple[SenderFeatures, ReceiverFeatures]]
+
 GNUpdateGlobalFn = Callable[[Mapping[str, NodeFeatures], Mapping[str, EdgeFeatures], Globals], Globals]
 
 
@@ -77,6 +80,7 @@ def GraphNetwork(  # pylint: disable=invalid-name
   aggregate_nodes_for_globals_fn: jraph.AggregateNodesToGlobalsFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   aggregate_edges_for_globals_fn: jraph.AggregateEdgesToGlobalsFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   edge_chunk_size: int = 0,
+  project_nodes_fn: Mapping[str, ProjectNodesFn] | None = None,
 ):
   """Returns a method that applies a configured GraphNetwork.
 
@@ -109,6 +113,8 @@ def GraphNetwork(  # pylint: disable=invalid-name
     edge_chunk_size: if positive, edge sets with more edges are updated in chunks of this many edges, one after the
       other and each rematerialized, so that only one chunk of gathered features and edge function intermediates is
       alive at a time.
+    project_nodes_fn: functions applied to the features of the nodes before they are gathered on the edges, for a subset
+      of the edge types: work that depends on one node only is done once per node instead of once per edge.
 
   Returns:
     A method that applies the configured GraphNetwork.
@@ -135,7 +141,9 @@ def GraphNetwork(  # pylint: disable=invalid-name
     updated_edges = dict(updated_graph.edges)
     for edge_set_name, edge_fn in update_edge_fn.items():
       edge_set_key = graph.edge_key_by_name(edge_set_name)
-      updated_edges[edge_set_key] = _edge_update(updated_graph, edge_fn, edge_set_key, edge_chunk_size)
+      updated_edges[edge_set_key] = _edge_update(
+        updated_graph, edge_fn, edge_set_key, edge_chunk_size, (project_nodes_fn or {}).get(edge_set_name)
+      )
     updated_graph = updated_graph._replace(edges=updated_edges)
 
     # Node update.
@@ -159,11 +167,13 @@ def GraphNetwork(  # pylint: disable=invalid-name
   return _apply_graph_net
 
 
-def _edge_update(graph, edge_fn, edge_set_key, chunk_size=0):
+def _edge_update(graph, edge_fn, edge_set_key, chunk_size=0, project_nodes_fn=None):
   """Updates an edge set of a given key."""
 
-  sender_nodes = graph.nodes[edge_set_key.node_sets[0]]
-  receiver_nodes = graph.nodes[edge_set_key.node_sets[1]]
+  sender_features = graph.nodes[edge_set_key.node_sets[0]].features
+  receiver_features = graph.nodes[edge_set_key.node_sets[1]].features
+  if project_nodes_fn is not None:
+    sender_features, receiver_features = project_nodes_fn(sender_features, receiver_features)
   edge_set = graph.edges[edge_set_key]
   senders = edge_set.indices.senders  # pytype: disable=attribute-error
   receivers = edge_set.indices.receivers  # pytype: disable=attribute-error
@@ -176,8 +186,8 @@ def _edge_update(graph, edge_fn, edge_set_key, chunk_size=0):
   )
 
   def update(edge_features, chunk_senders, chunk_receivers, chunk_global_features):
-    sent_attributes = tree.tree_map(lambda n: n[chunk_senders], sender_nodes.features)
-    received_attributes = tree.tree_map(lambda n: n[chunk_receivers], receiver_nodes.features)
+    sent_attributes = tree.tree_map(lambda n: n[chunk_senders], sender_features)
+    received_attributes = tree.tree_map(lambda n: n[chunk_receivers], receiver_features)
     return edge_fn(edge_features, sent_attributes, received_attributes, chunk_global_features)
 
   new_features = map_in_chunks(update, chunk_size, edge_set.features, senders, receivers, global_features)
@@ -263,6 +273,7 @@ def InteractionNetwork(  # pylint: disable=invalid-name
   aggregate_edges_for_nodes_fn: jraph.AggregateEdgesToNodesFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   include_sent_messages_in_node_update: bool = False,
   edge_chunk_size: int = 0,
+  project_nodes_fn: Mapping[str, ProjectNodesFn] | None = None,
 ):
   """Returns a method that applies a configured InteractionNetwork.
 
@@ -285,6 +296,7 @@ def InteractionNetwork(  # pylint: disable=invalid-name
     include_sent_messages_in_node_update: pass edge features for which a node is
       a sender to the node update function.
     edge_chunk_size: see `GraphNetwork`.
+    project_nodes_fn: see `GraphNetwork`.
   """
   # An InteractionNetwork is a GraphNetwork without globals features,
   # so we implement the InteractionNetwork as a configured GraphNetwork.
@@ -304,6 +316,7 @@ def InteractionNetwork(  # pylint: disable=invalid-name
     update_node_fn=wrapped_update_node_fn,
     aggregate_edges_for_nodes_fn=aggregate_edges_for_nodes_fn,
     edge_chunk_size=edge_chunk_size,
+    project_nodes_fn=project_nodes_fn,
   )
 
 
