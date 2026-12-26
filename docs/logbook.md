@@ -2711,3 +2711,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Bug found:** the coordinates of the nodes were rounded to bfloat16 before their sine and cosine (since 21 Oct 2026). It was the largest
   single source of gradient error found.
 - **Change** (`fix/position-precision`, maintainer's OK): computed in float32, then rounded. The effect on skill is being measured.
+
+## 2026-12-26: step inputs in 8 bits
+
+- **Request** (maintainer): memory optimizations from lower precision; go-ahead for the option and six trainings of 1,000 steps at 1° (about 110 h).
+- **Experiment** (prototype, Leonardo, one A100, 0.25°, 50 km × 16): the inputs of the message passing steps are 24 of the 44 GiB of a step with the
+  interpolating decoder. In 8 bits the step takes 32.1 GiB for 2 % more time; with the GNN decoder 41.1 instead of 62.9. Table in CLAUDE.md, "Step
+  inputs in 8 bits".
+- **Change** (`feature/compressed-step-inputs`): `policy.compress_step_inputs`, off by default. The copy has the name that the remat policies already
+  use, so `offload_step_inputs` sends it to the host.
+- **Running:** 120 km × 8, two seeds each of the code before the position fix, with it, and with it and 8 bits.

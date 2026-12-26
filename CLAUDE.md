@@ -710,6 +710,9 @@ training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with th
   2026 the names marked the outputs of the blocks, which a block never keeps: offloading did nothing by default, and
   with `remat_loss = true` (a checkpoint around the whole loss, removed) the backward pass rebuilt the stack of states
   on the device.
+- `compress_step_inputs = true` (26 Dec 2026, off by default) keeps the same inputs as 8-bit integers scaled by the largest value of
+  each node or edge, on the device or, with offloading, on the host. The forward pass uses the exact ones, so predictions and loss are the
+  same; the backward pass recomputes the steps from the copies (`deep_typed_graph_net._recomputed_from_compressed_input`).
 - `prevent_cse = true` (default since 25 Dec 2026) keeps XLA from merging the recomputation of the blocks outside the scan
   (embedders, encoder, decoder, output) with their forward pass, which kept their activations on the device: with the GNN
   decoder at 0.25° and 50 km x 16, 81.7 → 62.6 GiB planned. The scan of the processor does not need it, unless it has one
@@ -874,6 +877,18 @@ only, too large to run.
 - Offloading includes the inputs of the encoder and of the GNN decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
   the setting.
+
+**Step inputs in 8 bits** (`compress_step_inputs`, 26 Dec 2026; a prototype storing the same copies, 50 km x 16, as the table above):
+
+| Decoder | off | on | on, offloaded | off, offloaded |
+|---|---|---|---|---|
+| interpolation | 44.0 GiB, 2.57 s | 32.1 GiB, 2.61 s | 20.9 GiB, host 12.3, 3.60 s | 18.1 GiB, host 26.3, 4.74 s |
+| GNN | 62.9 GiB | 41.1 GiB, 3.01 s | 28.8 GiB, host 12.3, 3.98 s | 25.9 GiB, host 29.2, 5.30 s |
+
+- 20 km x 8 (interpolation, offloading and edge chunks): 51.1 GiB, host 29.1, 8.27 s against 43.6 GiB, host 60.3, 12.2 s without.
+- It changes the gradient of trained 1° models by 1.0–1.2 % (bfloat16 itself: see "Data types"). Tried and dropped: 8-bit floats, same memory
+  and 2.2–2.7 %; 4-bit integers, 27.7 GiB and 18–20 %. The effect on skill is being measured.
+- Matrix products in 8 bits need a GPU of the Hopper generation or later, and would save little: these states are over half of the memory.
 
 **20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
 step): 8 steps on the 20 km level of `hierarchy_20km_coast_20km` (1.09 M vertices, 6.47 M edges) as the only mesh, or the
