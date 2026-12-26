@@ -2579,6 +2579,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   and predicted persistence (validation loss 0.110; 0.083 for the other one, 0.079 with `gnn`). In the saved model the
   mapped change had an rms of 26.8 against 1.4 for the grid's state, and 96 % of the hidden values of the output MLP were
   below -6, where swish has no gradient.
+- **Change** (`feature/interpolating-decoder`, 26 Dec 2026): the interpolation and the messages of the processor are summed in float32, as those
+  of the encoder were (section of 26 Dec 2026).
 
 ## 2026-12-25: `prevent_cse` (revision of the offloading PR)
 

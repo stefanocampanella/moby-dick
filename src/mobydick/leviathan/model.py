@@ -162,7 +162,7 @@ class Leviathan(hk.Module, base.Predictor):
       "use_concat_trick": True,
       "include_sent_messages_in_node_update": False,
       "activation": "swish",
-      "f32_aggregation": False,
+      "f32_aggregation": True,
       "remat": self._remat,
       "policy": self._policy,
       "prevent_cse": self._prevent_cse,

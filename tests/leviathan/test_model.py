@@ -28,6 +28,7 @@ from mobydick.geometry.grid import Grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.model import Leviathan, _check_rollout_inputs
+from mobydick.predictors.casting import Bfloat16Cast
 from mobydick.task import Task
 from mobydick.training.config import PolicyConfig
 from mobydick.training.predictor import get_policy
@@ -241,6 +242,23 @@ def test_the_step_inputs_of_every_graph_are_offloaded(tiny_model, offload, expec
     return here + sum(transfers(inner) for inner in subjaxprs(jaxpr))
 
   assert transfers(jax.make_jaxpr(gradient)(params).jaxpr) == expected
+
+
+def test_the_messages_are_summed_in_float32(tiny_model):
+  """In a model that runs in bfloat16, the encoder and the processor add up the messages of each node in float32, which
+  rounds less and is faster on some GPUs."""
+  settings = tiny_model.settings.model_copy(update={"decoder": "interpolation"})
+  model = dataclasses.replace(tiny_model, settings=settings)
+  transformed = hk.transform(
+    lambda *batch: xarray_jax.unwrap_data(Bfloat16Cast(model.leviathan())(*batch)["zos"], require_jax=True)
+  )
+  params = transformed.init(jax.random.key(0), *model.batch)
+
+  def sums(jaxpr) -> list[str]:
+    here = [str(e.outvars[0].aval.dtype) for e in jaxpr.eqns if e.primitive.name == "scatter-add"]
+    return here + [dtype for inner in subjaxprs(jaxpr) for dtype in sums(inner)]
+
+  assert set(sums(jax.make_jaxpr(transformed.apply)(params, None, *model.batch).jaxpr)) == {"float32"}
 
 
 def test_grid_nodes_are_the_unmasked_points(tiny_model):
