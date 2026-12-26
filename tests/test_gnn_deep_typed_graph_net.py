@@ -214,6 +214,21 @@ def test_compression_changes_only_the_gradients_and_only_slightly(options):
   assert 0 < np.linalg.norm(a - b) < 0.02 * np.linalg.norm(a)
 
 
+@pytest.mark.parametrize("scan", [False, True])
+def test_prevent_cse_applies_to_compressed_steps(scan):
+  """Outside a loop, prevent_cse ties the recomputation of a compressed step to its cotangents, as that of the others:
+  without the barrier XLA ran it early and held the activations, 5 GiB in a large model. A scan does not need it."""
+  _, params = _run(num_message_passing_steps=3)
+  options = {"scan": scan, "compress_step_inputs": True, "policy": get_policy(PolicyConfig(compress_step_inputs=True))}
+
+  def barriers(prevent_cse: bool) -> int:
+    gradient = jax.grad(lambda p: _loss(p, prevent_cse=prevent_cse, **options))
+    return jax.jit(gradient).lower(params).as_text().count("optimization_barrier")
+
+  # The embedders and the output network have one each; unrolled, each of the 3 steps has another.
+  assert barriers(True) - barriers(False) == (2 if scan else 5)
+
+
 def test_compression_rounds_to_8_bits_of_each_row():
   """A row comes back within half a step of 1 / 127 of its largest magnitude, in its own type, and a row of zeros exactly."""
   x = jnp.array([[1.0, -4.0, 0.3], [0.0, 0.0, 0.0], [1e-20, 3e-21, 0.0]], jnp.bfloat16)

@@ -355,13 +355,12 @@ class DeepTypedGraphNet(hk.Module):
         edge_chunk_size=self._edge_chunk_size,
       )(graph)
 
+    # The forward and backward passes of a scan are separate loops, which XLA does not merge: preventing it would only
+    # take memory. XLA inlines a loop of one step, which is then like the blocks outside the scan.
+    in_loop = self._scan and self._num_message_passing_steps > 1
+    self._prevent_cse_of_steps = self._prevent_cse and not in_loop
     if self._remat and not self._compress_step_inputs:
-      # The forward and backward passes of a scan are separate loops, which XLA does not merge: preventing it would only
-      # take memory. XLA inlines a loop of one step, which is then like the blocks outside the scan.
-      in_loop = self._scan and self._num_message_passing_steps > 1
-      _processor_network = hk.remat(
-        _processor_network, policy=self._policy, prevent_cse=self._prevent_cse and not in_loop
-      )
+      _processor_network = hk.remat(_processor_network, policy=self._policy, prevent_cse=self._prevent_cse_of_steps)
     self._processor_network = _processor_network
 
     # The output MLPs converts edge/node latent features into the output sizes.
@@ -437,7 +436,7 @@ class DeepTypedGraphNet(hk.Module):
       return step.apply(params, None, features)
 
     if self._compress_step_inputs:
-      run_step = _recomputed_from_compressed_input(run_step, self._policy)
+      run_step = _recomputed_from_compressed_input(run_step, self._policy, self._prevent_cse_of_steps)
     features = (
       {k: s.features for k, s in latent_graph_0.nodes.items()},
       {k: s.features for k, s in latent_graph_0.edges.items()},
@@ -567,12 +566,13 @@ def _decompress(x: _Compressed) -> jax.Array:
   return (x.values.astype(jnp.float32) * (x.scale.astype(jnp.float32) / 127)).astype(x.scale.dtype)
 
 
-def _recomputed_from_compressed_input(step, policy):
+def _recomputed_from_compressed_input(step, policy, prevent_cse):
   """step(params, features) with the same result, whose backward pass recomputes it from a copy of the features in 8 bits,
   all that is kept of them, where the remat policy keeps `STEP_INPUT`: the gradients are those at slightly different
   features, as in ActNN (https://arxiv.org/abs/2104.14129).
 
-  The recomputation starts from other values than the forward pass, so that XLA cannot merge the two."""
+  The recomputation starts from other values than the forward pass, so XLA cannot merge the two, but outside a loop it can
+  run it long before the backward pass needs it, and hold its activations: prevent_cse makes it wait for the cotangents."""
 
   def compressed_step(params, features):
     # Traced here, where Haiku's getters that cast the parameters apply: the backward pass runs outside of them.
@@ -597,7 +597,7 @@ def _recomputed_from_compressed_input(step, policy):
     compressed = jax.tree.map(lambda x: checkpoint_name(x, STEP_INPUT), compressed)
     return call(params, features, compressed, *captured)
 
-  return jax.checkpoint(compressed_step, policy=policy, prevent_cse=False)
+  return jax.checkpoint(compressed_step, policy=policy, prevent_cse=prevent_cse)
 
 
 def _vary_like_others(tree):
