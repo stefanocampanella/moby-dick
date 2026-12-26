@@ -39,8 +39,11 @@ def interpolate(decoder: Bipartite, values: jax.Array, num_receivers: int) -> ja
   order = np.argsort(decoder.receivers, kind="stable").reshape(-1, 3)
   receivers, senders = decoder.receivers[order[:, 0]], decoder.senders[order]
   weights = decoder.weights[order].astype(np.float32).reshape(-1, 3, *[1] * (values.ndim - 1))
+  # The backward pass adds up the gradients of every node's receivers: in bfloat16 it would be less exact, and is much
+  # slower on some GPUs.
+  exact = values.astype(jnp.float32)
   # The three gathers one after the other: no array over all the edges.
-  interpolated = sum(weights[:, corner] * values[senders[:, corner]] for corner in range(3))
+  interpolated = sum(weights[:, corner] * exact[senders[:, corner]] for corner in range(3))
   result = jnp.zeros((num_receivers, *values.shape[1:]), values.dtype)
   return result.at[receivers].set(jnp.asarray(interpolated, values.dtype), unique_indices=True, indices_are_sorted=True)
 
