@@ -141,8 +141,13 @@ def test_graphs_equal_the_models(tiny_model, offset):
 
   def build():
     model = Leviathan(_settings=tiny_model.settings, _task=tiny_model.task, _graphs=model_graph_set)
-    for name, structure_name in (("grid_to_mesh_0", "grid2mesh"), ("mesh_0", "mesh"), ("mesh_0_to_grid", "mesh2grid")):
-      (edges,) = getattr(model, f"_{structure_name}_graph_structure").edges.values()
+    structures = {
+      "grid_to_mesh_0": model._grid2mesh_graph_structure,
+      "mesh_0": model._mesh_graph_structures[0],
+      "mesh_0_to_grid": model._mesh2grid_graph_structure,
+    }
+    for name, typed in structures.items():
+      (edges,) = typed.edges.values()
       captured[name] = (edges.indices.senders, edges.indices.receivers)
 
   hk.transform(build).init(None)

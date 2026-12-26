@@ -649,7 +649,7 @@ log) predicts GPU OOM before training starts.
 `predictors/autoregressive.py` / `predictors/rollout.py` handle multi-step.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
-(`_graphs: model_graphs.ModelGraphs`, one mesh; a hierarchy is refused) and builds no connectivity (since 14 Dec 2026;
+(`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;
 before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
 `connected_grid_nodes`, settings now gone; see "Graph stores"). Grid nodes are the unmasked points (what
 `connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
@@ -670,7 +670,12 @@ built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form enc
 (mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). With `decoder = "interpolation"` (24 Dec 2026) the
 decoder is a multigrid correction instead: grid state += interpolation of a linear map and LayerNorm of the mesh state's change over
 the steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. The encoder, the processor and the interpolation add up in float32
-(26 Dec 2026): sums in bfloat16 are slow on an A100 and stop growing at 256 times their terms. Feature construction is in `leviathan/features.py`;
+(26 Dec 2026): sums in bfloat16 are slow on an A100 and stop growing at 256 times their terms. **Hierarchies** (24 Dec 2026) run as a
+V-cycle (`_run_v_cycle`) with `gnn_msg_steps = [4, 8, 4]` (2 n − 1 numbers for n meshes): steps on a mesh,
+the learned encoder to the next one (it updates the coarser nodes only), its part of the cycle, its result brought back as
+`decoder` says, more steps with parameters of their own. Interpolation adds the coarser mesh's interpolated change; `gnn`
+(26 Dec 2026) runs a message passing step on the same edges, as MultiScale MeshGraphNets (Fortunato et al. 2022), which
+updates the finer nodes only. Feature construction is in `leviathan/features.py`;
 geodesic edge features use `geometry/gis.py`.
 
 **Memory controls** (`[policy]`):

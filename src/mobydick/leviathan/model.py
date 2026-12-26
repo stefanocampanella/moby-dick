@@ -61,7 +61,7 @@ logger = logging.getLogger(__name__)
 class Leviathan(hk.Module, base.Predictor):
   """Leviathan predictor: an encoder-processor-decoder graph neural network derived from GraphCast.
 
-  The model works on the graphs of a graph store (`mobydick.graphs.graph_store`, one mesh), with:
+  The model works on the graphs of a graph store (`mobydick.graphs.graph_store`), with one mesh or a hierarchy:
   * Mesh nodes: nodes for the vertices of the mesh.
   * Grid nodes: nodes for the unmasked points of the grid (masked points predict zero).
   * Nodes: When referring to just "nodes", this means the joint set of
@@ -75,7 +75,8 @@ class Leviathan(hk.Module, base.Predictor):
     latent representation for the grid nodes.
   * Mesh graph: Graph that contains mesh nodes only. The mesh_gnn will
     operate in this graph. It will update the latent state of the mesh nodes
-    only.
+    only. In a hierarchy each mesh has its own, before and after the coarser
+    meshes: a multigrid V-cycle (`_run_v_cycle`).
   * Mesh2Grid graph: Graph that contains all nodes. This graph is strictly
     bipartite with edges going from mesh nodes to grid nodes such that each grid
     nodes is connected to the 3 vertices of the closest mesh triangle. The mesh2grid_gnn will operate in this graph. It will
@@ -101,8 +102,11 @@ class Leviathan(hk.Module, base.Predictor):
 
   def __post_init__(self):
     super().__post_init__(name=self._name or "leviathan")
-    if self._graphs.num_levels != 1:
-      raise ValueError(f"Leviathan runs on one mesh, not a hierarchy of {self._graphs.num_levels}")
+    if len(self._settings.cycle_steps) != 2 * self._graphs.num_levels - 1:
+      raise ValueError(
+        f"The graph store has {self._graphs.num_levels} meshes: gnn_msg_steps needs {2 * self._graphs.num_levels - 1} "
+        f"numbers, the steps down and up the V-cycle, not {self._settings.gnn_msg_steps}"
+      )
     self._mesh2grid_edge_normalization_factor = self._settings.mesh2grid_edge_normalization_factor
     self._per_variable_weights = self._settings.per_variable_weights
     self._spatial_features_kwargs = {
@@ -147,17 +151,13 @@ class Leviathan(hk.Module, base.Predictor):
       "name": "grid2mesh_gnn",
     }
 
-    # Processor, which performs message passing on the multi-mesh.
-    # Mesh node latent representations have been computed by previous layers (encoder).
-    # Processor edges are embedded using the same network as for the grid2mesh.
+    # Processors, which perform message passing on one mesh, whose node latent representations have been computed by
+    # previous layers (an encoder or a prolongation).
     self._mesh_gnn_kwargs = {
       "embed_nodes": False,
       "embed_edges": False,
-      "node_latent_size": {"mesh_nodes": self._settings.latent_size},
-      "edge_latent_size": {"mesh": self._settings.latent_size},
       "mlp_hidden_size": self._settings.latent_size,
       "mlp_num_hidden_layers": self._settings.hidden_layers,
-      "num_message_passing_steps": self._settings.gnn_msg_steps,
       "use_layer_norm": True,
       "use_concat_trick": True,
       "include_sent_messages_in_node_update": False,
@@ -168,7 +168,6 @@ class Leviathan(hk.Module, base.Predictor):
       "prevent_cse": self._prevent_cse,
       "scan": self._scan,
       "edge_chunk_size": self._edge_chunk_size,
-      "name": "mesh_gnn",
     }
 
     # Decoder, which moves data from the mesh back into the grid with a single
@@ -206,19 +205,35 @@ class Leviathan(hk.Module, base.Predictor):
     self._grid_nodes_lat = grid_nodes_lat.reshape([-1])[self._grid_node_indices]
     self._grid_nodes_lon = grid_nodes_lon.reshape([-1])[self._grid_node_indices]
 
-    mesh_graph = self._graphs.meshes[0].mesh_graph
-    self._num_mesh_nodes = mesh_graph.vertices.shape[0]
-    mesh_nodes_lat, mesh_nodes_lon = cartesian_to_lat_lon(mesh_graph.vertices)
-    # Convert to f32 to ensure the lat/lon features aren't in f64.
-    self._mesh_nodes_lat = mesh_nodes_lat.astype(np.float32)
-    self._mesh_nodes_lon = mesh_nodes_lon.astype(np.float32)
+    # The latitudes and longitudes of each node set, in f32 to ensure that the features aren't in f64.
+    self._node_positions = {"grid_nodes": (self._grid_nodes_lat, self._grid_nodes_lon)}
+    for level, mesh in enumerate(self._graphs.meshes):
+      lat, lon = cartesian_to_lat_lon(mesh.mesh_graph.vertices)
+      self._node_positions[_mesh_name(level, "nodes")] = (lat.astype(np.float32), lon.astype(np.float32))
+    self._num_mesh_nodes = len(self._graphs.meshes[0].mesh_graph.vertices)
 
     encoder, decoder = self._graphs.encoders[0], self._graphs.decoders[0]
     self._grid2mesh_graph_structure = self._typed_graph(
       "grid2mesh", "grid_nodes", "mesh_nodes", encoder.senders, encoder.receivers
     )
-    self._mesh_graph_structure = self._typed_graph("mesh", "mesh_nodes", "mesh_nodes", *mesh_graph.edges)
+    # The processor of each mesh, and the encoders from each mesh to the next, coarser one.
+    self._mesh_graph_structures = [
+      self._typed_graph("mesh", _mesh_name(level, "nodes"), _mesh_name(level, "nodes"), *mesh.mesh_graph.edges)
+      for level, mesh in enumerate(self._graphs.meshes)
+    ]
+    self._mesh_encoder_structures = [
+      self._typed_graph(
+        "fine2coarse", _mesh_name(level, "nodes"), _mesh_name(level + 1, "nodes"), edges.senders, edges.receivers
+      )
+      for level, edges in enumerate(self._graphs.encoders[1:])
+    ]
     if self._settings.decoder == "gnn":
+      self._mesh_decoder_structures = [
+        self._typed_graph(
+          "coarse2fine", _mesh_name(level + 1, "nodes"), _mesh_name(level, "nodes"), edges.senders, edges.receivers
+        )
+        for level, edges in enumerate(self._graphs.decoders[1:])
+      ]
       self._mesh2grid_graph_structure = self._typed_graph(
         "mesh2grid",
         "mesh_nodes",
@@ -239,10 +254,7 @@ class Leviathan(hk.Module, base.Predictor):
   ) -> typed_graph.TypedGraph:
     """The graph of one edge set, from grid to mesh nodes, among mesh nodes or from mesh to grid nodes, with the
     structural features of its nodes and edges (those that depend on the nodes' latitudes and longitudes)."""
-    positions = {
-      "grid_nodes": (self._grid_nodes_lat, self._grid_nodes_lon),
-      "mesh_nodes": (self._mesh_nodes_lat, self._mesh_nodes_lon),
-    }
+    positions = self._node_positions
     if sender_nodes == receiver_nodes:
       node_lat, node_lon = positions[sender_nodes]
       node_features, edge_features = model_utils.get_graph_spatial_features(
@@ -262,13 +274,12 @@ class Leviathan(hk.Module, base.Predictor):
         **self._spatial_features_kwargs,
       )
       features = {sender_nodes: senders_features, receiver_nodes: receivers_features}
-    sizes = {"grid_nodes": self._num_grid_nodes, "mesh_nodes": self._num_mesh_nodes}
+    sizes = {name: len(positions[name][0]) for name in (sender_nodes, receiver_nodes)}
     assert all(node_features.shape[0] == sizes[name] for name, node_features in features.items())
     assert len(senders) == len(receivers) == edge_features.shape[0]
     nodes = {
       name: typed_graph.NodeSet(n_node=np.array([sizes[name]]), features=features[name])
-      for name in ("grid_nodes", "mesh_nodes")
-      if name in features
+      for name in sorted(features)  # The grid before the meshes.
     }
     logger.info(f"{edge_set} graph: {', '.join(f'{sizes[name]} {name}' for name in nodes)} and {len(senders)} edges.")
     edges = typed_graph.EdgeSet(
@@ -299,9 +310,9 @@ class Leviathan(hk.Module, base.Predictor):
     # [num_mesh_nodes, batch, latent_size], [num_grid_nodes, batch, latent_size]
     latent_mesh_nodes, latent_grid_nodes = self._run_grid2mesh_gnn(grid_node_features)
 
-    # Run message passing in the (multi-)mesh.
+    # Run message passing in the mesh, or in the meshes of a hierarchy.
     # [num_mesh_nodes, batch, latent_size]
-    updated_latent_mesh_nodes = self._run_mesh_gnn(latent_mesh_nodes)
+    updated_latent_mesh_nodes = self._run_v_cycle(0, latent_mesh_nodes)
 
     # Transfer data from the mesh to the grid.
     # [num_grid_nodes, batch, output_size]
@@ -406,45 +417,103 @@ class Leviathan(hk.Module, base.Predictor):
     assert latent_grid_nodes.shape[0] == self._num_grid_nodes and latent_mesh_nodes.shape[0] == self._num_mesh_nodes
     return latent_mesh_nodes, latent_grid_nodes
 
-  def _run_mesh_gnn(
-    self,
-    latent_mesh_nodes: chex.Array,
+  @hk.name_like("_run_mesh_gnn")  # The method's name in the parameters' names, from when there was one mesh.
+  def _run_v_cycle(self, level: int, latent_nodes: chex.Array) -> chex.Array:
+    """The part of a multigrid V-cycle on the mesh `level` and the coarser ones, from the latent state of its nodes
+    [num_nodes, batch, latent_size] to the updated one: message passing steps, then, unless it is the coarsest, the
+    result of the next mesh (as `decoder` says: its change over its own part of the cycle, `leviathan.prolongation`, or a
+    message passing step) and more steps, with parameters of their own, which continue from the edge states of the
+    first."""
+    steps = self._settings.cycle_steps
+    steps_down, steps_up = steps[level], steps[-1 - level]
+    graph = self._mesh_graph_structures[level]
+    (edges_key,) = graph.edges
+    if steps_down or steps_up:
+      edges = self._embed_edges(graph, _mesh_name(level, "edge_embedder"), latent_nodes)
+      graph = graph._replace(edges={edges_key: edges})
+    nodes_name = _mesh_name(level, "nodes")
+
+    def run_steps(graph, latent_nodes, num_steps, name):
+      nodes = graph.nodes[nodes_name]._replace(features=latent_nodes)
+      if not num_steps:
+        return graph._replace(nodes={nodes_name: nodes})
+      gnn = deep_typed_graph_net.DeepTypedGraphNet(
+        **self._mesh_gnn_kwargs,
+        node_latent_size={nodes_name: self._settings.latent_size},
+        edge_latent_size={"mesh": self._settings.latent_size},
+        num_message_passing_steps=num_steps,
+        name=name,
+      )
+      return gnn(graph._replace(nodes={nodes_name: nodes}))
+
+    graph = run_steps(graph, latent_nodes, steps_down, _mesh_name(level, "gnn"))
+    latent_nodes = graph.nodes[nodes_name].features
+    if level + 1 < self._graphs.num_levels:
+      before = self._run_mesh_encoder(level, latent_nodes)
+      after = self._run_v_cycle(level + 1, before)
+
+      if self._settings.decoder == "gnn":
+        latent_nodes = self._run_mesh_decoder(level, latent_nodes, after)
+      else:
+
+        def prolongation(fine, before, after):
+          name = f"mesh{level + 1}_to_mesh{level}_prolongation"
+          return correct(fine, before, after, self._graphs.decoders[level + 1], name=name)
+
+        if self._remat:
+          prolongation = hk.remat(prolongation, prevent_cse=self._prevent_cse)
+        latent_nodes = prolongation(latent_nodes, before, after)
+      graph = run_steps(graph, latent_nodes, steps_up, _mesh_name(level, "up_gnn"))
+      latent_nodes = graph.nodes[nodes_name].features
+    return latent_nodes
+
+  def _run_mesh_encoder(self, level: int, latent_nodes: chex.Array) -> chex.Array:
+    """The initial latent state of the nodes of the mesh `level + 1` [num_coarse_nodes, batch, latent_size]: the embedding
+    of their positions, updated by one message passing step from the nodes of the finer mesh `level`, as the first mesh
+    from the grid. The state of the finer nodes, which the correction is added to, is not updated."""
+    fine, coarse = _mesh_name(level, "nodes"), _mesh_name(level + 1, "nodes")
+    graph = self._mesh_encoder_structures[level]
+    positions = model_utils.fixed_position_features(graph.nodes[coarse].features.astype(latent_nodes.dtype))
+    embedder = Embedder(**self._embedder_kwargs, name=_mesh_name(level + 1, "node_embedder"))
+    states = {fine: latent_nodes, coarse: _add_batch_second_axis(embedder(positions), latent_nodes.shape[1])}
+    return self._run_transfer(graph, states, coarse, f"mesh{level}_to_mesh{level + 1}")
+
+  def _run_mesh_decoder(self, level: int, latent_nodes: chex.Array, coarse_nodes: chex.Array) -> chex.Array:
+    """The latent state of the nodes of the mesh `level` after a message passing step from the vertices, on the next,
+    coarser mesh, of the face closest to each: a learned upsampling. As in every other step, the nodes add the update to
+    their own state, that of the way down."""
+    fine, coarse = _mesh_name(level, "nodes"), _mesh_name(level + 1, "nodes")
+    states = {fine: latent_nodes, coarse: coarse_nodes}
+    return self._run_transfer(self._mesh_decoder_structures[level], states, fine, f"mesh{level + 1}_to_mesh{level}")
+
+  @hk.transparent
+  def _run_transfer(
+    self, graph: typed_graph.TypedGraph, states: dict[str, chex.Array], receivers: str, name: str
   ) -> chex.Array:
-    """Runs the mesh_gnn, extracting updated latent mesh nodes."""
+    """One message passing step between two meshes, from their latent `states`, which updates the `receivers` only."""
+    (edges_key,) = graph.edges
+    graph = graph._replace(
+      nodes={key: graph.nodes[key]._replace(features=state) for key, state in states.items()},
+      edges={edges_key: self._embed_edges(graph, f"{name}_edge_embedder", states[receivers])},
+    )
+    gnn = deep_typed_graph_net.DeepTypedGraphNet(
+      **{
+        **self._grid2mesh_gnn_kwargs,
+        "node_latent_size": {receivers: self._settings.latent_size},
+        "edge_latent_size": {edges_key.name: self._settings.latent_size},
+        "name": f"{name}_gnn",
+      }
+    )
+    return gnn(graph).nodes[receivers].features
 
-    # Add the structural edge features of this graph. Note we don't need
-    # to add the structural node features, because these are already part of
-    # the latent state, via the original Grid2Mesh gnn, however, we need
-    # the edge ones, because it is the first time we are seeing this particular
-    # set of edges.
-    batch_size = latent_mesh_nodes.shape[1]
-
-    mesh_graph = self._mesh_graph_structure
-    assert mesh_graph is not None
-    mesh_edges_key = mesh_graph.edge_key_by_name("mesh")
-    edges = mesh_graph.edges[mesh_edges_key]
-
-    # We are assuming here that the mesh gnn uses a single set of edge keys
-    # named "mesh" for the edges and that it uses a single set of nodes named
-    # "mesh_nodes"
-    msg = "The setup currently requires to only have one kind of edge in the mesh GNN."
-    assert len(mesh_graph.edges) == 1, msg
-
-    edge_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name="mesh_edge_embedder")
-    edge_features = edge_embedder(edges.features.astype(latent_mesh_nodes.dtype))
-    edge_features = _add_batch_second_axis(edge_features, batch_size)
-    new_edges = edges._replace(features=edge_features)
-
-    nodes = mesh_graph.nodes["mesh_nodes"]
-    nodes = nodes._replace(features=latent_mesh_nodes)
-
-    input_graph = mesh_graph._replace(edges={mesh_edges_key: new_edges}, nodes={"mesh_nodes": nodes})
-    # Create and run the GNN.
-    mesh_gnn = deep_typed_graph_net.DeepTypedGraphNet(**self._mesh_gnn_kwargs)
-    mesh_out = mesh_gnn(input_graph)
-    updated_latent_mesh_nodes = mesh_out.nodes["mesh_nodes"].features
-    assert updated_latent_mesh_nodes.shape[0] == self._num_mesh_nodes
-    return updated_latent_mesh_nodes
+  @hk.transparent
+  def _embed_edges(self, graph: typed_graph.TypedGraph, name: str, like: chex.Array) -> typed_graph.EdgeSet:
+    """The edges of a graph with one edge set, their structural features embedded (by the Haiku module `name`), of the
+    type and batch size of the latent states `like`."""
+    (edges,) = graph.edges.values()
+    embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name=name)
+    features = embedder(edges.features.astype(like.dtype))
+    return edges._replace(features=_add_batch_second_axis(features, like.shape[1]))
 
   def _run_mesh2grid_gnn(
     self,
@@ -559,6 +628,12 @@ class Leviathan(hk.Module, base.Predictor):
     # xarray `DataArray` (batch, lat, lon, channels)
     # to xarray `Dataset` (batch, one time step, lat, lon, level, multiple vars)
     return model_utils.stacked_to_dataset(grid_xarray.variable, targets_template)
+
+
+def _mesh_name(level: int, name: str) -> str:
+  """The name of a node set or a network of the mesh `level`: mesh_<name> for the finest, the only one without a
+  hierarchy, then mesh1_<name>, mesh2_<name>, ..."""
+  return f"mesh_{name}" if level == 0 else f"mesh{level}_{name}"
 
 
 def _add_batch_second_axis(data, batch_size):
