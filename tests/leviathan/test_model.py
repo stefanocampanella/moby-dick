@@ -169,13 +169,16 @@ def test_a_coarser_mesh_without_steps_changes_nothing(tiny_model):
 )
 @pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
 def test_the_memory_options_do_not_change_the_cycle(tiny_model, decoder, options):
-  """Scanning, rematerialization and chunks apply to every part of the cycle and keep parameters and predictions."""
+  """Scanning, rematerialization and chunks apply to every part of the cycle and keep parameters and predictions. With a
+  latent size of 16: the predictions of the tiny model's 4 are so sensitive to rounding that they differ by 1e-4 on some
+  processors."""
   graphs = _hierarchy(tiny_model)
+  tiny_model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"latent_size": 16}))
   plain, other = (_transformed(tiny_model, graphs, (2, 2, 2), decoder, **o) for o in ({}, options))
   params = plain.init(jax.random.key(0), *tiny_model.batch)
   assert jax.tree.map(np.shape, other.init(jax.random.key(0), *tiny_model.batch)) == jax.tree.map(np.shape, params)
   results = [_zos(model.apply(params, None, *tiny_model.batch)) for model in (plain, other)]
-  np.testing.assert_allclose(*results, rtol=1e-4, atol=1e-5)
+  np.testing.assert_allclose(*results, rtol=1e-5, atol=1e-5)
 
 
 def test_the_gnn_decoder_brings_every_coarser_mesh_back_with_a_message_passing_step(tiny_model):
