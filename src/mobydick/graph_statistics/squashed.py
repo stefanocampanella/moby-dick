@@ -40,7 +40,9 @@ x_{i-1} <- x_{i-1} OR (D_i x_i), with x_{i-1} the state after its L_{i-1} steps.
 never leave mesh i-1 still count; replacing it by D_i x_i would lose them. What a mesh hands back is the change of its
 state: one without steps hands on only what it gets from the coarser ones, and nothing if they have none either. The edges
 between meshes interpolate, so those with a weight of 0 are left out; those from mesh 0 to the grid all count, as in the
-"gnn" decoder (with "interpolation" the reach is an upper bound at the few grid points on an edge of a face). For one mesh with L steps, and
+"gnn" decoder (with "interpolation" the reach is an upper bound at the few grid points on an edge of a face). With the
+"gnn" decoder the edges between meshes all count too, and a mesh without steps hands back what its encoder gave it: there
+the reach is a lower bound. For one mesh with L steps, and
 for two meshes:
 
   S = I + D_0 (I + P_0)^L E_0
