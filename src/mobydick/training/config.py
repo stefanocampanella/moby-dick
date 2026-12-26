@@ -50,6 +50,12 @@ class PolicyConfig(BaseModel):
     "depends on the number of steps, at the cost of the transfers. The inputs of the interpolating decoder stay on the "
     "device. Use it with prevent_cse.",
   )
+  compress_step_inputs: bool = Field(
+    default=False,
+    description="Keep the same inputs in 8 bits, scaled by the largest value of each node or edge: half the memory of "
+    "bfloat16, on the device or, with offload_step_inputs, on the host. The predictions do not change; the gradients do, "
+    "slightly, as the backward pass recomputes the steps from the rounded inputs.",
+  )
   prevent_cse: bool = Field(
     default=True,
     description="Prevent XLA from merging the recomputation of rematerialized blocks with their forward pass, which would "

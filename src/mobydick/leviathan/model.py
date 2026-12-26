@@ -97,6 +97,7 @@ class Leviathan(hk.Module, base.Predictor):
   _policy: Callable[..., bool] | None = None
   _prevent_cse: bool = False
   _scan: bool = False
+  _compress_step_inputs: bool = False
   _edge_chunk_size: int = 0
   _name: str | None = None
 
@@ -147,6 +148,7 @@ class Leviathan(hk.Module, base.Predictor):
       "policy": self._policy,
       "prevent_cse": self._prevent_cse,
       "scan": False,
+      "compress_step_inputs": self._compress_step_inputs,
       "edge_chunk_size": self._edge_chunk_size,
       "name": "grid2mesh_gnn",
     }
@@ -167,6 +169,7 @@ class Leviathan(hk.Module, base.Predictor):
       "policy": self._policy,
       "prevent_cse": self._prevent_cse,
       "scan": self._scan,
+      "compress_step_inputs": self._compress_step_inputs,
       "edge_chunk_size": self._edge_chunk_size,
     }
 
@@ -191,6 +194,7 @@ class Leviathan(hk.Module, base.Predictor):
       "policy": self._policy,
       "prevent_cse": self._prevent_cse,
       "scan": False,
+      "compress_step_inputs": self._compress_step_inputs,
       "edge_chunk_size": self._edge_chunk_size,
       "name": "mesh2grid_gnn",
     }

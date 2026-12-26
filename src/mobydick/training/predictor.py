@@ -56,9 +56,10 @@ def get_graphs(configs: TrainingConfig) -> ModelGraphs:
 
 def get_policy(settings: PolicyConfig) -> Callable | None:
   """What rematerialized blocks keep for the backward pass besides their inputs: nothing, or, with
-  `offload_step_inputs`, the inputs of the message passing steps, on the host."""
+  `offload_step_inputs`, the inputs of the message passing steps, on the host. With `compress_step_inputs` the copies in 8
+  bits have the name instead, and are kept in either case."""
   if not settings.offload_step_inputs:
-    return None
+    return cp.save_only_these_names(STEP_INPUT) if settings.compress_step_inputs else None
   return cp.save_and_offload_only_these_names(
     names_which_can_be_saved=[],
     names_which_can_be_offloaded=[STEP_INPUT],
@@ -87,6 +88,7 @@ def get_predictor(
     _task=task,
     _graphs=graphs,
     _scan=configs.policy.scan,
+    _compress_step_inputs=configs.policy.compress_step_inputs,
     _remat=True,
     _policy=get_policy(configs.policy),
     _prevent_cse=configs.policy.prevent_cse,

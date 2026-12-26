@@ -355,17 +355,47 @@ def test_prevent_cse_keeps_the_recomputation(tiny_model):
   assert matrix_products(True) > matrix_products(False)
 
 
-@pytest.mark.parametrize(("offload", "expected"), [(False, 0), (True, 8)])
-def test_the_step_inputs_of_every_graph_are_offloaded(tiny_model, offload, expected):
+@pytest.mark.parametrize(("offload", "compress", "expected"), [(False, False, 0), (True, False, 8), (True, True, 16)])
+def test_the_step_inputs_of_every_graph_are_offloaded(tiny_model, offload, compress, expected):
   """The encoder and the decoder are message passing steps too: with offloading, the features of their two node sets and
-  of their edges go to the host, as those of the nodes and edges of the processor (3 + 2 + 3 arrays)."""
-  gradient, params = _gradient(tiny_model, _policy=get_policy(PolicyConfig(offload_step_inputs=offload)))
+  of their edges go to the host, as those of the nodes and edges of the processor (3 + 2 + 3 arrays). Compressed, each is
+  two arrays, the values and the scales."""
+  policy = get_policy(PolicyConfig(offload_step_inputs=offload, compress_step_inputs=compress))
+  gradient, params = _gradient(tiny_model, _policy=policy, _compress_step_inputs=compress)
 
   def transfers(jaxpr) -> int:
     here = sum(e.primitive.name == "device_put" and "Host" in str(e.params["devices"]) for e in jaxpr.eqns)
     return here + sum(transfers(inner) for inner in subjaxprs(jaxpr))
 
   assert transfers(jax.make_jaxpr(gradient)(params).jaxpr) == expected
+
+
+@pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
+def test_compressed_step_inputs_in_bfloat16(tiny_model, decoder):
+  """In a model that runs in bfloat16 the recomputation from the compressed step inputs runs in bfloat16 too: it happens
+  outside the context that casts the parameters, and in float32 it would take twice the memory. The gradients are float32,
+  as the parameters, and near those without compression."""
+  model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"decoder": decoder}))
+
+  def gradient(compress: bool):
+    options = {"_policy": get_policy(PolicyConfig(compress_step_inputs=compress)), "_compress_step_inputs": compress}
+    transformed = hk.transform(
+      lambda *batch: xarray_jax.unwrap_data(
+        (Bfloat16Cast(model.leviathan(scan=True, _remat=True, **options))(*batch)["zos"] ** 2).sum(), require_jax=True
+      )
+    )
+    params = transformed.init(jax.random.key(0), *model.batch)
+    return jax.grad(lambda params: transformed.apply(params, None, *model.batch)), params
+
+  def products(jaxpr) -> set[str]:
+    here = {str(e.outvars[0].aval.dtype) for e in jaxpr.eqns if e.primitive.name == "dot_general"}
+    return here.union(*(products(inner) for inner in subjaxprs(jaxpr)))
+
+  (exact, params), (compressed, _) = gradient(False), gradient(True)
+  assert products(jax.make_jaxpr(compressed)(params).jaxpr) == {"bfloat16"}
+  a, b = (np.concatenate([np.ravel(x) for x in jax.tree.leaves(jax.jit(f)(params))]) for f in (exact, compressed))
+  assert a.dtype == b.dtype == np.float32
+  assert 0 < np.linalg.norm(a - b) < 0.05 * np.linalg.norm(a)
 
 
 def test_the_messages_are_summed_in_float32(tiny_model):
