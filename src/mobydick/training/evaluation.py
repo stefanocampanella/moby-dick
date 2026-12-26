@@ -22,6 +22,7 @@ differ: the persistence of an anomaly follows the seasonal cycle, that of a raw 
 
 import logging
 import pathlib
+from typing import Any
 
 import haiku as hk
 import jax
@@ -97,7 +98,7 @@ def evaluate(configs: TrainingConfig, model_path: pathlib.Path) -> xr.Dataset:
       result[name] = jax.numpy.stack([xarray_jax.unwrap_data(value.isel(batch=0)) for value in values])
     return result
 
-  sections = {
+  sections: dict[str, Any] = {
     "task": configs.task,
     "store": configs.dataset,
     "grain_dataset": configs.grain_dataset.model_copy(update={"local_batch_size": 1}),

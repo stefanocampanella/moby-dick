@@ -645,8 +645,19 @@ log) predicts GPU OOM before training starts.
 `Mask` (`predictors/mask.py`, per-variable loss masks, sea-area weights) → `OutputNormalization` (`predictors/normalization.py`, residuals
 / the daily change of each level) → `InputNormalization` (minus the mean, over the std of each level; 0 outside the sea) →
 `Bfloat16Cast` (`predictors/casting.py`, `[policy] bfloat16`)
-→ the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). Training is one-step;
-`predictors/autoregressive.py` / `predictors/rollout.py` handle multi-step.
+→ the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). These predict one step;
+`predictors/autoregressive.py` runs them over as many steps as the targets have, in training and in the rollouts of the
+validation (since 24 Dec 2026); `predictors/rollout.py` is for longer forecasts, unused.
+
+**Several steps** (24 Dec 2026): `autoregressive_steps = k` trains on k steps, each from the prediction of the one before, the
+loss their mean and the gradient through all of them. Every step is recomputed in the backward pass. On one A100 at 1° (interpolating
+decoder; GiB planned, seconds per step), 120 km x 8: k = 1 15.1, 0.50; 2 15.6, 1.18; 4 16.2, 2.39; 12 17.0, 7.13; 50 km x 16: 1
+45.3, 2.29; 4 46.5, 11.1 (21.5, 19.0 with the step inputs offloaded); 12 47.5, 33.3: memory hardly grows, a step costs 1.2 times
+its share. `[validation.rollout]` computes 10-day forecasts every 500 steps on windows of the validation period (TensorBoard:
+`rollout/<name>` the mean, `rollout_<name>/step_<k>` by step). `checkpoints.best_metric = "rollout_loss"` chooses the final model by them;
+with the default, `valid_loss` (one step), a model trained further on several steps may lose to one from before.
+Masks must carry no coordinates that the inputs lack: predictions take them, and the state fed back then differs from the first.
+A curriculum in one run is sketched in `docs/training-curriculum.md`.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
 (`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;

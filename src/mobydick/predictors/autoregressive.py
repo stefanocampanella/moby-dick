@@ -227,7 +227,16 @@ class Predictor(base.Predictor):
       # underlying single-step predictor. This means the underlying predictor
       # doesn't need to implement .loss_and_predictions.
       return self._predictor.loss(inputs, targets, forcings, **kwargs)
+    return jax.tree_util.tree_map(
+      lambda per_step: per_step.mean("time", skipna=False),
+      self.loss_per_step(inputs, targets, forcings, **kwargs),
+      is_leaf=lambda value: isinstance(value, xarray.DataArray),
+    )
 
+  def loss_per_step(
+    self, inputs: xarray.Dataset, targets: xarray.Dataset, forcings: xarray.Dataset, **kwargs
+  ) -> base.LossAndDiagnostics:
+    """The losses and diagnostics of the underlying predictor at each timestep, with dimensions (batch, time)."""
     constant_inputs = self._get_and_validate_constant_inputs(inputs, targets, forcings)
     self._validate_targets_and_forcings(targets, forcings)
     # After the above checks, the remaining inputs must be time-dependent:
@@ -286,12 +295,8 @@ class Predictor(base.Predictor):
     # The same apply to the optional forcing.
     _, (per_timestep_losses, per_timestep_diagnostics) = hk.scan(one_step_loss, inputs, scan_variables)
 
-    # Re-wrap loss and diagnostics as DataArray and average them over time:
-    (loss, diagnostics) = jax.tree_util.tree_map(
-      lambda x: xarray_jax.DataArray(x, dims=("time", "batch")).mean(  # pylint: disable=g-long-lambda
-        "time", skipna=False
-      ),
+    # Re-wrap loss and diagnostics as DataArray:
+    return jax.tree_util.tree_map(
+      lambda x: xarray_jax.DataArray(x, dims=("time", "batch")).transpose("batch", "time"),
       (per_timestep_losses, per_timestep_diagnostics),
     )
-
-    return loss, diagnostics

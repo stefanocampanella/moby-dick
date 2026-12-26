@@ -33,7 +33,7 @@ from mobydick.data.source import (
   TrainingStoreSource,
 )
 from mobydick.data.stores import level_selection
-from mobydick.data.windows import _get_steps_per_window, extract_inputs_targets_forcings
+from mobydick.data.windows import _get_steps_per_window, _get_time_resolution, extract_inputs_targets_forcings
 from mobydick.task import Levels, Task
 from mobydick.xarray_utils import xarray_jax
 
@@ -58,20 +58,28 @@ def get_dataset_stream(
   grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   seed: int,
+  steps: int = 1,
   grain_runtime: GrainRuntimeConfig | None = None,
 ) -> DatasetStream:
-  """Return the training stream of the training store, opened with the task levels (get_dataset).
+  """Return the training stream of the training store, opened with the task levels (get_dataset), with the targets and
+  forcings of `steps` consecutive steps of the model.
 
   Grain options come from grain_runtime (MOBYDICK_GRAIN_* environment variables by default), unless
   grain_dataset.pick_performance_config is set.
   """
   grain_runtime = GrainRuntimeConfig() if grain_runtime is None else grain_runtime
-  map_dataset = get_map_dataset(task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, seed=seed)
+  map_dataset = get_map_dataset(
+    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, seed=seed, steps=steps
+  )
   options = get_grain_options(grain_dataset.pick_performance_config, map_dataset, grain_runtime)
   return DatasetStream(to_dataset_iterator(map_dataset, options), options)
 
 
-# TODO: current implementation cannot handle target_lead_times which are slices, as needed for autoregressive rollouts.
+def get_lead_times(target_lead_times: str, steps: int) -> list[pd.Timedelta]:
+  """The lead times of `steps` consecutive steps of a model that predicts `target_lead_times` ahead."""
+  return [step * pd.Timedelta(target_lead_times) for step in range(1, steps + 1)]
+
+
 def get_map_dataset(
   *,
   task: Task,
@@ -79,15 +87,15 @@ def get_map_dataset(
   grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   seed: int,
+  steps: int = 1,
 ) -> grain.MapDataset:
   """Build the shuffled, batched and extracted MapDataset of the store, opened with the task levels (get_dataset)."""
   resolved = task.resolve(dataset.level.values)
+  lead_times = get_lead_times(grain_dataset.target_lead_times, steps)
 
   # Split the dataset "causally": train on windows up to train_end, later ones are held out for validation and testing.
   # The source reopens the store in each Grain worker, with the same levels and split.
-  datasource = _get_source(
-    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, end_date=str(grain_dataset.train_end)
-  )
+  datasource = _get_source(store, task.levels, dataset, resolved, lead_times, end_date=str(grain_dataset.train_end))
 
   map_dataset = (
     grain.MapDataset.source(_FlatSource(datasource))
@@ -96,7 +104,7 @@ def get_map_dataset(
     .shuffle(seed=seed)
     .slice(slice(jax.process_index(), None, jax.process_count()))
   )
-  return _batch_and_extract(map_dataset, grain_dataset, resolved)
+  return _batch_and_extract(map_dataset, grain_dataset.local_batch_size, lead_times, resolved)
 
 
 def get_init_sample(
@@ -107,12 +115,11 @@ def get_init_sample(
   dataset: xr.Dataset,
 ) -> InputsTargetsForcings:
   """The first training window, with a batch of one: model parameters depend only on the shapes of the variables, not
-  on their values or the batch size."""
+  on their values, the batch size or the number of steps."""
   resolved = task.resolve(dataset.level.values)
-  source = _get_source(
-    store, task.levels, dataset, resolved, grain_dataset.target_lead_times, end_date=str(grain_dataset.train_end)
-  )
-  return _extract(source[0], grain_dataset.target_lead_times, resolved)
+  lead_times = get_lead_times(grain_dataset.target_lead_times, 1)
+  source = _get_source(store, task.levels, dataset, resolved, lead_times, end_date=str(grain_dataset.train_end))
+  return _extract(source[0], lead_times, resolved)
 
 
 def _get_source(
@@ -120,11 +127,18 @@ def _get_source(
   levels: Levels,
   dataset: xr.Dataset,
   task: Task,
-  target_lead_times: str,
+  target_lead_times: list[pd.Timedelta],
   start_date: str | None = None,
   end_date: str | None = None,
 ) -> TrainingStoreSource:
   """Windows of the store between start_date and end_date (included), as long as one input and target period."""
+  resolution = pd.Timedelta(_get_time_resolution(dataset))
+  if len(target_lead_times) > 1 and pd.Timedelta(task.input_duration) > resolution != target_lead_times[0]:
+    # The predictions are appended to the inputs, whose times are `resolution` apart.
+    raise ValueError(
+      f"Several steps of {target_lead_times[0]} cannot follow inputs of more than one time, {resolution} apart: use one "
+      "input time, or steps of that length"
+    )
   return TrainingStoreSource(
     store.path,
     levels=level_selection(levels),
@@ -146,6 +160,7 @@ def _get_validation_windows(
   grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   num_samples: int,
+  steps: int = 1,
 ) -> "_Subset":
   """The windows of get_validation_dataset, those of every process."""
   resolved = task.resolve(dataset.level.values)
@@ -159,7 +174,7 @@ def _get_validation_windows(
     task.levels,
     dataset,
     resolved,
-    grain_dataset.target_lead_times,
+    get_lead_times(grain_dataset.target_lead_times, steps),
     start_date=str(held_out[0]),
     end_date=end_date,
   )
@@ -193,23 +208,25 @@ def get_validation_dataset(
   grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   num_samples: int,
+  steps: int = 1,
 ) -> grain.MapDataset:
   """Validation batches after grain_dataset.train_end, up to validation_end (inclusive; the end of the store without
-  it): num_samples windows, evenly spaced, in order. The days after validation_end are a test period, never read here.
+  it): num_samples windows of `steps` steps of the model, evenly spaced, in order. The days after validation_end are a test period, never read here.
 
   The windows depend only on the store and the settings (not on the seed or mesh), so validation losses of different
   runs are comparable. Each process gets every process_count-th window; the number of windows is rounded up to a
   multiple of the global batch size.
   """
   windows = _get_validation_windows(
-    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, num_samples=num_samples
+    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, num_samples=num_samples, steps=steps
   )
   map_dataset = (
     grain.MapDataset.source(_FlatSource(windows))
     .map(_unflatten_sample)
     .slice(slice(jax.process_index(), None, jax.process_count()))
   )
-  return _batch_and_extract(map_dataset, grain_dataset, task.resolve(dataset.level.values))
+  lead_times = get_lead_times(grain_dataset.target_lead_times, steps)
+  return _batch_and_extract(map_dataset, grain_dataset.local_batch_size, lead_times, task.resolve(dataset.level.values))
 
 
 class _FlatSource(grain.RandomAccessDataSource):
@@ -266,9 +283,10 @@ class _Subset(grain.RandomAccessDataSource):
     return self._source.last_times()[self._indices]
 
 
-def _batch_and_extract(map_dataset: grain.MapDataset, grain_dataset: data_config.GrainDatasetConfig, task: Task):
+def _batch_and_extract(
+  map_dataset: grain.MapDataset, local_batch_size: int, target_lead_times: list[pd.Timedelta], task: Task
+) -> grain.MapDataset:
   """Batch local_batch_size samples per device, then split them into inputs, targets and forcings."""
-  local_batch_size = grain_dataset.local_batch_size
   if local_batch_size > 1:
     logger.info(f"Batching {local_batch_size} samples per device.")
     map_dataset = map_dataset.batch(
@@ -278,10 +296,10 @@ def _batch_and_extract(map_dataset: grain.MapDataset, grain_dataset: data_config
     )
 
   # Extract once per batch, before prefetch/device transfer.
-  return map_dataset.map(partial(_extract, target_lead_times=grain_dataset.target_lead_times, task=task))
+  return map_dataset.map(partial(_extract, target_lead_times=target_lead_times, task=task))
 
 
-def _extract(window: xr.Dataset, target_lead_times: str, task: Task) -> InputsTargetsForcings:
+def _extract(window: xr.Dataset, target_lead_times: list[pd.Timedelta], task: Task) -> InputsTargetsForcings:
   """Split a window (or batch of windows) into inputs, targets and forcings of the task."""
   return extract_inputs_targets_forcings(
     window,

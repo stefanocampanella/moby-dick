@@ -24,8 +24,9 @@ from mobydick.geometry.grid import Grid, check_grid_coordinates
 
 def get_sea_masks(sea_area: xr.Dataset) -> xr.Dataset:
   """The points of the sea, as booleans: `surface` for variables without levels, `volume` for the others, from
-  `get_sea_area`."""
-  return sea_area > 0
+  `get_sea_area`. Without its `thickness` coordinate, which the predictions would take from their mask: fed back as inputs,
+  they would differ from those of the first step."""
+  return (sea_area > 0).drop_vars("thickness", errors="ignore")
 
 
 def get_loss_masks(sea_masks: xr.Dataset, targets: xr.Dataset, grid: Grid, decoded: np.ndarray) -> xr.Dataset:
