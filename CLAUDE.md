@@ -766,8 +766,8 @@ value per seed; seeds differ by at most 0.6 %, except with the MLP):
   hierarchies on 1,000 steps.
 
 **Longer runs at 1°** (25 Dec 2026, Leonardo; interpolating decoder, 5,000 steps at batch 32, about 16 epochs, 8 nodes,
-one seed). Errors: RMSE over that of persistence after one day, mean over the levels, 128 dates from Jul 2019 to Dec
-2023.
+one seed; GiB before `prevent_cse`, which takes 2.8 GiB off the plan of 120 km x 8). Errors: RMSE over that of
+persistence after one day, mean over the levels, 128 dates from Jul 2019 to Dec 2023.
 
 | Mesh x steps | Validation loss | `so` | `thetao` | `uo` | `vo` | `zos` | s per step | GiB |
 |---|---|---|---|---|---|---|---|---|
@@ -776,7 +776,8 @@ one seed). Errors: RMSE over that of persistence after one day, mean over the le
 | 120 / 300 km [4, 8, 4], 20 km coastline | 0.04574 (-4.0 %) | 0.798 | 0.710 | 0.600 | 0.575 | 0.494 | 0.89 | 22.8 |
 
 - **Eight more steps help, more so on the 300 km mesh:** `zos` gains 9 % either way. The hierarchy also gains 0.8 % on
-  `thetao` and `so`, where 16 steps on one mesh gain at most 0.3 %, and takes 8 % less time, with 2.6 GiB more.
+  `thetao` and `so`, where 16 steps on one mesh gain at most 0.3 %, and takes 8 % less time, with 2.6 GiB more (before
+  `prevent_cse`).
 - The hierarchy against 120 km x 16 is a difference of 1.1 % between single runs (seeds differed by up to 0.6 % at 1,000
   steps): likely, not certain. The three validation losses were within 1.2 % at 1,000 steps and 0.4 % at 2,000; they
   part after that.
@@ -828,9 +829,11 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4].
 | offloading | | 50.0 GiB, host 60.3, 11.4 s | 63.6 GiB, host 73.6 |
 | offloading, edge chunks | 45.3 GiB, host 64.0, 12.8 s | 44.4 GiB, host 60.3, 12.0 s | 51.3 GiB, host 73.6, 14.8 s |
 
-- **Offloading is needed**, on a GH200 too; with edge chunks both fit in 64 GB.
+- **Offloading is needed**, on a GH200 too; with edge chunks both fit in the 64 GB of an A100, with XLA's pool of host memory
+  raised (64 GiB by default; `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB=100` here).
 - **Host memory is the next limit:** each step on the 20 km mesh keeps about 7 GiB there, so 16 steps would take about 118
-  GiB per GPU (estimated), probably too much for the nodes of JUPITER.
+  GiB per GPU (estimated). On JUPITER even 8 may not fit: four GPUs offload 259 GB (the hierarchy 316), and trainings
+  took 605–680 of a node's 858 GB with 1 Grain worker, 580–630 with none (29 Oct 2026, other variables: measure again).
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
