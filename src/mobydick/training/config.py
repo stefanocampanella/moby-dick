@@ -45,9 +45,10 @@ class PolicyConfig(BaseModel):
 
   offload_step_inputs: bool = Field(
     default=False,
-    description="Keep the inputs of the message passing steps (encoder and decoder included), which the backward pass "
+    description="Keep the inputs of the message passing steps (encoder and GNN decoder included), which the backward pass "
     "recomputes the steps from, in pinned host memory instead of on the device: the memory of the device then hardly "
-    "depends on the number of steps, at the cost of the transfers. Use it with prevent_cse.",
+    "depends on the number of steps, at the cost of the transfers. The inputs of the interpolating decoder stay on the "
+    "device. Use it with prevent_cse.",
   )
   prevent_cse: bool = Field(
     default=True,
