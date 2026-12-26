@@ -2596,6 +2596,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight** (reviews of the stack): chunks that did not divide the rows took more memory than none, as every argument was
   padded in a copy (now the last chunk overlaps the one before). The statistics overstated the reach where a mesh without
   steps lies between others, and on edges with an interpolation weight of 0.
+- **Experiment** (Leonardo, 1° data; tables in CLAUDE.md, "Measurements of the memory controls"): offloading the step
+  inputs takes 50 km × 16 from 48.5 to 20.1 GiB for 69 % more time, edge chunks with their embedders to 14.3; projecting
+  before the gather makes a step 17–20 % faster. With all of them 25 km × 16 runs in 30 GiB.
+- **Experiment** (1,000 steps, batch 8): the interpolating decoder is 6 % better than the GNN one at 120 km × 8. An MLP
+  in place of its linear map (question of the maintainer) is not better, and its two seeds differ by 3.5 %. Meshes finer
+  than the 1° data do worse, and a 300 km level under the 120 km mesh, with a coarse coastline or the ocean's full
+  coverage, changes nothing.
+- **Correction** (maintainer): the 200 km level of `hierarchy_50km_coast_20km` is coarse; its median edge by number of
+  triangles is short because the coast has most of them. By area the median triangle is 183 km wide.
+- **Decision:** defaults unchanged; the comparisons at 0.25° are for JUPITER (TODO.md).
 
 ## 2026-12-24: training and validation on several steps
 
@@ -2624,6 +2634,20 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Fix** (review of the PR): the windows of the last phase are built before the first step, so that settings without them fail at
   the start; the number of Grain workers recorded in the checkpoints follows the phase, as Grain may choose another one.
 
+## 2026-12-25: longer runs of the hierarchy, and activations
+
+- **Request** (maintainer): repeat the comparison of steps and hierarchy with batches of 32; is a gated swish, a
+  bilinear layer or QRes worth having, and would it fit in memory at 0.25°?
+- **Experiment** (Leonardo, 1° data, 5,000 steps at batch 32, one seed; tables in CLAUDE.md, "Longer runs at 1°"):
+  against 120 km × 8, 16 steps lower the validation loss by 2.9 % and a 300 km level by 4.0 %, for 85 and 71 % more time
+  per step; `zos` gains 9 % with either.
+- **Insight:** the gain appears only after 2,000 steps, so the runs of 1,000 steps of 24 Dec could not see it. This
+  agrees with the study of 29 Oct 2026 at 0.25°, where more steps helped.
+- **Experiment** (1,000 steps, two seeds, equal parameters): SwiGLU and bilinear layers tie with swish, QRes is 3.6 %
+  worse and 60 % slower. At 0.25° with 50 km × 16 all ran on one A100 with the step inputs offloaded
+  (33–37 GiB); without, they were only planned (56–60 GiB), at the limit of 64 GB.
+- **Decision** (maintainer): swish stays; no more work on activations.
+
 ## 2026-12-25: `prevent_cse` (revision of the offloading PR)
 
 - **Request** (maintainer, notes on #48): XLA undoes the remat of the blocks outside the scan; the encoder and the decoder are
@@ -2636,3 +2660,43 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   the scan loops, where it would take 0.6–1.3 GiB more, but not in a processor of one step, whose loop XLA inlines.
 - **Choice** (as the notes suggest): the encoder's and decoder's inputs stay among those offloaded. At 0.25° they are
   2–5 GiB, which save 2 GiB on the device for 3–8 % more time.
+- **Experiment** (code of #56): with `prevent_cse` and offloading, edge chunks save only 0.2 GiB (interpolating decoder)
+  and 4 GiB (GNN) at 0.25° with 50 km × 16, against 11 and 21 without `prevent_cse`; at 1° with 25 km × 8 still 11.5.
+  Node chunks take more memory than none in these cases. The memory tables in CLAUDE.md are measured again.
+
+## 2026-12-26: chunks of nodes removed, 20 km meshes
+
+- **Request** (maintainer): what is the advantage of removing the chunks of nodes instead of leaving them off, and would
+  20 km meshes, or hierarchies down to 20 km, change the picture?
+- **Experiment** (Leonardo, one A100 per case, synthetic fields at 0.25°; `hierarchy_20km_coast_20km` made with the mask of
+  version 2 and its finest level alone; 8 steps on the 20 km mesh; tables in CLAUDE.md, "20 km meshes at 0.25°"): with
+  offloading, chunks of nodes take 3–11 GiB more than none; without it they save 0.4 GiB of more than 100.
+- **Insight:** the ratio of edges to nodes is the same on a finer mesh, so the edges stay the larger part. At 20 km offloading is
+  needed and host memory becomes the next limit.
+- **Decision** (maintainer): `policy.node_chunk_size` is removed and its PR (#50) closed; #51 is based on #49.
+
+## 2026-12-26: sparse matrices for the interpolation, sums in float32
+
+- **Request** (maintainer): test the interpolating decoder written with `jax.experimental.sparse`.
+- **Experiment** (Leonardo, one A100, 0.25°, 50 km × 16; numbers in CLAUDE.md, "0.25° on one A100"): the sparse versions take 11–31 ms
+  for the interpolation and its gradient against 258 ms for the three gathers; but so do the gathers (19 ms) once their gradient is
+  summed in float32. In a full step all are equal: 2.61–2.65 s, against 2.85 s before.
+- **Insight:** the slow part was the sum of bfloat16 values, not the format. It is also inexact: 1,000 ones add up to 256. The processor
+  summed its messages the same way, as in GraphCast.
+- **Change** (`feature/interpolating-decoder`, maintainer's OK): float32 in both sums, 10 % faster in all with the interpolating
+  decoder (2.57 s), no change with the GNN one. At 20 km × 8 with offloading alone it takes 6 GiB more; with edge chunks, 1 less.
+- Not measured: the effect on skill.
+
+## 2026-12-26: hierarchies with the GNN decoder
+
+- **Request** (maintainer): hierarchies with the GNN decoder too, as close as possible to MeshGraphNets, and an experiment comparing it
+  with the interpolation; go-ahead for two trainings, about 630 h.
+- **Experiment** (Leonardo, 1° data, 5,000 steps at batch 32, one seed, about 640 h; table in CLAUDE.md, "Decoders in longer runs at 1°"):
+  against the GNN, the interpolation lowers the validation loss by 0.7 % on one mesh (a tie) and by 3.1 % in the 120 / 300 km
+  hierarchy, `zos` by 15.7 %. The coarser mesh brings 4.0 % with the interpolation and 1.6 % with the GNN.
+- **Insight:** the 6 % of the 1,000-step runs was mostly faster learning at the start: 2 % at step 1,000 with batches of 32, under 1 % at the
+  end.
+- **Fix** (`feature/v-cycle`): a test compared predictions of a model with a latent size of 4, one of which moves by up to 7e-4 when the
+  parameters change by one bit; it failed on some CI runners. It now uses 16.
+- **Experiment** (review of #57; Leonardo, one A100, 0.25°, 50 km × 16): 4 autoregressive steps take 9–12 GiB more than one, not 1 as at 1°: 73.8 GiB
+  against 62.9 with the defaults. The curriculum of `production_run.toml` should fit on 96 GB; table in CLAUDE.md, "0.25° on one A100".

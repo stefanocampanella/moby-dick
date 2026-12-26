@@ -715,6 +715,173 @@ geodesic edge features use `geometry/gis.py`.
 - The edge MLPs of the steps project the senders and receivers on the nodes and gather the results (`project_nodes_fn`,
   since 24 Dec 2026): (x W)[idx] = x[idx] W, with some 6 edges per node.
 
+**Measurements of the memory controls** (25 Dec 2026, Leonardo, 1° data, one A100 of 64 GB per process, GNN decoder;
+planned device memory in GiB and seconds per step; `mesh x steps`). At 1° the grid has 45,328 sea points, so the decoder
+is small and the processor of the fine meshes dominates; at 0.25° see the last table.
+
+| Setting | 120 km x 8 | 50 km x 16 | 25 km x 8 |
+|---|---|---|---|
+| before the stack (#46) | 16.9, 0.61 | 48.5, 2.85 | 79.7, out of memory |
+| the whole stack with its defaults (`prevent_cse`) | 12.9, 0.52 | 39.9, 2.31 | 72.2, out of memory |
+| + edge chunks of 262,144 | | 37.9, 3.01 | 66.3, out of memory |
+| step inputs offloaded | 6.8, 0.93 | 15.5, 4.34 | 39.3, 7.25 |
+| + edge chunks of 262,144 | | 12.8, 4.51 | 27.8, 6.96 |
+
+- **What to use:** the defaults while the model fits. If a little is missing, `edge_chunk_size` alone where it saves
+  enough: the GNN decoder at 0.25° (-11 GiB for a much smaller cost than offloading, last table). Otherwise
+  `offload_step_inputs`, which saves most (50 km x 16: 39.9 → 15.5 GiB) for 75-90 % more time over PCIe (less is
+  expected on GH200, not measured), and with it `edge_chunk_size` for meshes finer than 50 km (25 km: -11.5 GiB, no
+  slower) or the GNN decoder at 0.25° (-4 GiB). Elsewhere edge chunks save under 3 GiB: their scan also kept XLA from
+  undoing the remat, which `prevent_cse` does without it.
+- **Chunks of nodes were tried and removed** (26 Dec 2026, #50, closed; chunks of 131,072): with offloading they take more
+  memory than none (1.3 GiB at 0.25° with 50 km x 16, 3-11 with 20 km x 8 and its hierarchy; 2.8 at 1° with 25 km x 8),
+  except at 1° with 50 km x 16 (0.7 GiB less for 11 % more time). A finer mesh does not help: it still has 6 edges per node.
+- **`prevent_cse`** (#48 alone, 50 km x 16): 48.6 → 42.4 GiB for 1 % more time; with offloading 20.4 → 15.3.
+- **Host memory:** offloading takes the same amount there, per process (25 GiB at 50 km x 16, 39 at 25 km x 8, 77 at 25
+  km x 16). Beyond 64 GiB XLA's pool must be raised: `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB`.
+- **Projecting before the gather** (#51, before `prevent_cse`) makes a step 17-20 % faster without other settings; with
+  edge chunks it takes about 2 GiB more.
+- **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with offloading, edge chunks and the chunks of nodes since
+  removed (30.0 GiB, 14.9 s per step, before `prevent_cse`).
+
+**Decoder, mesh size and hierarchy at 1°** (24 Dec 2026, Leonardo; 1,000 steps at batch 8, 2 nodes; validation loss, one
+value per seed; seeds differ by at most 0.6 %, except with the MLP):
+
+| Mesh x steps | Decoder | Validation loss | s per step |
+|---|---|---|---|
+| 120 km x 8 | GNN | 0.0787, 0.0782 | 0.53 |
+| 120 km x 8 | interpolation | 0.0740, 0.0738 | 0.51 |
+| 120 km x 8 | interpolation, an MLP instead of the linear map | 0.0760, 0.0787 | 0.52 |
+| 120 km x 16 | interpolation | 0.0765 | 0.95 |
+| 200 km x 8 | interpolation | 0.0748 | 0.43 |
+| 85 km x 8 | interpolation | 0.0757 | 0.65 |
+| 60 km x 8 | interpolation | 0.0843 | 0.95 |
+| 50 km x 8 | interpolation | 0.0863 | 1.21 |
+| 50 / 200 km [4, 8, 4] | interpolation | 0.0870, 0.0868 | 1.65 |
+| 120 / 300 km [4, 8, 4], coarse coastline at 300 km | interpolation | 0.0745, 0.0741 | 0.60 |
+| 120 / 300 km [4, 8, 4], 20 km coastline | interpolation | 0.0741 | 0.88 |
+
+- **The interpolating decoder is 6 % better** than the GNN one after these 1,000 steps, on every target, at the same cost, but
+  only 0.7 % after 5,000 at batch 32 ("Decoders in longer runs" below). `gnn` stays the default until it is compared at
+  0.25°, where its memory matters too (last table).
+- **Meshes finer than the data do worse at 1°:** the best is about 120 km, against points 111 km apart. Only 30 % of the
+  area of the 50 km mesh gets grid points directly, 88 % at 120 km. It says nothing against 50 km at 0.25° (28 km).
+- **Reach pays only in longer trainings.** At 1,000 steps neither a 300 km level nor 16 steps instead of 8 help; at
+  5,000 steps both do, as 16 steps did in the study of 29 Oct 2026 at 0.25° (next table). Do not judge depth or
+  hierarchies on 1,000 steps.
+
+**Longer runs at 1°** (25 Dec 2026, Leonardo; interpolating decoder, 5,000 steps at batch 32, about 16 epochs, 8 nodes,
+one seed; GiB before `prevent_cse`, which takes 2.8 GiB off the plan of 120 km x 8). Errors: RMSE over that of
+persistence after one day, mean over the levels, 128 dates from Jul 2019 to Dec 2023.
+
+| Mesh x steps | Validation loss | `so` | `thetao` | `uo` | `vo` | `zos` | s per step | GiB |
+|---|---|---|---|---|---|---|---|---|
+| 120 km x 8 | 0.04765 | 0.804 | 0.716 | 0.611 | 0.584 | 0.541 | 0.52 | 15.1 |
+| 120 km x 16 | 0.04626 (-2.9 %) | 0.802 | 0.717 | 0.605 | 0.579 | 0.491 | 0.96 | 20.2 |
+| 120 / 300 km [4, 8, 4], 20 km coastline | 0.04574 (-4.0 %) | 0.798 | 0.710 | 0.600 | 0.575 | 0.494 | 0.89 | 22.8 |
+
+- **Eight more steps help, more so on the 300 km mesh:** `zos` gains 9 % either way. The hierarchy also gains 0.8 % on
+  `thetao` and `so`, where 16 steps on one mesh gain at most 0.3 %, and takes 8 % less time, with 2.6 GiB more (before
+  `prevent_cse`).
+- The hierarchy against 120 km x 16 is a difference of 1.1 % between single runs (seeds differed by up to 0.6 % at 1,000
+  steps): likely, not certain. The three validation losses were within 1.2 % at 1,000 steps and 0.4 % at 2,000; they
+  part after that.
+- Not compared at equal cost: 120 km x 8 could train for 70-85 % more steps in the same time.
+
+**Decoders in longer runs at 1°** (26 Dec 2026): the runs above against the same with `decoder = "gnn"` (in the hierarchy a message
+passing step to the finer mesh too, as MultiScale MeshGraphNets), same code but for that step (sums in bfloat16 where
+those had them), settings and seed.
+
+| Validation loss | One mesh, 120 km x 8: GNN | interpolation | Hierarchy, 120 / 300 km [4, 8, 4]: GNN | interpolation |
+|---|---|---|---|---|
+| all | 0.04799 | 0.04765 (-0.7 %) | 0.04720 | 0.04574 (-3.1 %) |
+| `zos` | 0.3039 | 0.2953 (-2.8 %) | 0.2917 | 0.2458 (-15.7 %) |
+| `so` | 0.01478 | 0.01467 (-0.8 %) | 0.01463 | 0.01447 (-1.1 %) |
+| `thetao` | 0.01110 | 0.01102 (-0.7 %) | 0.01099 | 0.01085 (-1.3 %) |
+| `uo` | 0.00837 | 0.00834 (-0.3 %) | 0.00823 | 0.00806 (-2.0 %) |
+| `vo` | 0.00755 | 0.00759 (+0.5 %) | 0.00741 | 0.00735 (-0.8 %) |
+| s per step | 0.53 | 0.52 | 0.93 | 0.89 |
+
+- **On one mesh the decoders tie** in the long run: the case for the interpolation there is its memory.
+- **In the hierarchy the interpolation is better**, mostly on `zos`: the 300 km mesh lowers the validation loss by 4.0 % with it
+  (`zos` 16.8 %) and by 1.6 % with the GNN (`zos` 4.0 %). The gap on `zos` opens after 1,500 steps and holds to the end.
+- One seed. `decoder` sets both steps back (mesh to mesh, mesh to grid), so the runs do not tell which one matters; nor do they
+  test the paper's own edges (each coarse node to the 3 corners of the fine triangle around it).
+
+**Activations** (25 Dec 2026; 120 km x 8, interpolating decoder, 1,000 steps at batch 8, seeds 1 and 2; hidden layers
+with a product of two linear maps A and B, 296 wide to have the parameters of 512 with swish; memory
+before `prevent_cse`). Decided by the maintainer: swish stays.
+
+| Hidden layer | Validation loss | s per step | 0.25°, 50 km x 16: GiB (plan) | with offloading: GiB, s per step |
+|---|---|---|---|---|
+| swish(A) | 0.0740, 0.0738 | 0.51 | 59.5 | 36.6, 4.73 |
+| SwiGLU, swish(A) B | 0.0741, 0.0742 | 0.52 | 58.4 | 35.5, 4.82 |
+| bilinear, A B | 0.0741, 0.0740 | 0.53 | 57.1 | 34.2, 4.78 |
+| QRes, swish(A B + A) | 0.0762, 0.0770 | 0.83 | 56.2 | 33.4, 6.82 |
+
+**0.25° on one A100** (25 Dec 2026; synthetic fields on the real graphs, 50 km x 16, batch 1; device memory, host memory
+and seconds per step; about 2 GiB below what a training logs): what JUPITER should confirm with real trainings. Planned
+with XLA's limit raised to 95 % of 96 GB (`--xla_gpu_memory_limit_slop_factor=142`); cases without a time are plans
+only, too large to run.
+
+| Decoder | Settings | `prevent_cse = false` | `prevent_cse = true` | and sums in float32 (now) |
+|---|---|---|---|---|
+| GNN | none | 81.7 GiB | 62.6 GiB | 62.9 GiB |
+| GNN | edge chunks | 56.4 GiB, 3.66 s | 51.2 GiB, 3.73 s | 51.4 GiB, 3.72 s |
+| GNN | offloading | 50.6 GiB, host 24.4, 4.88 s | 25.9 GiB, host 29.2, 5.34 s | 25.9 GiB, 5.31 s |
+| GNN | offloading, edge chunks | 30.0 GiB, 5.64 s | 22.1 GiB, 6.10 s | 22.1 GiB, 6.09 s |
+| interpolation | none | 59.5 GiB | 44.2 GiB, 2.74 s | 44.0 GiB, 2.57 s |
+| interpolation | edge chunks | 49.3 GiB, 3.45 s | 44.7 GiB, 3.53 s | 44.7 GiB, 3.29 s |
+| interpolation | offloading | 36.6 GiB, host 24.4, 4.77 s | 18.1 GiB, host 26.3, 4.96 s | 18.1 GiB, 4.74 s |
+| interpolation | offloading, edge chunks | 25.6 GiB, 5.45 s | 17.8 GiB, 5.61 s | 17.9 GiB, 5.40 s |
+
+- **Several autoregressive steps take more** (26 Dec 2026; 50 km x 16, current code; the table is for one step):
+
+  | Decoder | Settings | 1 step | 2 steps | 4 steps |
+  |---|---|---|---|---|
+  | GNN | none | 62.9 GiB | 69.3 GiB | 73.8 GiB |
+  | GNN | edge chunks | 51.4 GiB, 3.72 s | | 62.3 GiB |
+  | GNN | offloading | 25.9 GiB, 5.31 s | | 36.7 GiB, 24.5 s |
+  | GNN | offloading, edge chunks | 22.1 GiB, 6.09 s | | 34.6 GiB, 27.7 s |
+  | interpolation | none | 44.0 GiB, 2.57 s | | 55.1 GiB, 12.5 s |
+  | interpolation | offloading | 18.1 GiB, 4.74 s | | 27.1 GiB, 21.2 s |
+
+- **`production_run.toml` should fit on a GH200 of 96 GB, its last phase of 4 steps included:** about 76 GiB in a training (65 in
+  the phase of one step), against a limit of about 85. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
+  GiB; edge chunks alone, 62.3, are enough for one step only); the interpolating one needs neither.
+- The interpolating decoder saves 19 GiB without other settings and 8 with offloading.
+- **Sums in float32** (26 Dec 2026, #52; the gradient of the interpolation and the messages of the processor) take 5–10 % off
+  a step with the interpolating decoder and change nothing with the GNN one. The backward pass of the interpolation alone
+  takes 19 ms instead of 258 at 50 km, as a sum of bfloat16 values is slow on an A100 (to check on GH200). The node features
+  gathered on the edges still have their gradients summed in bfloat16: float32 there takes 2 % more off, for 2.2 GiB.
+- **Sparse matrices were tried for the interpolation** (`jax.experimental.sparse`, BCOO and BCSR, with and without cuSPARSE):
+  a full step is as fast as with the three gathers summed in float32 (2.61–2.65 s against 2.62, 43.5 GiB each). The fastest,
+  CSR with the transposed matrix stored too, takes 11 ms instead of 19 alone, which a step does not show. Not used: JAX
+  does not recommend the module where performance matters, and cuSPARSE needs an internal flag, off because of a bug.
+- The inputs of the interpolating decoder, and of the interpolations of a hierarchy, stay on the device: offloading them (26
+  Dec 2026) changes the device memory by 0.3 GiB at most, for 1–4 % more time and 1–3 GiB more on the host, but for 20 km x 8
+  without edge chunks (56.2 → 50.0 GiB; adding edge chunks instead gives 43.6).
+- Offloading includes the inputs of the encoder and of the GNN decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
+  19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
+  the setting.
+
+**20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
+step): 8 steps on the 20 km level of `hierarchy_20km_coast_20km` (1.09 M vertices, 6.47 M edges) as the only mesh, or the
+whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were planned before the sums in float32.
+
+| Settings | 20 km x 8, GNN | 20 km x 8, interpolation | Hierarchy, interpolation |
+|---|---|---|---|
+| none | | 120.1 GiB | 136.1 GiB |
+| edge chunks | | 108.1 GiB | 127.3 GiB |
+| offloading | | 56.2 GiB (50.0 before), host 60.3, 11.4 s | 63.6 GiB, host 73.6 (before) |
+| offloading, edge chunks | 45.3 GiB, host 64.0, 12.9 s | 43.6 GiB, host 60.3, 12.2 s | 51.0 GiB, host 73.6, 14.7 s |
+
+- **Offloading is needed**, on a GH200 too; with edge chunks both fit in the 64 GB of an A100, with XLA's pool of host memory
+  raised (64 GiB by default; `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB=100` here).
+- **Host memory is the next limit:** each step on the 20 km mesh keeps about 7 GiB there, so 16 steps would take about 118
+  GiB per GPU (estimated). On JUPITER even 8 may not fit: four GPUs offload 259 GB (the hierarchy 316), and trainings
+  took 605–680 of a node's 858 GB with 1 Grain worker, 580–630 with none (29 Oct 2026, other variables: measure again).
+
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
 the training store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
