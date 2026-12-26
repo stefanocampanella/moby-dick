@@ -228,6 +228,12 @@ class Leviathan(hk.Module, base.Predictor):
       for level, edges in enumerate(self._graphs.encoders[1:])
     ]
     if self._settings.decoder == "gnn":
+      self._mesh_decoder_structures = [
+        self._typed_graph(
+          "coarse2fine", _mesh_name(level + 1, "nodes"), _mesh_name(level, "nodes"), edges.senders, edges.receivers
+        )
+        for level, edges in enumerate(self._graphs.decoders[1:])
+      ]
       self._mesh2grid_graph_structure = self._typed_graph(
         "mesh2grid",
         "mesh_nodes",
@@ -415,8 +421,9 @@ class Leviathan(hk.Module, base.Predictor):
   def _run_v_cycle(self, level: int, latent_nodes: chex.Array) -> chex.Array:
     """The part of a multigrid V-cycle on the mesh `level` and the coarser ones, from the latent state of its nodes
     [num_nodes, batch, latent_size] to the updated one: message passing steps, then, unless it is the coarsest, the
-    correction from the next mesh (its change over its own part of the cycle, `leviathan.prolongation`) and more steps,
-    with parameters of their own, which continue from the edge states of the first."""
+    result of the next mesh (as `decoder` says: its change over its own part of the cycle, `leviathan.prolongation`, or a
+    message passing step) and more steps, with parameters of their own, which continue from the edge states of the
+    first."""
     steps = self._settings.cycle_steps
     steps_down, steps_up = steps[level], steps[-1 - level]
     graph = self._mesh_graph_structures[level]
@@ -445,13 +452,17 @@ class Leviathan(hk.Module, base.Predictor):
       before = self._run_mesh_encoder(level, latent_nodes)
       after = self._run_v_cycle(level + 1, before)
 
-      def prolongation(fine, before, after):
-        name = f"mesh{level + 1}_to_mesh{level}_prolongation"
-        return correct(fine, before, after, self._graphs.decoders[level + 1], name=name)
+      if self._settings.decoder == "gnn":
+        latent_nodes = self._run_mesh_decoder(level, latent_nodes, after)
+      else:
 
-      if self._remat:
-        prolongation = hk.remat(prolongation, prevent_cse=self._prevent_cse)
-      latent_nodes = prolongation(latent_nodes, before, after)
+        def prolongation(fine, before, after):
+          name = f"mesh{level + 1}_to_mesh{level}_prolongation"
+          return correct(fine, before, after, self._graphs.decoders[level + 1], name=name)
+
+        if self._remat:
+          prolongation = hk.remat(prolongation, prevent_cse=self._prevent_cse)
+        latent_nodes = prolongation(latent_nodes, before, after)
       graph = run_steps(graph, latent_nodes, steps_up, _mesh_name(level, "up_gnn"))
       latent_nodes = graph.nodes[nodes_name].features
     return latent_nodes
@@ -462,24 +473,38 @@ class Leviathan(hk.Module, base.Predictor):
     from the grid. The state of the finer nodes, which the correction is added to, is not updated."""
     fine, coarse = _mesh_name(level, "nodes"), _mesh_name(level + 1, "nodes")
     graph = self._mesh_encoder_structures[level]
-    (edges_key,) = graph.edges
     positions = model_utils.fixed_position_features(graph.nodes[coarse].features.astype(latent_nodes.dtype))
     embedder = Embedder(**self._embedder_kwargs, name=_mesh_name(level + 1, "node_embedder"))
     states = {fine: latent_nodes, coarse: _add_batch_second_axis(embedder(positions), latent_nodes.shape[1])}
-    name = f"mesh{level}_to_mesh{level + 1}"
+    return self._run_transfer(graph, states, coarse, f"mesh{level}_to_mesh{level + 1}")
+
+  def _run_mesh_decoder(self, level: int, latent_nodes: chex.Array, coarse_nodes: chex.Array) -> chex.Array:
+    """The latent state of the nodes of the mesh `level` after a message passing step from the vertices, on the next,
+    coarser mesh, of the face closest to each: a learned upsampling. As in every other step, the nodes add the update to
+    their own state, that of the way down."""
+    fine, coarse = _mesh_name(level, "nodes"), _mesh_name(level + 1, "nodes")
+    states = {fine: latent_nodes, coarse: coarse_nodes}
+    return self._run_transfer(self._mesh_decoder_structures[level], states, fine, f"mesh{level + 1}_to_mesh{level}")
+
+  @hk.transparent
+  def _run_transfer(
+    self, graph: typed_graph.TypedGraph, states: dict[str, chex.Array], receivers: str, name: str
+  ) -> chex.Array:
+    """One message passing step between two meshes, from their latent `states`, which updates the `receivers` only."""
+    (edges_key,) = graph.edges
     graph = graph._replace(
       nodes={key: graph.nodes[key]._replace(features=state) for key, state in states.items()},
-      edges={edges_key: self._embed_edges(graph, f"{name}_edge_embedder", latent_nodes)},
+      edges={edges_key: self._embed_edges(graph, f"{name}_edge_embedder", states[receivers])},
     )
     gnn = deep_typed_graph_net.DeepTypedGraphNet(
       **{
         **self._grid2mesh_gnn_kwargs,
-        "node_latent_size": {coarse: self._settings.latent_size},
+        "node_latent_size": {receivers: self._settings.latent_size},
         "edge_latent_size": {edges_key.name: self._settings.latent_size},
         "name": f"{name}_gnn",
       }
     )
-    return gnn(graph).nodes[coarse].features
+    return gnn(graph).nodes[receivers].features
 
   @hk.transparent
   def _embed_edges(self, graph: typed_graph.TypedGraph, name: str, like: chex.Array) -> typed_graph.EdgeSet:
