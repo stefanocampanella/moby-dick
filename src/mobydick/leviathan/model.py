@@ -375,9 +375,7 @@ class Leviathan(hk.Module, base.Predictor):
     grid2mesh_edges_key = grid2mesh_graph.edge_key_by_name("grid2mesh")
     edges = grid2mesh_graph.edges[grid2mesh_edges_key]
 
-    grid_node_positions = model_utils.fixed_position_features(
-      grid_nodes.features.astype(grid_node_input_features.dtype)
-    )
+    grid_node_positions = model_utils.fixed_position_features(grid_nodes.features, grid_node_input_features.dtype)
     grid_node_inputs = jnp.concatenate(
       [grid_node_input_features, _add_batch_second_axis(grid_node_positions, batch_size)],
       axis=-1,
@@ -386,9 +384,7 @@ class Leviathan(hk.Module, base.Predictor):
     grid_node_features = grid_node_embedder(grid_node_inputs)
     new_grid_nodes = grid_nodes._replace(features=grid_node_features)
 
-    mesh_node_positions = model_utils.fixed_position_features(
-      mesh_nodes.features.astype(grid_node_input_features.dtype)
-    )
+    mesh_node_positions = model_utils.fixed_position_features(mesh_nodes.features, grid_node_input_features.dtype)
     # Mesh nodes have only their positions as inputs. Upstream GraphCast padded them with zeros for the grid node
     # input channels "to make sure capacity of the embedder is identical"; the mesh node embedder has its own
     # parameters, so the zeros only made its first layer's initial weights smaller (fan-in C + 4 instead of 4) and cost
@@ -473,7 +469,7 @@ class Leviathan(hk.Module, base.Predictor):
     from the grid. The state of the finer nodes, which the correction is added to, is not updated."""
     fine, coarse = _mesh_name(level, "nodes"), _mesh_name(level + 1, "nodes")
     graph = self._mesh_encoder_structures[level]
-    positions = model_utils.fixed_position_features(graph.nodes[coarse].features.astype(latent_nodes.dtype))
+    positions = model_utils.fixed_position_features(graph.nodes[coarse].features, latent_nodes.dtype)
     embedder = Embedder(**self._embedder_kwargs, name=_mesh_name(level + 1, "node_embedder"))
     states = {fine: latent_nodes, coarse: _add_batch_second_axis(embedder(positions), latent_nodes.shape[1])}
     return self._run_transfer(graph, states, coarse, f"mesh{level}_to_mesh{level + 1}")
