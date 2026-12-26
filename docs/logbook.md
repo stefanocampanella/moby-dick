@@ -2655,3 +2655,14 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Experiment** (code of #56): with `prevent_cse` and offloading, edge chunks save only 0.2 GiB (interpolating decoder)
   and 4 GiB (GNN) at 0.25° with 50 km × 16, against 11 and 21 without `prevent_cse`; at 1° with 25 km × 8 still 11.5.
   Node chunks take more memory than none in these cases. The memory tables in CLAUDE.md are measured again.
+
+## 2026-12-26: chunks of nodes removed, 20 km meshes
+
+- **Request** (maintainer): what is the advantage of removing the chunks of nodes instead of leaving them off, and would
+  20 km meshes, or hierarchies down to 20 km, change the picture?
+- **Experiment** (Leonardo, one A100 per case, synthetic fields at 0.25°; `hierarchy_20km_coast_20km` made with the mask of
+  version 2 and its finest level alone; 8 steps on the 20 km mesh; tables in CLAUDE.md, "20 km meshes at 0.25°"): with
+  offloading, chunks of nodes take 3–11 GiB more than none; without it they save 0.4 GiB of more than 100.
+- **Insight:** the ratio of edges to nodes is the same on a finer mesh, so the edges stay the larger part. At 20 km offloading is
+  needed and host memory becomes the next limit.
+- **Decision** (maintainer): `policy.node_chunk_size` is removed and its PR (#50) closed; #51 is based on #49.

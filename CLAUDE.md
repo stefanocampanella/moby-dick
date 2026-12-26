@@ -722,7 +722,6 @@ is small and the processor of the fine meshes dominates; at 0.25° see the last 
 | + edge chunks of 262,144 | | 37.9, 3.01 | 66.3, out of memory |
 | step inputs offloaded | 6.8, 0.93 | 15.5, 4.34 | 39.3, 7.25 |
 | + edge chunks of 262,144 | | 12.8, 4.51 | 27.8, 6.96 |
-| + node chunks of 131,072 | | 12.1, 5.02 | 30.6, 8.02 |
 
 - **What to use:** the defaults while the model fits. If a little is missing, `edge_chunk_size` alone where it saves
   enough: the GNN decoder at 0.25° (-11 GiB for a much smaller cost than offloading, last table). Otherwise
@@ -730,15 +729,16 @@ is small and the processor of the fine meshes dominates; at 0.25° see the last 
   expected on GH200, not measured), and with it `edge_chunk_size` for meshes finer than 50 km (25 km: -11.5 GiB, no
   slower) or the GNN decoder at 0.25° (-4 GiB). Elsewhere edge chunks save under 3 GiB: their scan also kept XLA from
   undoing the remat, which `prevent_cse` does without it.
-- **Node chunks are not worth their time:** at best 0.7 GiB for 11 % more time; at 25 km and at 0.25° they take more
-  memory than none.
+- **Chunks of nodes were tried and removed** (26 Dec 2026, #50, closed; chunks of 131,072): with offloading they take more
+  memory than none (1.3 GiB at 0.25° with 50 km x 16, 3-11 with 20 km x 8 and its hierarchy; 2.8 at 1° with 25 km x 8),
+  except at 1° with 50 km x 16 (0.7 GiB less for 11 % more time). A finer mesh does not help: it still has 6 edges per node.
 - **`prevent_cse`** (#48 alone, 50 km x 16): 48.6 → 42.4 GiB for 1 % more time; with offloading 20.4 → 15.3.
 - **Host memory:** offloading takes the same amount there, per process (25 GiB at 50 km x 16, 39 at 25 km x 8, 77 at 25
   km x 16). Beyond 64 GiB XLA's pool must be raised: `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB`.
 - **Projecting before the gather** (#51, before `prevent_cse`) makes a step 17-20 % faster without other settings; with
   edge chunks it takes about 2 GiB more.
-- **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with all three settings (30.0 GiB, 14.9 s per step, before
-  `prevent_cse`).
+- **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with offloading, edge chunks and the chunks of nodes since
+  removed (30.0 GiB, 14.9 s per step, before `prevent_cse`).
 
 **Decoder, mesh size and hierarchy at 1°** (24 Dec 2026, Leonardo; 1,000 steps at batch 8, 2 nodes; validation loss, one
 value per seed; seeds differ by at most 0.6 %, except with the MLP):
@@ -804,12 +804,10 @@ only, too large to run.
 | GNN | edge chunks | 56.4 GiB, 3.66 s | 51.2 GiB, 3.73 s |
 | GNN | offloading | 50.6 GiB, host 24.4, 4.88 s | 25.9 GiB, host 29.2, 5.34 s |
 | GNN | offloading, edge chunks | 30.0 GiB, 5.64 s | 22.1 GiB, 6.10 s |
-| GNN | offloading, edge and node chunks | 26.1 GiB, 5.77 s | 23.4 GiB, 6.26 s |
 | interpolation | none | 59.5 GiB | 44.2 GiB, 2.74 s |
 | interpolation | edge chunks | 49.3 GiB, 3.45 s | 44.7 GiB, 3.53 s |
 | interpolation | offloading | 36.6 GiB, host 24.4, 4.77 s | 18.1 GiB, host 26.3, 4.96 s |
 | interpolation | offloading, edge chunks | 25.6 GiB, 5.45 s | 17.8 GiB, 5.61 s |
-| interpolation | offloading, edge and node chunks | 22.3 GiB, 5.56 s | 19.1 GiB, 5.71 s |
 
 - **`production_run.toml` should fit on a GH200 of 96 GB:** about 65 GiB in a training, against a limit of about 85. On
   64 GB the GNN decoder needs edge chunks (51.2 GiB, 3.73 s) or, for more room, offloading (25.9 GiB, 5.34 s); the
@@ -818,6 +816,21 @@ only, too large to run.
 - Offloading includes the inputs of the encoder and decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
   the setting.
+
+**20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
+step): 8 steps on the 20 km level of `hierarchy_20km_coast_20km` (1.09 M vertices, 6.47 M edges) as the only mesh, or the
+whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4].
+
+| Settings | 20 km x 8, GNN | 20 km x 8, interpolation | Hierarchy, interpolation |
+|---|---|---|---|
+| none | | 120.1 GiB | 136.1 GiB |
+| edge chunks | | 108.1 GiB | 127.3 GiB |
+| offloading | | 50.0 GiB, host 60.3, 11.4 s | 63.6 GiB, host 73.6 |
+| offloading, edge chunks | 45.3 GiB, host 64.0, 12.8 s | 44.4 GiB, host 60.3, 12.0 s | 51.3 GiB, host 73.6, 14.8 s |
+
+- **Offloading is needed**, on a GH200 too; with edge chunks both fit in 64 GB.
+- **Host memory is the next limit:** each step on the 20 km mesh keeps about 7 GiB there, so 16 steps would take about 118
+  GiB per GPU (estimated), probably too much for the nodes of JUPITER.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of

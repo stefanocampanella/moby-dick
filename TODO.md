@@ -24,7 +24,7 @@ starting with the date it was finished, followed by what was done and, when know
   controls"). **HIGH PRIORITY**
   * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack; about 65 GiB expected with the
     defaults): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
-    the finest mesh that fits. Remove `node_chunk_size` (#50): with `prevent_cse` it saved nothing at 0.25°.
+    the finest mesh that fits (20 km × 8 needs offloading, and about 60 GiB of host memory per GPU).
   * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins, as at 1°,
     and remove the GNN decoder. If it loses, update the GNN decoder's edges in chunks of receivers.
   * Hierarchies as V-cycles against one mesh of the same cost, `zos` above all, in trainings of at least 5,000 steps (at
@@ -146,7 +146,7 @@ starting with the date it was finished, followed by what was done and, when know
 * 25 Dec 2026: gated activations tried (SwiGLU, bilinear, QRes) at 1°: no gain over swish with equal parameters, which
   stays (CLAUDE.md, "Activations").
 * 24 Dec 2026: GPU memory of Leviathan and hierarchies (#47–#54), measured at 1° on Leonardo: step inputs offloaded to
-  host memory, embedders and nodes in chunks, node projections before the gather, an interpolating decoder in latent
+  host memory, edge embedders in chunks, node projections before the gather, an interpolating decoder in latent
   space, hierarchies as V-cycles, graph statistics along them.
 * 23 Dec 2026: normalization redesigned (#36–#45): a local copy of ARCO-OCEAN, climatology with a linear trend and scales
   computed by moby-dick, anomalies or raw fields normalized per variable and level, precipitation as two log-based
