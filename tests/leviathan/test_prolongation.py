@@ -54,6 +54,20 @@ def test_the_weights_are_not_rounded_to_bfloat16():
   np.testing.assert_allclose(result.astype(jnp.float32), 2.048, rtol=2**-8)
 
 
+def test_the_gradient_is_summed_in_float32():
+  """The gradient at a coarse node is the sum over the finer nodes it decodes. In bfloat16 a sum of ones stops at 256, as
+  adding 1 no longer changes it: a mesh node with many grid points would get a wrong gradient."""
+  num_fine = 1000
+  decoder = model_graphs.Bipartite(
+    np.tile([0, 1, 2], num_fine), np.repeat(np.arange(num_fine), 3), np.tile([1.0, 0.0, 0.0], num_fine)
+  )
+  values = jnp.ones((3, 1, 1), jnp.bfloat16)
+  _, pullback = jax.vjp(lambda v: interpolate(decoder, v, num_fine), values)
+  (gradient,) = pullback(jnp.ones((num_fine, 1, 1), jnp.bfloat16))
+  assert gradient.dtype == jnp.bfloat16
+  np.testing.assert_allclose(gradient[:, 0, 0].astype(jnp.float32), [num_fine, 0.0, 0.0], rtol=2**-8)
+
+
 def _correct(fine, before, after, decoder):
   transformed = hk.transform(lambda *states: correct(*states, decoder, name="prolongation"))
   params = transformed.init(jax.random.key(0), fine, before, after)
