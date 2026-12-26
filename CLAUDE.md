@@ -691,7 +691,8 @@ geodesic edge features use `geometry/gis.py`.
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
   features entering each step: (mesh nodes + processor edges) × 1 KiB per step in bfloat16, 1.5 GiB at 50 km.
 - `offload_step_inputs = true` keeps them in pinned host memory (`deep_typed_graph_net.STEP_INPUT`, named inside the
-  remat of the step, so that the scan stacks them there), those of the encoder and the decoder included. Until 24 Dec
+  remat of the step, so that the scan stacks them there), those of the encoder and the GNN decoder included (not the interpolating
+  one's, 26 Dec 2026: it would save little device memory for 1–3 GiB more on the host). Until 24 Dec
   2026 the names marked the outputs of the blocks, which a block never keeps: offloading did nothing by default, and
   with `remat_loss = true` (a checkpoint around the whole loss, removed) the backward pass rebuilt the stack of states
   on the device.
