@@ -35,9 +35,10 @@ class LeviathanConfig(BaseModel):
   per_variable_weights: dict[str, float] = Field(default_factory=dict)
   decoder: Literal["gnn", "interpolation"] = Field(
     default="gnn",
-    description="How the grid takes the result of the mesh. gnn: a message passing step from the 3 vertices around each "
-    "grid point, as in GraphCast. interpolation: the change of the mesh's latent state over its steps, interpolated with "
-    "the barycentric weights of the graph store and added to the grid point's own latent state (a multigrid correction): "
+    description="How the grid takes the result of the mesh and, in a hierarchy, a mesh that of the coarser one. gnn: a "
+    "message passing step from the 3 vertices around each node, as in GraphCast and, between meshes, MultiScale "
+    "MeshGraphNets (https://arxiv.org/abs/2210.00612). interpolation: the change of the mesh's latent state over its steps, interpolated with "
+    "the barycentric weights of the graph store and added to the node's own latent state (a multigrid correction): "
     "no arrays over the edges, much less memory on fine grids.",
   )
   mesh2grid_edge_normalization_factor: Annotated[float, Field(gt=0)] | None = None
@@ -66,6 +67,4 @@ class LeviathanConfig(BaseModel):
   def check_cycle(self) -> "LeviathanConfig":
     if len(self.cycle_steps) % 2 == 0 or not any(self.cycle_steps):
       raise ValueError(f"gnn_msg_steps must have 2 n - 1 numbers for n meshes, not all 0, not {self.gnn_msg_steps}")
-    if len(self.cycle_steps) > 1 and self.decoder != "interpolation":
-      raise ValueError('A hierarchy of meshes needs decoder = "interpolation"')
     return self
