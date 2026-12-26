@@ -54,7 +54,7 @@ resolve eddies, so what smoothing costs needs 0.25°.
 
 ## Left to the user
 
-- **Memory:** it grows little with the steps (at 1°, 1 GiB on the device from 1 to 4), but the windows in host memory grow from 2
-  days to 5. If a phase runs out of memory, the checkpoint before it is kept: continue with `policy.offload_step_inputs=true`.
+- **Memory:** plan for the last phase. From 1 step to 4 it grows by 1 GiB on the device at 1°, but by 9–12 GiB at 0.25° (50 km × 16;
+  63 to 74 GiB with the settings of `production_run.toml`). The windows in host memory grow from 2 days to 5. If a phase runs out of memory, the checkpoint before it is kept: continue with `policy.offload_step_inputs=true`.
 - **Time limits:** at the limit a run saves and exits with status 75, to be continued with `--continue`. The launchers do not
   queue it again by themselves.
