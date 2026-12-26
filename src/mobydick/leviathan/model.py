@@ -464,9 +464,7 @@ class Leviathan(hk.Module, base.Predictor):
     graph = self._mesh_encoder_structures[level]
     (edges_key,) = graph.edges
     positions = model_utils.fixed_position_features(graph.nodes[coarse].features.astype(latent_nodes.dtype))
-    embedder = Embedder(
-      **self._embedder_kwargs, chunk_size=self._node_chunk_size, name=_mesh_name(level + 1, "node_embedder")
-    )
+    embedder = Embedder(**self._embedder_kwargs, name=_mesh_name(level + 1, "node_embedder"))
     states = {fine: latent_nodes, coarse: _add_batch_second_axis(embedder(positions), latent_nodes.shape[1])}
     name = f"mesh{level}_to_mesh{level + 1}"
     graph = graph._replace(
