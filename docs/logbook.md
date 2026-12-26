@@ -2686,3 +2686,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/interpolating-decoder`, maintainer's OK): float32 in both sums, 10 % faster in all with the interpolating
   decoder (2.57 s), no change with the GNN one. At 20 km × 8 with offloading alone it takes 6 GiB more; with edge chunks, 1 less.
 - Not measured: the effect on skill.
+
+## 2026-12-26: hierarchies with the GNN decoder
+
+- **Request** (maintainer): hierarchies with the GNN decoder too, as close as possible to MeshGraphNets, and an experiment comparing it
+  with the interpolation; go-ahead for two trainings, about 630 h.
+- **Experiment** (Leonardo, 1° data, 5,000 steps at batch 32, one seed, about 640 h; table in CLAUDE.md, "Decoders in longer runs at 1°"):
+  against the GNN, the interpolation lowers the validation loss by 0.7 % on one mesh (a tie) and by 3.1 % in the 120 / 300 km
+  hierarchy, `zos` by 15.7 %. The coarser mesh brings 4.0 % with the interpolation and 1.6 % with the GNN.
+- **Insight:** the 6 % of the 1,000-step runs was mostly faster learning at the start: 2 % at step 1,000 with batches of 32, under 1 % at the
+  end.
+- **Fix** (`feature/v-cycle`): a test compared predictions of a model with a latent size of 4, one of which moves by up to 7e-4 when the
+  parameters change by one bit; it failed on some CI runners. It now uses 16.

@@ -26,7 +26,8 @@ starting with the date it was finished, followed by what was done and, when know
     defaults): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
-  * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins, as at 1°,
+  * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins (at 1° they
+    tie on one mesh in the long run, and it wins by 3 % in a hierarchy),
     and remove the GNN decoder. If it loses, update the GNN decoder's edges in chunks of receivers.
   * Hierarchies as V-cycles against one mesh of the same cost, `zos` above all, in trainings of at least 5,000 steps (at
     1° the gain, 4 % with a 300 km level under 120 km × 8, shows only after 2,000): the icosahedral multi-mesh improved

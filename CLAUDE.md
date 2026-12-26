@@ -761,8 +761,9 @@ value per seed; seeds differ by at most 0.6 %, except with the MLP):
 | 120 / 300 km [4, 8, 4], coarse coastline at 300 km | interpolation | 0.0745, 0.0741 | 0.60 |
 | 120 / 300 km [4, 8, 4], 20 km coastline | interpolation | 0.0741 | 0.88 |
 
-- **The interpolating decoder is 6 % better** than the GNN one, on every target, at the same cost. `gnn` stays the
-  default until it is compared at 0.25°, where its memory matters too (last table).
+- **The interpolating decoder is 6 % better** than the GNN one after these 1,000 steps, on every target, at the same cost, but
+  only 0.7 % after 5,000 at batch 32 ("Decoders in longer runs" below). `gnn` stays the default until it is compared at
+  0.25°, where its memory matters too (last table).
 - **Meshes finer than the data do worse at 1°:** the best is about 120 km, against points 111 km apart. Only 30 % of the
   area of the 50 km mesh gets grid points directly, 88 % at 120 km. It says nothing against 50 km at 0.25° (28 km).
 - **Reach pays only in longer trainings.** At 1,000 steps neither a 300 km level nor 16 steps instead of 8 help; at
@@ -786,6 +787,26 @@ persistence after one day, mean over the levels, 128 dates from Jul 2019 to Dec 
   steps): likely, not certain. The three validation losses were within 1.2 % at 1,000 steps and 0.4 % at 2,000; they
   part after that.
 - Not compared at equal cost: 120 km x 8 could train for 70-85 % more steps in the same time.
+
+**Decoders in longer runs at 1°** (26 Dec 2026): the runs above against the same with `decoder = "gnn"` (in the hierarchy a message
+passing step to the finer mesh too, as MultiScale MeshGraphNets), same code but for that step (sums in bfloat16 where
+those had them), settings and seed.
+
+| Validation loss | One mesh, 120 km x 8: GNN | interpolation | Hierarchy, 120 / 300 km [4, 8, 4]: GNN | interpolation |
+|---|---|---|---|---|
+| all | 0.04799 | 0.04765 (-0.7 %) | 0.04720 | 0.04574 (-3.1 %) |
+| `zos` | 0.3039 | 0.2953 (-2.8 %) | 0.2917 | 0.2458 (-15.7 %) |
+| `so` | 0.01478 | 0.01467 (-0.8 %) | 0.01463 | 0.01447 (-1.1 %) |
+| `thetao` | 0.01110 | 0.01102 (-0.7 %) | 0.01099 | 0.01085 (-1.3 %) |
+| `uo` | 0.00837 | 0.00834 (-0.3 %) | 0.00823 | 0.00806 (-2.0 %) |
+| `vo` | 0.00755 | 0.00759 (+0.5 %) | 0.00741 | 0.00735 (-0.8 %) |
+| s per step | 0.53 | 0.52 | 0.93 | 0.89 |
+
+- **On one mesh the decoders tie** in the long run: the case for the interpolation there is its memory.
+- **In the hierarchy the interpolation is better**, mostly on `zos`: the 300 km mesh lowers the validation loss by 4.0 % with it
+  (`zos` 16.8 %) and by 1.6 % with the GNN (`zos` 4.0 %). The gap on `zos` opens after 1,500 steps and holds to the end.
+- One seed. `decoder` sets both steps back (mesh to mesh, mesh to grid), so the runs do not tell which one matters; nor do they
+  test the paper's own edges (each coarse node to the 3 corners of the fine triangle around it).
 
 **Activations** (25 Dec 2026; 120 km x 8, interpolating decoder, 1,000 steps at batch 8, seeds 1 and 2; hidden layers
 with a product of two linear maps A and B, 296 wide to have the parameters of 512 with swish; memory
