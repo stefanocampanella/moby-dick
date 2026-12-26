@@ -127,8 +127,8 @@ skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progre
 asinh = []
 
 [policy]
-# Keep the inputs of the message passing steps, encoder and decoder included, in host memory (less device memory, slower
-# steps).
+# Keep the inputs of the message passing steps, encoder and GNN decoder included, in host memory (less device memory,
+# slower steps).
 offload_step_inputs = false
 # Remat options of the blocks: prevent_cse (without it XLA keeps much of what remat should discard outside the scan) and
 # scan over message passing.
