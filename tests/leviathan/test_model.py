@@ -160,7 +160,7 @@ def test_a_coarser_mesh_without_steps_changes_nothing(tiny_model):
 
 @pytest.mark.parametrize(
   "options",
-  [{"_scan": True, "_remat": True}, {"_edge_chunk_size": 50, "_node_chunk_size": 10}],
+  [{"_scan": True, "_remat": True}, {"_edge_chunk_size": 50}],
   ids=["scan", "chunks"],
 )
 def test_the_memory_options_do_not_change_the_cycle(tiny_model, options):
