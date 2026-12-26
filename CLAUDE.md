@@ -700,6 +700,9 @@ loss are summed in float32, the GNN decoder's three messages per point in bfloat
 computed in bfloat16 and then cast to float32. Reductions requested in bfloat16 (the gradients of biases and LayerNorms) are
 float32 in the compiled program; only scatter-adds really add in bfloat16. Against float32, the gradient of trained 1° models (one
 training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with the positions fixed, by 3.8 % and 5.8 %.
+Neither shows in the skill at 1° (120 km × 8, interpolating decoder, 1,000 steps, two seeds; validation loss): 0.0738, 0.0737 before the fix,
+0.0737, 0.0739 with it, 0.0737, 0.0737 with it and `compress_step_inputs`; RMSE over persistence within 0.6 % for every variable, as
+between seeds. Not tested at 0.25°, where most neighbouring points shared a position.
 
 **Memory controls** (`[policy]`):
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
@@ -888,7 +891,7 @@ only, too large to run.
 - Use it with `prevent_cse`: without its barrier XLA recomputes the encoder and decoder early and holds their activations (7–8 GiB more).
 - 20 km x 8 (a prototype without that barrier; interpolation, offloading and edge chunks): 51.1 GiB, host 29.1, 8.27 s against 43.6 GiB, host 60.3, 12.2 s without.
 - It changes the gradient of trained 1° models by 1.0–1.2 % (bfloat16 itself: see "Data types"). Tried and dropped: 8-bit floats, same memory
-  and 2.2–2.7 %; 4-bit integers, 27.7 GiB and 18–20 %. The effect on skill is being measured.
+  and 2.2–2.7 %; 4-bit integers, 27.7 GiB and 18–20 %. No effect on the skill at 1° ("Data types").
 - Matrix products in 8 bits need a GPU of the Hopper generation or later, and would save little: these states are over half of the memory.
 
 **20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
