@@ -2584,6 +2584,12 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/v-cycle`): Leviathan runs on hierarchies, as a multigrid V-cycle: `model.gnn_msg_steps = [4, 8, 4]` gives
   the steps on each mesh on the way down and up; learned encoders between meshes, the interpolated change on the way up.
   With one mesh the parameters and predictions are bit for bit those of before.
+- **Change** (`feature/v-cycle`, 26 Dec 2026, maintainer's request): hierarchies also run with `decoder = "gnn"`, to compare the
+  interpolation with learned transfers. The step back to the finer mesh is that of MultiScale MeshGraphNets (eq. 4: edge MLP, sum, node
+  MLP, residual; only the finer nodes change), on the edges of the interpolation: from the 3 vertices of the closest coarse
+  face to every finer node. The paper's text instead links each coarse node to the 3 corners of the fine triangle around it, which
+  leaves out most finer nodes; it does not compare its transfers with an interpolation. Differences kept from the paper: edges
+  within a radius on the way down, positions instead of node types on the coarse nodes, swish.
 
 ## 2026-12-25: `prevent_cse` (revision of the offloading PR)
 
