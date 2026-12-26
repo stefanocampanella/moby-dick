@@ -23,7 +23,7 @@ starting with the date it was finished, followed by what was done and, when know
 * GPU memory and decoder at 0.25°, on JUPITER (code and 1° numbers: #47–#54, CLAUDE.md, "Measurements of the memory
   controls"). **HIGH PRIORITY**
   * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack; about 65 GiB expected with the
-    defaults): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
+    defaults on one autoregressive step, 76 on 4): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
   * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins (at 1° they

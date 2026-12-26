@@ -2698,3 +2698,5 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   end.
 - **Fix** (`feature/v-cycle`): a test compared predictions of a model with a latent size of 4, one of which moves by up to 7e-4 when the
   parameters change by one bit; it failed on some CI runners. It now uses 16.
+- **Experiment** (review of #57; Leonardo, one A100, 0.25°, 50 km × 16): 4 autoregressive steps take 9–12 GiB more than one, not 1 as at 1°: 73.8 GiB
+  against 62.9 with the defaults. The curriculum of `production_run.toml` should fit on 96 GB; table in CLAUDE.md, "0.25° on one A100".
