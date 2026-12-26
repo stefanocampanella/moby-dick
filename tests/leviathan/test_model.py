@@ -191,13 +191,9 @@ def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
 FLOAT32_RTOL, FLOAT32_ATOL = 1e-4, 1e-5
 
 
-@pytest.mark.parametrize(
-  "options",
-  [{"_remat": True}, {"_edge_chunk_size": 50}, {"_node_chunk_size": 10}],
-  ids=["remat", "edge_chunks", "node_chunks"],
-)
+@pytest.mark.parametrize("options", [{"_remat": True}, {"_edge_chunk_size": 50}], ids=["remat", "edge_chunks"])
 def test_scan_and_unrolled_processor_are_interchangeable(tiny_model, options):
-  """The scanned and unrolled processors (and with rematerialization or chunks) have the same parameters and give
+  """The scanned and unrolled processors (and with rematerialization or edge chunks) have the same parameters and give
   the same predictions with them, so checkpoints work with either."""
   inputs, targets, forcings = tiny_model.batch
   unrolled = hk.transform(lambda i, t, f: tiny_model.leviathan(scan=False)(i, t, f))

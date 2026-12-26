@@ -131,8 +131,6 @@ prevent_cse = true
 scan = true
 # Embed and update edge sets with more edges in chunks of this many edges (0: off).
 edge_chunk_size = 0
-# The same for the nodes, once their messages are aggregated (0: off).
-node_chunk_size = 0
 # Run the model in bfloat16 (false: float32, twice the memory).
 bfloat16 = true
 

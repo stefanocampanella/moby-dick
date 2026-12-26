@@ -77,7 +77,6 @@ def GraphNetwork(  # pylint: disable=invalid-name
   aggregate_nodes_for_globals_fn: jraph.AggregateNodesToGlobalsFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   aggregate_edges_for_globals_fn: jraph.AggregateEdgesToGlobalsFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   edge_chunk_size: int = 0,
-  node_chunk_size: int = 0,
 ):
   """Returns a method that applies a configured GraphNetwork.
 
@@ -110,7 +109,6 @@ def GraphNetwork(  # pylint: disable=invalid-name
     edge_chunk_size: if positive, edge sets with more edges are updated in chunks of this many edges, one after the
       other and each rematerialized, so that only one chunk of gathered features and edge function intermediates is
       alive at a time.
-    node_chunk_size: the same for the updates of the nodes, once their messages are aggregated.
 
   Returns:
     A method that applies the configured GraphNetwork.
@@ -143,9 +141,7 @@ def GraphNetwork(  # pylint: disable=invalid-name
     # Node update.
     updated_nodes = dict(updated_graph.nodes)
     for node_set_key, node_fn in update_node_fn.items():
-      updated_nodes[node_set_key] = _node_update(
-        updated_graph, node_fn, node_set_key, aggregate_edges_for_nodes_fn, node_chunk_size
-      )
+      updated_nodes[node_set_key] = _node_update(updated_graph, node_fn, node_set_key, aggregate_edges_for_nodes_fn)
     updated_graph = updated_graph._replace(nodes=updated_nodes)
 
     # Global update.
@@ -188,7 +184,7 @@ def _edge_update(graph, edge_fn, edge_set_key, chunk_size=0):
   return edge_set._replace(features=new_features)
 
 
-def _node_update(graph, node_fn, node_set_key, aggregation_fn, chunk_size=0):
+def _node_update(graph, node_fn, node_set_key, aggregation_fn):
   """Updates an edge set of a given key."""
   node_set = graph.nodes[node_set_key]
   sum_n_node = node_set.n_node[0]
@@ -220,9 +216,7 @@ def _node_update(graph, node_fn, node_set_key, aggregation_fn, chunk_size=0):
     lambda g: jnp.repeat(g, n_node, axis=0, total_repeat_length=sum_n_node),
     graph.context.features,
   )
-  new_features = map_in_chunks(
-    node_fn, chunk_size, node_set.features, sent_features, received_features, global_features
-  )
+  new_features = node_fn(node_set.features, sent_features, received_features, global_features)
   return node_set._replace(features=new_features)
 
 
@@ -269,7 +263,6 @@ def InteractionNetwork(  # pylint: disable=invalid-name
   aggregate_edges_for_nodes_fn: jraph.AggregateEdgesToNodesFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   include_sent_messages_in_node_update: bool = False,
   edge_chunk_size: int = 0,
-  node_chunk_size: int = 0,
 ):
   """Returns a method that applies a configured InteractionNetwork.
 
@@ -292,7 +285,6 @@ def InteractionNetwork(  # pylint: disable=invalid-name
     include_sent_messages_in_node_update: pass edge features for which a node is
       a sender to the node update function.
     edge_chunk_size: see `GraphNetwork`.
-    node_chunk_size: see `GraphNetwork`.
   """
   # An InteractionNetwork is a GraphNetwork without globals features,
   # so we implement the InteractionNetwork as a configured GraphNetwork.
@@ -312,7 +304,6 @@ def InteractionNetwork(  # pylint: disable=invalid-name
     update_node_fn=wrapped_update_node_fn,
     aggregate_edges_for_nodes_fn=aggregate_edges_for_nodes_fn,
     edge_chunk_size=edge_chunk_size,
-    node_chunk_size=node_chunk_size,
   )
 
 
