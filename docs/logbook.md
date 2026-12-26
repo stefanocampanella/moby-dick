@@ -2668,3 +2668,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight:** the ratio of edges to nodes is the same on a finer mesh, so the edges stay the larger part. At 20 km offloading is
   needed and host memory becomes the next limit.
 - **Decision** (maintainer): `policy.node_chunk_size` is removed and its PR (#50) closed; #51 is based on #49.
+
+## 2026-12-26: sparse matrices for the interpolation, sums in float32
+
+- **Request** (maintainer): test the interpolating decoder written with `jax.experimental.sparse`.
+- **Experiment** (Leonardo, one A100, 0.25°, 50 km × 16; numbers in CLAUDE.md, "0.25° on one A100"): the sparse versions take 11–31 ms
+  for the interpolation and its gradient against 258 ms for the three gathers; but so do the gathers (19 ms) once their gradient is
+  summed in float32. In a full step all are equal: 2.61–2.65 s, against 2.85 s before.
+- **Insight:** the slow part was the sum of bfloat16 values, not the format. It is also inexact: 1,000 ones add up to 256. The processor
+  summed its messages the same way, as in GraphCast.
+- **Change** (`feature/interpolating-decoder`, maintainer's OK): float32 in both sums, 10 % faster in all with the interpolating
+  decoder (2.57 s), no change with the GNN one. At 20 km × 8 with offloading alone it takes 6 GiB more; with edge chunks, 1 less.
+- Not measured: the effect on skill.

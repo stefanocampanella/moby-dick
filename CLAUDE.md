@@ -800,35 +800,43 @@ and seconds per step; about 2 GiB below what a training logs): what JUPITER shou
 with XLA's limit raised to 95 % of 96 GB (`--xla_gpu_memory_limit_slop_factor=142`); cases without a time are plans
 only, too large to run.
 
-| Decoder | Settings | `prevent_cse = false` | `prevent_cse = true` (default) |
-|---|---|---|---|
-| GNN | none | 81.7 GiB | 62.6 GiB |
-| GNN | edge chunks | 56.4 GiB, 3.66 s | 51.2 GiB, 3.73 s |
-| GNN | offloading | 50.6 GiB, host 24.4, 4.88 s | 25.9 GiB, host 29.2, 5.34 s |
-| GNN | offloading, edge chunks | 30.0 GiB, 5.64 s | 22.1 GiB, 6.10 s |
-| interpolation | none | 59.5 GiB | 44.2 GiB, 2.74 s |
-| interpolation | edge chunks | 49.3 GiB, 3.45 s | 44.7 GiB, 3.53 s |
-| interpolation | offloading | 36.6 GiB, host 24.4, 4.77 s | 18.1 GiB, host 26.3, 4.96 s |
-| interpolation | offloading, edge chunks | 25.6 GiB, 5.45 s | 17.8 GiB, 5.61 s |
+| Decoder | Settings | `prevent_cse = false` | `prevent_cse = true` | and sums in float32 (now) |
+|---|---|---|---|---|
+| GNN | none | 81.7 GiB | 62.6 GiB | 62.9 GiB |
+| GNN | edge chunks | 56.4 GiB, 3.66 s | 51.2 GiB, 3.73 s | 51.4 GiB, 3.72 s |
+| GNN | offloading | 50.6 GiB, host 24.4, 4.88 s | 25.9 GiB, host 29.2, 5.34 s | 25.9 GiB, 5.31 s |
+| GNN | offloading, edge chunks | 30.0 GiB, 5.64 s | 22.1 GiB, 6.10 s | 22.1 GiB, 6.09 s |
+| interpolation | none | 59.5 GiB | 44.2 GiB, 2.74 s | 44.0 GiB, 2.57 s |
+| interpolation | edge chunks | 49.3 GiB, 3.45 s | 44.7 GiB, 3.53 s | 44.7 GiB, 3.29 s |
+| interpolation | offloading | 36.6 GiB, host 24.4, 4.77 s | 18.1 GiB, host 26.3, 4.96 s | 18.1 GiB, 4.74 s |
+| interpolation | offloading, edge chunks | 25.6 GiB, 5.45 s | 17.8 GiB, 5.61 s | 17.9 GiB, 5.40 s |
 
 - **`production_run.toml` should fit on a GH200 of 96 GB:** about 65 GiB in a training, against a limit of about 85. On
   64 GB the GNN decoder needs edge chunks (51.2 GiB, 3.73 s) or, for more room, offloading (25.9 GiB, 5.34 s); the
   interpolating one needs neither.
-- The interpolating decoder saves 18 GiB without other settings and 8 with offloading.
+- The interpolating decoder saves 19 GiB without other settings and 8 with offloading.
+- **Sums in float32** (26 Dec 2026, #52; the gradient of the interpolation and the messages of the processor) take 5–10 % off
+  a step with the interpolating decoder and change nothing with the GNN one. The backward pass of the interpolation alone
+  takes 19 ms instead of 258 at 50 km, as a sum of bfloat16 values is slow on an A100 (to check on GH200). The node features
+  gathered on the edges still have their gradients summed in bfloat16: float32 there takes 2 % more off, for 2.2 GiB.
+- **Sparse matrices were tried for the interpolation** (`jax.experimental.sparse`, BCOO and BCSR, with and without cuSPARSE):
+  a full step is as fast as with the three gathers summed in float32 (2.61–2.65 s against 2.62, 43.5 GiB each). The fastest,
+  CSR with the transposed matrix stored too, takes 11 ms instead of 19 alone, which a step does not show. Not used: JAX
+  does not recommend the module where performance matters, and cuSPARSE needs an internal flag, off because of a bug.
 - Offloading includes the inputs of the encoder and decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
   the setting.
 
 **20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
 step): 8 steps on the 20 km level of `hierarchy_20km_coast_20km` (1.09 M vertices, 6.47 M edges) as the only mesh, or the
-whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4].
+whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were planned before the sums in float32.
 
 | Settings | 20 km x 8, GNN | 20 km x 8, interpolation | Hierarchy, interpolation |
 |---|---|---|---|
 | none | | 120.1 GiB | 136.1 GiB |
 | edge chunks | | 108.1 GiB | 127.3 GiB |
-| offloading | | 50.0 GiB, host 60.3, 11.4 s | 63.6 GiB, host 73.6 |
-| offloading, edge chunks | 45.3 GiB, host 64.0, 12.8 s | 44.4 GiB, host 60.3, 12.0 s | 51.3 GiB, host 73.6, 14.8 s |
+| offloading | | 56.2 GiB (50.0 before), host 60.3, 11.4 s | 63.6 GiB, host 73.6 (before) |
+| offloading, edge chunks | 45.3 GiB, host 64.0, 12.9 s | 43.6 GiB, host 60.3, 12.2 s | 51.0 GiB, host 73.6, 14.7 s |
 
 - **Offloading is needed**, on a GH200 too; with edge chunks both fit in the 64 GB of an A100, with XLA's pool of host memory
   raised (64 GiB by default; `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB=100` here).
