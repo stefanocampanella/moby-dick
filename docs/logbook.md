@@ -2716,8 +2716,10 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 
 - **Request** (maintainer): memory optimizations from lower precision; go-ahead for the option and six trainings of 1,000 steps at 1° (about 110 h).
 - **Experiment** (prototype, Leonardo, one A100, 0.25°, 50 km × 16): the inputs of the message passing steps are 24 of the 44 GiB of a step with the
-  interpolating decoder. In 8 bits the step takes 32.1 GiB for 2 % more time; with the GNN decoder 41.1 instead of 62.9. Table in CLAUDE.md, "Step
+  interpolating decoder. In 8 bits the step takes 32.1 GiB for 2 % more time (31.4 with the final code); with the GNN decoder 41.1 (38.9) instead of 62.9. Table in CLAUDE.md, "Step
   inputs in 8 bits".
 - **Change** (`feature/compressed-step-inputs`): `policy.compress_step_inputs`, off by default. The copy has the name that the remat policies already
   use, so `offload_step_inputs` sends it to the host.
+- **Fix** (review of #59, and the same measurement with its code): the steps outside the scan need the barrier of `prevent_cse`, or XLA recomputes them early
+  and holds their activations: 38.3 GiB instead of 31.4, and on CPU three times the memory with the option off if the processor is unrolled.
 - **Running:** 120 km × 8, two seeds each of the code before the position fix, with it, and with it and 8 bits.

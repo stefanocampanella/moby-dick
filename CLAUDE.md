@@ -878,14 +878,15 @@ only, too large to run.
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
   the setting.
 
-**Step inputs in 8 bits** (`compress_step_inputs`, 26 Dec 2026; a prototype storing the same copies, 50 km x 16, as the table above):
+**Step inputs in 8 bits** (`compress_step_inputs`, 26 Dec 2026; 50 km x 16, as the table above):
 
 | Decoder | off | on | on, offloaded | off, offloaded |
 |---|---|---|---|---|
-| interpolation | 44.0 GiB, 2.57 s | 32.1 GiB, 2.61 s | 20.9 GiB, host 12.3, 3.60 s | 18.1 GiB, host 26.3, 4.74 s |
-| GNN | 62.9 GiB | 41.1 GiB, 3.01 s | 28.8 GiB, host 12.3, 3.98 s | 25.9 GiB, host 29.2, 5.30 s |
+| interpolation | 44.0 GiB, 2.57 s | 31.4 GiB, 2.60 s | 18.1 GiB, host 13.2, 3.69 s | 18.1 GiB, host 26.3, 4.74 s |
+| GNN | 62.9 GiB | 38.9 GiB, 3.00 s | 25.9 GiB, host 14.6, 4.21 s | 25.9 GiB, host 29.2, 5.30 s |
 
-- 20 km x 8 (interpolation, offloading and edge chunks): 51.1 GiB, host 29.1, 8.27 s against 43.6 GiB, host 60.3, 12.2 s without.
+- Use it with `prevent_cse`: without its barrier XLA recomputes the encoder and decoder early and holds their activations (7–8 GiB more).
+- 20 km x 8 (a prototype without that barrier; interpolation, offloading and edge chunks): 51.1 GiB, host 29.1, 8.27 s against 43.6 GiB, host 60.3, 12.2 s without.
 - It changes the gradient of trained 1° models by 1.0–1.2 % (bfloat16 itself: see "Data types"). Tried and dropped: 8-bit floats, same memory
   and 2.2–2.7 %; 4-bit integers, 27.7 GiB and 18–20 %. The effect on skill is being measured.
 - Matrix products in 8 bits need a GPU of the Hopper generation or later, and would save little: these states are over half of the memory.

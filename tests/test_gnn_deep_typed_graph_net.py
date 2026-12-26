@@ -217,7 +217,7 @@ def test_compression_changes_only_the_gradients_and_only_slightly(options):
 @pytest.mark.parametrize("scan", [False, True])
 def test_prevent_cse_applies_to_compressed_steps(scan):
   """Outside a loop, prevent_cse ties the recomputation of a compressed step to its cotangents, as that of the others:
-  without the barrier XLA ran it early and held the activations, 5 GiB in a large model. A scan does not need it."""
+  without the barrier XLA ran it early and held the activations, 7 GiB in a large model. A scan does not need it."""
   _, params = _run(num_message_passing_steps=3)
   options = {"scan": scan, "compress_step_inputs": True, "policy": get_policy(PolicyConfig(compress_step_inputs=True))}
 
