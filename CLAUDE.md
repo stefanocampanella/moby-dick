@@ -824,7 +824,10 @@ only, too large to run.
   a full step is as fast as with the three gathers summed in float32 (2.61–2.65 s against 2.62, 43.5 GiB each). The fastest,
   CSR with the transposed matrix stored too, takes 11 ms instead of 19 alone, which a step does not show. Not used: JAX
   does not recommend the module where performance matters, and cuSPARSE needs an internal flag, off because of a bug.
-- Offloading includes the inputs of the encoder and decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
+- The inputs of the interpolating decoder, and of the interpolations of a hierarchy, stay on the device: offloading them (26
+  Dec 2026) changes the device memory by 0.3 GiB at most, for 1–4 % more time and 1–3 GiB more on the host, but for 20 km x 8
+  without edge chunks (56.2 → 50.0 GiB; edge chunks alone do better, 43.6).
+- Offloading includes the inputs of the encoder and of the GNN decoder. Those of the processor alone: 27.8 GiB and 4.96 s (GNN),
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
   the setting.
 
