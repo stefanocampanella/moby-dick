@@ -6,8 +6,8 @@
 # to the data directory (moby-dick --data-dir), as in the training and mesh configs.
 # The graph store of the model (moby-dick make-ocean-mesh): grid, meshes and graphs.
 graph = "geometry/uniform_50km.zarr"
-# Message passing steps on each mesh, finest first: one mesh, or a hierarchy (a V-cycle with these steps on each mesh
-# on the way down; each decoder adds the coarser mesh's result to the finer mesh's state on the way up).
+# Message passing steps (the model's gnn_msg_steps): one number for one mesh; for a hierarchy, those along the V-cycle, on
+# each mesh from the finest to the coarsest and back, e.g. [4, 8, 4] for two meshes.
 message_passing_steps = [16]
 # Shortest paths in each processor's largest connected component from this many sampled nodes (0: all nodes, exact
 # but only feasible for small graphs: one breadth-first search per node).

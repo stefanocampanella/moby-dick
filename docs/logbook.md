@@ -2590,6 +2590,12 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   face to every finer node. The paper's text instead links each coarse node to the 3 corners of the fine triangle around it, which
   leaves out most finer nodes; it does not compare its transfers with an interpolation. Differences kept from the paper: edges
   within a radius on the way down, positions instead of node types on the coarse nodes, swish.
+- **Change** (`feature/graph-statistics-v-cycle`): `message_passing_steps` of graph-statistics are the model's steps along the
+  V-cycle; a coarser mesh without steps hands nothing back, as in the model. The reach is checked against the derivatives of
+  a Leviathan model with two meshes.
+- **Insight** (reviews of the stack): chunks that did not divide the rows took more memory than none, as every argument was
+  padded in a copy (now the last chunk overlaps the one before). The statistics overstated the reach where a mesh without
+  steps lies between others, and on edges with an interpolation weight of 0.
 
 ## 2026-12-25: `prevent_cse` (revision of the offloading PR)
 
