@@ -152,3 +152,17 @@ def test_invalid_variables_are_rejected(change, message):
   transformed = hk.transform(lambda i, t, f: autoregressive.Predictor(_OneStep())(i, t, f))
   with pytest.raises(ValueError, match=message):
     transformed.init(jax.random.key(0), inputs, targets, forcings)
+
+
+def test_loss_per_step():
+  """The losses of a rollout are given step by step, each of its own prediction and target, whatever the number of steps
+  (also one, where `loss` calls the wrapped predictor directly)."""
+  for steps in (1, STEPS):
+    inputs, targets, forcings = _data(steps=steps)
+    transformed = hk.transform(lambda i, t, f: autoregressive.Predictor(_OneStep()).loss_per_step(i, t, f))
+    params = transformed.init(jax.random.key(0), inputs, targets, forcings)
+    loss, diagnostics = transformed.apply(params, None, inputs, targets, forcings)
+    expected = ((_expected(inputs, forcings) - targets["x"].values) ** 2).mean(axis=-1)
+    assert loss.dims == diagnostics["x"].dims == ("batch", "time")
+    np.testing.assert_allclose(loss.data, expected, rtol=1e-5)
+    np.testing.assert_allclose(diagnostics["x"].data, expected, rtol=1e-5)

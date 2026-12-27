@@ -55,6 +55,20 @@ def test_save_interval_must_be_a_multiple_of_the_validation_interval():
   TrainingConfig.model_validate(configs)
 
 
+def test_ranking_by_rollouts_needs_them_at_every_save():
+  """With best_metric = "rollout_loss" every regular checkpoint needs the loss of the rollouts: without them, or saved at
+  other steps, the final model would be chosen among the few that have it, or none."""
+  configs = read_configs(PRODUCTION_CONFIG)
+  configs["checkpoints"]["best_metric"] = "rollout_loss"
+  TrainingConfig.model_validate(configs)
+  configs["validation"]["rollout"]["interval_steps"] = 1000
+  with pytest.raises(ValueError, match=r"multiple of validation\.rollout"):
+    TrainingConfig.model_validate(configs)
+  del configs["validation"]["rollout"]
+  with pytest.raises(ValueError, match="needs a"):
+    TrainingConfig.model_validate(configs)
+
+
 def test_unknown_checkpoint_settings_are_rejected():
   """Orbax's own retention keys (max_to_keep) are not settings of ours: retention is keep_latest and keep_best."""
   with pytest.raises(ValueError, match="max_to_keep"):

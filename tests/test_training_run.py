@@ -26,18 +26,27 @@ import subprocess
 import sys
 from typing import Any
 
+import haiku as hk
+import jax
 import numpy as np
 import pytest
 import xarray as xr
 from click.testing import CliRunner
 
 from mobydick.cli import cli
+from mobydick.config import read_configs
+from mobydick.data import pipeline
 from mobydick.data.commands import compute_scales, make_training_store
 from mobydick.data.source import open_store
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.graph_store import read_graph_store, write_graph_store
+from mobydick.predictors import autoregressive
+from mobydick.training.config import TrainingConfig
+from mobydick.training.inputs import read_inputs
+from mobydick.training.predictor import get_predictor
 from mobydick.training.saved_model import load_model
+from mobydick.xarray_utils import xarray_jax
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
 PRODUCTION_CONFIG = REPOSITORY / "configs" / "training" / "production_run.toml"
@@ -103,8 +112,11 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
     (r"^warmup_steps = [\d_]+", "warmup_steps = 1"),
     (r"^decay_steps = [\d_]+", "decay_steps = 10"),
     (r"^save_interval_steps = [\d_]+", "save_interval_steps = 2"),
-    (r"^interval_steps = [\d_]+", "interval_steps = 2"),
-    (r"^num_samples = [\d_]+", "num_samples = 4"),
+    (r"(?<=^\[validation\]\n)interval_steps = \d+\nnum_samples = \d+", "interval_steps = 2\nnum_samples = 4"),
+    (
+      r"(?<=^\[validation.rollout\]\n)steps = \d+\ninterval_steps = \d+\nnum_samples = \d+",
+      "steps = 2\ninterval_steps = 2\nnum_samples = 4",
+    ),
   ):
     text = _set(text, pattern, replacement)
   configs = {}
@@ -159,6 +171,8 @@ def test_train_and_continue(setup):
   assert len(re.findall(r"Step \d+ timings", log)) == TRAINING_STEPS // 2
   losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", log)]
   assert len(losses) == 1 and np.isfinite(losses).all()
+  rollouts = re.findall(r"rollouts: loss ([\d.]+), first step ([\d.]+), last step ([\d.]+)", log)
+  assert len(rollouts) == 1 and np.isfinite([float(loss) for loss in rollouts[0]]).all()
   assert setup["model"].exists()
   assert any(setup["tensorboard"].rglob("events.out.tfevents.*"))
 
@@ -216,6 +230,66 @@ def test_evaluate(setup, tmp_path):
   assert result.exit_code != 0 and "graph" in str(result.exception)
   result = CliRunner().invoke(cli, [*arguments, str(setup["model"]), "--overwrite"])
   assert result.exit_code != 0 and setup["model"].exists()
+
+
+def test_rollouts_chain_the_predictions(setup, monkeypatch):
+  """The losses of a rollout of the whole predictor (masks, residuals, normalization, bfloat16, Leviathan) equal those of
+  one-step forecasts, each started by hand from the prediction of the one before, with parameters made for one step."""
+  monkeypatch.setenv("MOBYDICK_DATA_DIR", str(setup["data"]))
+  configs = read_configs(setup["configs"][TRAINING_STEPS], schema=TrainingConfig)
+  graphs, dataset, task, scales, loss_masks, sea_area, sea_masks = read_inputs(configs)
+  sections = {
+    "task": configs.task,
+    "store": configs.dataset,
+    "grain_dataset": configs.grain_dataset.model_copy(update={"local_batch_size": 2}),
+    "dataset": dataset,
+  }
+
+  def predictor():
+    return get_predictor(
+      configs, task, graphs, scales.mean, scales.std, loss_masks, scales.diff_std, sea_area, sea_masks
+    )
+
+  one_step = hk.without_apply_rng(hk.transform(lambda *data: predictor().loss_and_predictions(*data)))
+  rollout = hk.without_apply_rng(hk.transform(lambda *data: autoregressive.Predictor(predictor()).loss_per_step(*data)))
+  params = one_step.init(jax.random.key(0), *xarray_jax.device_put(pipeline.get_init_sample(**sections)))
+  inputs, targets, forcings = xarray_jax.device_put(
+    pipeline.get_validation_dataset(**sections, num_samples=2, steps=3)[0]
+  )
+  loss, diagnostics = jax.jit(rollout.apply)(params, inputs, targets, forcings)
+  assert loss.sizes == {"batch": 2, "time": 3}
+
+  state, day = inputs, [0]
+  apply = jax.jit(one_step.apply)
+  for step in range(3):
+    target, forcing = (
+      values.isel(time=[step]).assign_coords(time=targets["time"].values[:1]) for values in (targets, forcings)
+    )
+    (expected, terms), prediction = apply(params, state, target, forcing)
+    np.testing.assert_allclose(loss.isel(time=step).data, expected.data, rtol=1e-2)
+    np.testing.assert_allclose(diagnostics["zos"].isel(time=step).data, terms["zos"].data, rtol=1e-2)
+    following = {**prediction.data_vars, **forcing.data_vars}
+    state = state.assign(
+      {
+        name: following[name].isel(time=day).assign_coords(time=inputs["time"].values).transpose(*values.dims)
+        for name, values in state.items()
+        if "time" in values.dims
+      }
+    )
+
+
+def test_train_on_two_steps(setup, tmp_path):
+  """Training on two steps, each from the prediction of the one before, runs through the same loop with the parameters of
+  a one-step model, and the final model can be chosen by its rollouts."""
+  outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
+  options = ["--set", "autoregressive_steps=2", "--set", "checkpoints.best_metric=rollout_loss"]
+  run = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
+  assert run.returncode == 0, run.stderr[-5000:]
+  rollouts = [float(loss) for loss in re.findall(r"Step \d+ rollouts: loss ([\d.]+)", run.stderr)]
+  assert len(rollouts) == TRAINING_STEPS // 2 and np.isfinite(rollouts).all()
+  best = int(re.findall(r"final model from step (\d+)", run.stderr)[0])
+  assert best == 2 * int(np.argmin(rollouts)) + 1
+  assert load_model(outputs["model"]).params
 
 
 def test_train_on_raw_fields_in_float32(

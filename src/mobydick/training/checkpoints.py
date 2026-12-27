@@ -14,6 +14,7 @@
 # limitations under the License.
 import json
 import logging
+import math
 import pathlib
 import typing
 from collections.abc import Mapping
@@ -48,11 +49,9 @@ class OrbaxLogger(orbax.checkpoint.logging.AbstractLogger):
 
 
 # Checkpoint metric used to rank checkpoints (lower is better).
+# Metrics of a checkpoint (CheckpointConfig.best_metric).
 VALID_LOSS = "valid_loss"
-
-
-def _valid_loss(metrics: Mapping[str, float]) -> float:
-  return metrics[VALID_LOSS]
+ROLLOUT_LOSS = "rollout_loss"
 
 
 def get_checkpoint_manager(
@@ -60,12 +59,20 @@ def get_checkpoint_manager(
   checkpoints: CheckpointConfig,
   scored: bool,
 ) -> ocp.CheckpointManager:
-  """A manager that keeps the latest checkpoints, and if scored (by validation) also the best by validation loss.
+  """A manager that keeps the latest checkpoints, and if scored (by validation) also the best by
+  checkpoints.best_metric.
 
-  The training loop decides when to save (save_checkpoint saves unconditionally). Checkpoints without a validation
-  loss (preemption saves) are kept only while they are among the latest.
+  The training loop decides when to save (save_checkpoint saves unconditionally). Checkpoints without
+  metrics (preemption saves) are kept only while they are among the latest.
   """
   logger.info(f"Reading from and saving checkpoints to {ckpt_path}")
+
+  def best_metric(metrics: Mapping[str, float]) -> float:
+    # Last: checkpoints without this metric (saved with another best_metric, before --continue), and those whose rollouts
+    # diverged, as comparisons with NaN would leave the checkpoints unsorted.
+    value = metrics.get(checkpoints.best_metric, math.inf)
+    return math.inf if math.isnan(value) else value
+
   policies: list[ocp.checkpoint_managers.PreservationPolicy] = [
     ocp.checkpoint_managers.LatestN(n=checkpoints.keep_latest)
   ]
@@ -73,13 +80,13 @@ def get_checkpoint_manager(
     # BestN keeps the last n checkpoints in sorted order: sort in descending order to keep the lowest losses.
     policies.append(
       ocp.checkpoint_managers.BestN(
-        get_metric_fn=_valid_loss, reverse=True, n=checkpoints.keep_best, keep_checkpoints_without_metrics=False
+        get_metric_fn=best_metric, reverse=True, n=checkpoints.keep_best, keep_checkpoints_without_metrics=False
       )
     )
   ckpt_mngr_options = ocp.CheckpointManagerOptions(
     preservation_policy=ocp.checkpoint_managers.AnyPreservationPolicy(policies),
     # best_fn only ranks checkpoints for best_step(); retention is the preservation policy's.
-    best_fn=_valid_loss if scored else None,
+    best_fn=best_metric if scored else None,
     best_mode="min",
     enable_async_checkpointing=checkpoints.enable_async_checkpointing,
   )

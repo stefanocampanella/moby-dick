@@ -14,7 +14,7 @@
 # limitations under the License.
 """Validated training settings, independent of the training runtime."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
   BaseModel,
@@ -127,7 +127,29 @@ class CheckpointConfig(BaseModel):
     description="Also keep the checkpoints with the lowest validation loss (with [validation]); the best one becomes "
     "the final model. Without validation, the final model is the latest checkpoint.",
   )
+  best_metric: Literal["valid_loss", "rollout_loss"] = Field(
+    default="valid_loss",
+    description="What ranks the checkpoints: the validation loss of one step, or the mean loss of the rollouts of "
+    "[validation.rollout]. Training on several steps can lower the second and raise the first: with valid_loss, the "
+    "final model may then be one from before.",
+  )
   enable_async_checkpointing: bool = True
+
+
+class RolloutConfig(BaseModel):
+  """Forecasts of several steps during validation, each step from the prediction of the one before."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  steps: PositiveInt = Field(default=10, description="Steps of the model (grain_dataset.target_lead_times each)")
+  interval_steps: PositiveInt = Field(
+    default=500, description="Compute the rollouts every this many training steps, and after the last one."
+  )
+  num_samples: PositiveInt = Field(
+    default=32,
+    description="Rollouts, starting on days evenly spaced over the validation period; rounded up to a multiple of the "
+    "global batch size. A window holds steps + 1 days in host memory.",
+  )
 
 
 class ValidationConfig(BaseModel):
@@ -146,6 +168,7 @@ class ValidationConfig(BaseModel):
     default=1,
     description="Windows read ahead in each process, by as many threads; each holds one window in host memory.",
   )
+  rollout: RolloutConfig | None = Field(default=None, description="Also validate on rollouts of several steps")
 
 
 class TrainingConfig(BaseModel):
@@ -154,6 +177,11 @@ class TrainingConfig(BaseModel):
   description: str = ""
   license: str = ""
   training_steps: PositiveInt
+  autoregressive_steps: PositiveInt = Field(
+    default=1,
+    description="Steps the model predicts from its own predictions in each training step: the loss is their mean, and its "
+    "gradient goes through all of them. Time and data grow in proportion.",
+  )
   seed: NonNegativeInt
   graph: GraphStoreConfig
   mask: MaskConfig
@@ -182,4 +210,17 @@ class TrainingConfig(BaseModel):
         f"checkpoints.save_interval_steps ({self.checkpoints.save_interval_steps}) must be a multiple of "
         f"validation.interval_steps ({self.validation.interval_steps}): checkpoints are ranked by validation loss."
       )
+    return self
+
+  @model_validator(mode="after")
+  def check_best_metric(self) -> "TrainingConfig":
+    if self.checkpoints.best_metric == "rollout_loss":
+      rollout = None if self.validation is None else self.validation.rollout
+      if rollout is None:
+        raise ValueError("checkpoints.best_metric = 'rollout_loss' needs a [validation.rollout] table")
+      if self.checkpoints.save_interval_steps % rollout.interval_steps != 0:
+        raise ValueError(
+          f"checkpoints.save_interval_steps ({self.checkpoints.save_interval_steps}) must be a multiple of "
+          f"validation.rollout.interval_steps ({rollout.interval_steps}): checkpoints are ranked by the loss of the rollouts."
+        )
     return self

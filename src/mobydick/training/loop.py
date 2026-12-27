@@ -18,7 +18,9 @@ import os
 import pathlib
 import shutil
 import time
+from collections.abc import Callable
 from functools import partial
+from typing import Any
 
 import grain.python as grain
 import haiku as hk
@@ -32,6 +34,7 @@ from jax.sharding import PartitionSpec as P
 
 from mobydick.data import pipeline
 from mobydick.data.grain_runtime import GrainRuntimeConfig
+from mobydick.predictors import autoregressive
 from mobydick.training import checkpoints, memory
 from mobydick.training.config import TrainingConfig
 from mobydick.training.inputs import read_inputs
@@ -168,9 +171,7 @@ def run(
   graphs, dataset, task, scales, loss_masks, sea_area, sea_masks = read_inputs(configs)
   static_data = xarray_jax.wrap_data((*scales, loss_masks, sea_area, sea_masks), to_jax=True, np_contiguous=False)
 
-  @hk.transform
-  def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, ...]) -> JAXLossAndDiagnostics:
-    inputs, targets, forcings = data
+  def make_predictor(static_data: tuple[xr.Dataset, ...]) -> autoregressive.Predictor:
     mean, std, residual_scales, loss_masks, sea_area, sea_masks = static_data
     predictor = get_predictor(
       configs=configs,
@@ -183,29 +184,57 @@ def run(
       sea_area=sea_area,
       sea_masks=sea_masks,
     )
-    loss, diagnostics = predictor.loss(inputs=inputs, targets=targets, forcings=forcings)
+    # As many steps as the targets have. In the backward pass each step is computed again from its inputs, so the memory
+    # of the device hardly depends on their number.
+    return autoregressive.Predictor(predictor, gradient_checkpointing=True)
+
+  @hk.transform
+  def loss_fn(data: Datasets, static_data: tuple[xr.Dataset, ...]) -> JAXLossAndDiagnostics:
+    inputs, targets, forcings = data
+    loss, diagnostics = make_predictor(static_data).loss(inputs=inputs, targets=targets, forcings=forcings)
     assert loss.dims == ("batch",) and all(scalar.dims == ("batch",) for scalar in diagnostics.values())
     # Wait to reduce the batch dimension until shard_map is called.
     loss_array = xarray_jax.unwrap_data(loss, require_jax=True)
     assert isinstance(loss_array, jax.Array)
     return loss_array, xarray_jax.jax_vars(diagnostics)
 
+  @hk.transform
+  def rollout_fn(data: Datasets, static_data: tuple[xr.Dataset, ...]) -> JAXLossAndDiagnostics:
+    """The losses of each step of the rollouts, over (batch, step)."""
+    inputs, targets, forcings = data
+    loss, diagnostics = make_predictor(static_data).loss_per_step(inputs=inputs, targets=targets, forcings=forcings)
+    return xarray_jax.jax_data(loss), xarray_jax.jax_vars(diagnostics)
+
+  chosen_by_one_step = configs.validation is not None and configs.checkpoints.best_metric == checkpoints.VALID_LOSS
+  if configs.autoregressive_steps > 1 and chosen_by_one_step:
+    logger.warning(
+      "Training on several steps with the final model chosen by its loss on one step: it may be one from before this "
+      "training, if continued. Set checkpoints.best_metric = 'rollout_loss' to choose it by the rollouts."
+    )
   optimizer, schedule = get_optimizer(configs)
 
   # Validation windows are read in this process (no Grain workers), only when the validation loss is computed.
-  sections = {
+  sections: dict[str, Any] = {
     "task": configs.task,
     "store": configs.dataset,
     "grain_dataset": configs.grain_dataset,
     "dataset": dataset,
   }
-  validation_dataset = None
-  if configs.validation is not None:
-    validation_dataset = pipeline.get_validation_dataset(**sections, num_samples=configs.validation.num_samples)
+  validation_dataset, rollout_dataset = None, None
+  validation = configs.validation
+  rollout = None if validation is None else validation.rollout
+  if validation is not None:
+    validation_dataset = pipeline.get_validation_dataset(**sections, num_samples=validation.num_samples)
+    logger.info(f"Validation on {len(validation_dataset)} batches per process every {validation.interval_steps} steps.")
+  if rollout is not None:
+    rollout_dataset = pipeline.get_validation_dataset(**sections, num_samples=rollout.num_samples, steps=rollout.steps)
     logger.info(
-      f"Validation on {len(validation_dataset)} batches per process every {configs.validation.interval_steps} steps."
+      f"Rollouts of {rollout.steps} steps on {len(rollout_dataset)} batches per process every {rollout.interval_steps} "
+      "steps."
     )
-  train_stream = pipeline.get_dataset_stream(**sections, seed=configs.seed, grain_runtime=grain_runtime)
+  train_stream = pipeline.get_dataset_stream(
+    **sections, seed=configs.seed, steps=configs.autoregressive_steps, grain_runtime=grain_runtime
+  )
   # Saved with checkpoints and checked on restore, since Grain's iterator state depends on num_workers.
   grain_num_workers = checkpoints.gather_grain_num_workers(train_stream)
   train_iterator = iter(train_stream.dataset)
@@ -254,6 +283,7 @@ def run(
 
     parallel_loss_fn = data_parallel(loss_fn.apply, device_mesh)
     parallel_eval_fn = data_parallel(loss_fn.apply, device_mesh)
+    parallel_rollout_fn = data_parallel(rollout_fn.apply, device_mesh)
 
     @partial(jax.jit, donate_argnums=(0, 1))
     def train_step(params, opt_state, step, data, static_data):
@@ -273,32 +303,33 @@ def run(
       loss_and_diagnostics = parallel_eval_fn(params, step_key(1, step), data, static_data)
       return jax.tree_util.tree_map(jax.numpy.mean, loss_and_diagnostics)
 
-    def validate(params) -> JAXLossAndDiagnostics:
-      """Mean loss and diagnostics over the validation batches (all of the same size)."""
+    @jax.jit
+    def rollout_step(params, step, data, static_data):
+      losses = parallel_rollout_fn(params, step_key(2, step), data, static_data)
+      return jax.tree_util.tree_map(lambda values: jax.numpy.mean(values, axis=0), losses)
+
+    def validate(params, batches: grain.MapDataset, batch_fn: Callable) -> JAXLossAndDiagnostics:
+      """Mean of the loss and diagnostics that batch_fn computes over the validation batches (all of the same size)."""
       # A thread pool and buffer of its own, in this process: read_threads windows are read ahead (Grain submits at most
       # prefetch_buffer_size reads at a time), and the pool is shut down after the last batch.
-      assert configs.validation is not None and validation_dataset is not None
-      threads = configs.validation.read_threads
+      assert validation is not None
+      threads = validation.read_threads
       read_options = grain.ReadOptions(num_threads=threads, prefetch_buffer_size=threads)
-      iterator = iter(validation_dataset.to_iter_dataset(read_options=read_options))
+      iterator = iter(batches.to_iter_dataset(read_options=read_options))
       metrics = []
       try:
-        for batch_index in range(len(validation_dataset)):
+        for batch_index in range(len(batches)):
           batch = next_batch_on_device(iterator, device_mesh=device_mesh)
           with jax.sharding.set_mesh(device_mesh):
             # Keys by batch, the same at every validation.
-            metrics.append(eval_step(params, np.int32(batch_index), batch, static_data))
+            # Waited for, so that the windows of the next batches do not pile up on the device.
+            metrics.append(jax.block_until_ready(batch_fn(params, np.int32(batch_index), batch, static_data)))
       finally:
         iterator.close()
-      return jax.tree_util.tree_map(lambda *values: jax.numpy.mean(jax.numpy.stack(values)), *metrics)
+      return jax.tree_util.tree_map(lambda *values: jax.numpy.mean(jax.numpy.stack(values), axis=0), *metrics)
 
-    validation_interval = None if configs.validation is None else configs.validation.interval_steps
-
-    def validation_due(step: int) -> bool:
-      return validation_interval is not None and ((step + 1) % validation_interval == 0 or step + 1 == training_steps)
-
-    def save_due(step: int) -> bool:
-      return (step + 1) % configs.checkpoints.save_interval_steps == 0 or step + 1 == training_steps
+    def due(step: int, interval: int) -> bool:
+      return (step + 1) % interval == 0 or step + 1 == training_steps
 
     mp_prefetch = train_stream.options.multiprocessing_options is not None
     compiled_train_step = None
@@ -323,18 +354,36 @@ def run(
       # Wait for the step, so that the timings below separate compute from checkpointing and logging.
       jax.block_until_ready(train_metrics)
       compute_end = time.perf_counter()
-      validation_metrics = None
-      if validation_due(current_step):
-        validation_metrics = jax.device_get(validate(params))
+      validation_metrics, rollout_metrics = None, None
+      scores = {}
+      if validation is not None and validation_dataset is not None and due(current_step, validation.interval_steps):
+        validation_metrics = jax.device_get(validate(params, validation_dataset, eval_step))
+        scores[checkpoints.VALID_LOSS] = float(validation_metrics[0])
         logger.info(
           f"Step {current_step} validation: loss {validation_metrics[0]:.5f}, {time.perf_counter() - compute_end:.1f} s"
         )
-      # All processes agree on the step at which to save after a SIGTERM (JAX's preemption sync point). Checked after
-      # validation, so that a SIGTERM during validation is acted on at this step, and a save step keeps its loss.
-      preempted = ckpt_mngr.reached_preemption(current_step)
+      # All processes agree on the point at which to stop after a SIGTERM (JAX's preemption sync point, whose number must
+      # grow). There are two in each step: before the rollouts, which take long and are then skipped, and after them.
+      preempted = ckpt_mngr.reached_preemption(2 * current_step)
+      if (
+        not preempted
+        and rollout is not None
+        and rollout_dataset is not None
+        and due(current_step, rollout.interval_steps)
+      ):
+        rollout_start = time.perf_counter()
+        rollout_metrics = jax.device_get(validate(params, rollout_dataset, rollout_step))
+        losses = rollout_metrics[0]
+        scores[checkpoints.ROLLOUT_LOSS] = float(losses.mean())
+        logger.info(
+          f"Step {current_step} rollouts: loss {losses.mean():.5f}, first step {losses[0]:.5f}, last step "
+          f"{losses[-1]:.5f}, {time.perf_counter() - rollout_start:.1f} s"
+        )
+      preempted = preempted or ckpt_mngr.reached_preemption(2 * current_step + 1)
       checkpoint_start = time.perf_counter()
-      if preempted or save_due(current_step):
-        # Regular saves coincide with validation steps (checked by TrainingConfig), so they carry its loss.
+      if preempted or due(current_step, configs.checkpoints.save_interval_steps):
+        # Regular saves coincide with validation steps (checked by TrainingConfig), so they carry the best metric, unless
+        # a preemption skipped the rollouts.
         checkpoints.save_checkpoint(
           ckpt_mngr=ckpt_mngr,
           step=current_step,
@@ -342,12 +391,14 @@ def run(
           params=params,
           opt_state=opt_state,
           grain_num_workers=grain_num_workers,
-          metrics=None if validation_metrics is None else {checkpoints.VALID_LOSS: float(validation_metrics[0])},
+          metrics=scores if configs.checkpoints.best_metric in scores else None,
         )
       checkpoint_end = time.perf_counter()
       tb_logger.log(current_step, train_metrics, lr=float(schedule(current_step)))  # ty: ignore[invalid-argument-type]  # a scalar
       if validation_metrics is not None:
         tb_logger.log(current_step, validation_metrics, prefix="valid")
+      if rollout_metrics is not None:
+        tb_logger.log_rollouts(current_step, rollout_metrics)
       # Parsed by the JUBE benchmark in clusters/jupiter/benchmarks/jube, keep the format in sync.
       step_end = time.perf_counter()
       logger.info(

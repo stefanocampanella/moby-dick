@@ -49,8 +49,8 @@ encoder, processor and decoder edges, so training and analysis run on the same g
 
 It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
 changes at that level. The loss has a mask per variable and depth level, weighs each point by its sea area (cell
-area × sea fraction) and levels by depth (or layer thickness), and leaves out land. `autoregressive.py` and `rollout.py` roll the one-step model out for longer forecasts (no
-command for it yet).
+area × sea fraction) and levels by depth (or layer thickness), and leaves out land. Training and validation can roll
+the one-step model out over several days, each from the prediction of the one before (no command for forecasts yet).
 
 **Meshes** are generated from coastline shapefiles with seamsh and gmsh,
 from the size fields of a TOML config (uniform, shore proximity, bathymetry). `configs/mesh` has uniform meshes from 25
