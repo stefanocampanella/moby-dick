@@ -2433,6 +2433,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (PR G, `feature/local-copy`, on #35): `moby-dick download` writes the local copy; `compute-mask` reads it;
   the standardization becomes `moby-dick standardize` until a later PR replaces it; `--set KEY=VALUE` in every command;
   settings in `configs/data`; `scripts/data.sh COMMAND` and `data.slurm` replace `download.sh` and `download.slurm`.
+- **Fix** (27 Dec 2026): `scripts/train.sh` runs the container with `--no-eval`. The container's start script evaluated the arguments
+  as shell code, so lists of names given to `--set` lost their quotes and were refused. In a job on Leonardo the arguments
+  now arrive unchanged, and JAX finds the GPU with the same driver libraries.
 
 ## 2026-12-23: climatology with a trend (PR H)
 
