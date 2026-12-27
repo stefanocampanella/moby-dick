@@ -349,7 +349,10 @@ predicts the daily change / diff_std.
   goes from 2e11 (z-scores) to 228.
 - **`asinh`** (none by default) lists inputs and forcings compressed by asinh after the normalization, for ablations: at 1°
   the kurtosis of the levels of `so` goes from 22 (median) to 4 and the largest value from 228 to 6. The targets, the
-  residuals and the loss stay linear, so losses with and without it can be compared.
+  residuals and the loss stay linear, so losses with and without it can be compared. **No gain at 1°** (27 Dec 2026, 120 km × 8,
+  interpolating decoder, 1,000 steps, two seeds each): validation loss 0.0738, 0.0745 with the five ocean inputs and 0.0741, 0.0743 with
+  the eight long-tailed forcings too, against 0.0737–0.0739 in four runs without. The error of `thetao` grows by 0.5 % (every run
+  worse than every baseline, mostly at depth), `so`, `uo`, `vo` and `zos` tie. Longer training and 0.25° were not tested.
 - **`skip_names`** lists the variables passed as they are (static fields, year progress); any other without scales is an error.
 - **`residual_scales`** takes the daily changes from other scales: a model of raw fields with those of the anomalies has the
   same loss as a model of anomalies (an error of the anomaly is the same error of the field).

@@ -15,7 +15,7 @@ starting with the date it was finished, followed by what was done and, when know
 * Anomalies against raw fields: `clusters/jupiter/slurm/representation_study.sh`, at 1° with both precisions, then at 0.25°
   on the 50 km mesh × 16 (65–80 node-h; check the memory: the mesh has 29 % more vertices than before 16 Dec 2026).
   **HIGH PRIORITY**
-* Ablations, once the baselines exist: `asinh` of `so` and `thetao`, the climatology without a trend, K.
+* Ablations, once the baselines exist: the climatology without a trend, K.
 * Deferred until the baselines' errors by year exist:
   * the bias that a linear trend leaves near the bottom (about one interannual standard deviation after 2019);
   * the rivers of ARCO-OCEAN v2.1;
@@ -148,6 +148,7 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 27 Dec 2026: `asinh` of the inputs compared at 1°: no gain (CLAUDE.md, "Normalization").
 * 25 Dec 2026: gated activations tried (SwiGLU, bilinear, QRes) at 1°: no gain over swish with equal parameters, which
   stays (CLAUDE.md, "Activations").
 * 24 Dec 2026: GPU memory of Leviathan and hierarchies (#47–#54), measured at 1° on Leonardo: step inputs offloaded to

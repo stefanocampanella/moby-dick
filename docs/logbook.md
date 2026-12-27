@@ -2741,3 +2741,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Question** (maintainer): can the model be differentiated with respect to its input fields with 8-bit step inputs? Yes, approximately (error of 1 to
   13 % in the tiny untrained model of the tests); second derivatives are wrong without an error. A warning in the option's description and a
   test of the input gradients added, with the maintainer's OK.
+
+## 2026-12-27: asinh of the inputs, and the curriculum's queue
+
+- **Request** (maintainer): does asinh of the input features improve the skill; why does the curriculum's run wait so long.
+- **Experiment** (Leonardo, 120 km × 8, 1,000 steps, two seeds of two variants, about 54 h; baselines: the four runs of 26 Dec without 8 bits):
+  asinh lowers the kurtosis of `so` from 41 to 4.6 (median of the levels) and of `thetao`, `uo`, `vo` and `zos` from 13–15 to 3.6–4.8, but
+  the validation loss does not improve and `thetao` loses 0.5 %. Numbers in CLAUDE.md, "Normalization".
+- **Decision:** `asinh = []` stays the default; the item is closed in TODO.md.
+- **Insight** (queue): the run had an average priority, with some 1,700 jobs ahead. Of what differs between jobs of the normal queue, the fair share
+  counts most, and the 2,400 h used since 24 Dec had lowered it. The experiment now runs in pieces of 30 minutes in the debug queue.
+- **Bug found, not fixed yet:** lists of names given with `--set` through `scripts/train.sh` (such as `normalization.asinh=["so"]`) lose their
+  quotes in the container's start script and are refused. Until then, set them in the configuration file.
