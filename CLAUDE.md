@@ -892,6 +892,13 @@ only, too large to run.
 - 20 km x 8 (a prototype without that barrier; interpolation, offloading and edge chunks): 51.1 GiB, host 29.1, 8.27 s against 43.6 GiB, host 60.3, 12.2 s without.
 - It changes the gradient of trained 1° models by 1.0–1.2 % (bfloat16 itself: see "Data types"). Tried and dropped: 8-bit floats, same memory
   and 2.2–2.7 %; 4-bit integers, 27.7 GiB and 18–20 %. No effect on the skill at 1° ("Data types").
+- **An asinh spacing was tried** (27 Dec 2026, `asinh(k v / largest) / asinh(k)`; four trained 1° models, one training day): the best, k = 3,
+  changes the gradient by 0.87–1.01 % instead of 1.05–1.19 % (k = 1: 0.97–1.12, 10: 0.89–1.07, 30: 1.00–1.20). Not used: the gain is far
+  below the error of bfloat16. A few lines to add if trainings at 0.25° lose skill with 8 bits.
+- **Distribution of the step inputs** (same models): close to normal at most steps, the largest value of a node or edge 3.3–4 times its RMS;
+  more peaked in the first steps, and most on the encoder's edges (9 times, five channels hold all the largest values). No
+  spacing of 8 bits can cut the error of the stored values by more than about 30 % at a typical step. One scale per channel instead of
+  per row: 6 times less error on the encoder's edges, no gain at a typical step.
 - Matrix products in 8 bits need a GPU of the Hopper generation or later, and would save little: these states are over half of the memory.
 
 **20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
@@ -910,6 +917,21 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were
 - **Host memory is the next limit:** each step on the 20 km mesh keeps about 7 GiB there, so 16 steps would take about 118
   GiB per GPU (estimated). On JUPITER even 8 may not fit: four GPUs offload 259 GB (the hierarchy 316), and trainings
   took 605–680 of a node's 858 GB with 1 Grain worker, 580–630 with none (29 Oct 2026, other variables: measure again).
+- **Several autoregressive steps on the hierarchy** (27 Dec 2026; [4, 4, 8, 4, 4], interpolation, offloading and edge chunks; plans on an
+  A100, the time where it ran):
+
+  | Autoregressive steps | 16 bits | `compress_step_inputs` |
+  |---|---|---|
+  | 1 | 51.0 GiB, host 73.6, 14.7 s | 54.5 GiB, host 36.9, 10.4 s |
+  | 2 | 60.1 GiB, host 73.6 | 64.6 GiB, host 36.9 |
+  | 4 | 64.4 GiB, host 73.6 | 67.9 GiB, host 36.9 |
+
+  An A100 of 64 GB (60.25 GiB usable) holds one step only. 20 km x 8 alone with 8 bits and 4 steps: 55.3 GiB, host 30.3, 40.4 s.
+- **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading and
+  edge chunks. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
+  with 0 workers (memfit of 29 Oct; the 858 GB of a node seem to include the GPUs' memory, about 370 GB in use). The windows
+  of 11 days of the rollouts, about 9.5 GB each, are the main risk. At 4.5–7 s per update on one step, the 43,000 updates of `production_run.toml`
+  (50,800 of one step, and 3 % for validation) take 65–102 h, 520–810 node-h on 8 nodes; most likely about 5 s, 580 node-h.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of

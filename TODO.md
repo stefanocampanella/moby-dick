@@ -26,6 +26,9 @@ starting with the date it was finished, followed by what was done and, when know
     defaults on one autoregressive step, 76 on 4): each decoder, `compress_step_inputs`, then with `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
+  * `hierarchy_20km_coast_20km` with [4, 4, 8, 4, 4], the interpolating decoder, offloading, edge chunks and `compress_step_inputs`, before
+    any long training: on one node with 0 workers, a few updates on 1 and 4 autoregressive steps and one 10-day rollout. Time per
+    update (4.5–7 s expected on one step) and host memory left (estimate in CLAUDE.md, "20 km meshes at 0.25°").
   * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins (at 1° they
     tie on one mesh in the long run, and it wins by 3 % in a hierarchy),
     and remove the GNN decoder. If it loses, update the GNN decoder's edges in chunks of receivers.

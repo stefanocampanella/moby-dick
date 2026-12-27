@@ -2726,3 +2726,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   0.0737, 0.0737 with it and 8 bits; 0.51 s per step in all.
 - **Insight:** the errors of the gradient, 11 % with the rounded positions, do not show in the skill at 1° after 1,000 steps. Longer runs and
   0.25° are not tested.
+
+## 2026-12-27: other 8-bit encodings, the 20 km hierarchy with several steps
+
+- **Request** (maintainer): would an asinh encoding help the 8-bit step inputs, and how are their values distributed; would the 20 km
+  hierarchy fit with autoregressive steps, on Leonardo and on JUPITER, and how many node-hours would its training take.
+- **Experiment** (Leonardo, one A100 per case, about 21 h of budget in six jobs, some repeated after errors in the scripts): the best asinh
+  makes the error of the gradient about 15 % smaller, 0.87–1.01 % instead of 1.05–1.19 %. The values are close to normal but on the encoder's
+  edges and in the first steps. Numbers in CLAUDE.md, "Step inputs in 8 bits".
+- **Decision:** the encoding stays linear: the error of bfloat16 is larger, and 8 bits showed no effect on the skill at 1°.
+- **Experiment** (same jobs): the hierarchy takes 67.9 GiB with 4 steps and 8 bits, 36.9 on the host. It does not fit on an A100 beyond one
+  step, and should on a GH200. Table in CLAUDE.md, "20 km meshes at 0.25°".
+- **Estimate:** 520–810 node-h on JUPITER for a full training on 8 nodes, to confirm with a test on one node (TODO.md).
