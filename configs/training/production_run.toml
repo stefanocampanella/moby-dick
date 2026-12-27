@@ -148,7 +148,7 @@ peak_value = 1.0e-3
 warmup_steps = 1000
 # The learning rate stays at end_value from here: the training on several autoregressive steps.
 decay_steps = 40_000
-end_value = 3.0e-7
+end_value = 3.0e-5
 
 [[optimizer.gradient_transformation]]
 name = 'clip_by_global_norm'

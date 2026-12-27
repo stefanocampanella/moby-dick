@@ -2436,6 +2436,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (PR G, `feature/local-copy`, on #35): `moby-dick download` writes the local copy; `compute-mask` reads it;
   the standardization becomes `moby-dick standardize` until a later PR replaces it; `--set KEY=VALUE` in every command;
   settings in `configs/data`; `scripts/data.sh COMMAND` and `data.slurm` replace `download.sh` and `download.slurm`.
+- **Fix** (27 Dec 2026): `scripts/train.sh` runs the container with `--no-eval`. The container's start script evaluated the arguments
+  as shell code, so lists of names given to `--set` lost their quotes and were refused. In a job on Leonardo the arguments
+  now arrive unchanged, and JAX finds the GPU with the same driver libraries.
 
 ## 2026-12-23: climatology with a trend (PR H)
 
@@ -2753,3 +2756,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   counts most, and the 2,400 h used since 24 Dec had lowered it. The experiment now runs in pieces of 30 minutes in the debug queue.
 - **Bug found, not fixed yet:** lists of names given with `--set` through `scripts/train.sh` (such as `normalization.asinh=["so"]`) lose their
   quotes in the container's start script and are refused. Until then, set them in the configuration file.
+
+- **Change** (`fix/position-precision`, maintainer's OK): computed in float32, then rounded. The effect on skill is being measured.
+
+## 2026-12-27: the curriculum measured at 1°
+
+- **Experiment** (Leonardo, 8 nodes, about 710 h of the GPU budget against the 650 estimated; in pieces of 30 minutes in the debug queue): the
+  learning rate of the last phase on 2 autoregressive steps, a control on one step, then 2 to 6 steps. Table in `docs/training-curriculum.md`.
+- **Result:** 3e-5 is the best of three rates, a hundred times GraphCast's. Loss over 10 days −6.6 % with up to 4 steps, −8.5 % with up to 6, for
+  +2.6 and +4.4 % on the first day; the control gains nothing.
+- **Change** (`feature/training-curriculum`): `end_value = 3.0e-5` in `production_run.toml`. The curriculum stays at 4 steps, as decided.
+- **Limits:** one seed; 500 updates for each number of steps against 1,000 in production; the first 5,000 updates ended at 3e-7, not at 3e-5;
+  smoothing not measured.

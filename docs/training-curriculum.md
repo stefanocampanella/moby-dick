@@ -39,8 +39,29 @@ Decided with the maintainer on 25 Dec 2026, before any measurement of skill:
 - **Cost:** 1.2 × (2 + 3 + 4) × 1,000 = 10,800 updates on one step, +27 % of the 40,000.
 - **Choice of the model:** the 10-day error alone. It rewards smooth forecasts; the variance they lose is not checked.
 
-To measure at 1°: the learning rate of the last phase (3e-7 was chosen for 11,000 updates) and 2 to 6 steps. That grid does not
-resolve eddies, so what smoothing costs needs 0.25°.
+## Measured at 1°
+
+27 Dec 2026: 120 km × 8 with the interpolating decoder, continued from a model trained on one step for 5,000 updates of 32 windows. 500
+updates for each number of steps, one seed. The loss over the 10-day rollouts (32 windows), and that of their first and last day:
+
+| Run | Learning rate | 10 days | First day | Last day |
+|---|---|---|---|---|
+| The model before | | 0.7051 | 0.0477 | 1.505 |
+| 500 more updates on 1 step | 3e-5 | 0.7058 | 0.0476 | 1.506 |
+| 2 steps | 3e-7 | 0.6967 | 0.0478 | 1.482 |
+| 2 steps | 3e-6 | 0.6893 | 0.0479 | 1.464 |
+| 2 steps | 3e-5 | 0.6848 (−2.9 %) | 0.0480 | 1.454 |
+| then 3 steps | 3e-5 | 0.6689 (−5.1 %) | 0.0485 | 1.413 |
+| then 4 steps | 3e-5 | 0.6583 (−6.6 %) | 0.0489 | 1.384 |
+| then 5 steps | 3e-5 | 0.6498 (−7.8 %) | 0.0494 | 1.360 |
+| then 6 steps | 3e-5 | 0.6454 (−8.5 %) | 0.0498 | 1.346 |
+
+- **The gain comes from the autoregressive steps:** as many updates on one step change nothing.
+- **Learning rate:** 3e-5, in `production_run.toml`. It is the highest tested, so a higher one may do better.
+- **Updates:** at 3e-5 the loss on 2 steps is as low after 250 updates as after 500. With more steps the second 250 still gain 0.2 to 0.4 %.
+- **Number of steps:** each one gains less (−2.9, −2.3, −1.6, −1.3 and −0.7 %) and costs more, and the first day gets worse: +2.6 % with 4
+  steps, +4.4 % with 6. No saturation yet, but 4 stay the choice: the 10-day loss rewards smooth forecasts, and what they lose was not
+  measured. This grid does not resolve eddies, so that needs 0.25°.
 
 ## How it runs
 
