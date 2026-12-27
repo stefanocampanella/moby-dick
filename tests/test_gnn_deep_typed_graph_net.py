@@ -211,6 +211,21 @@ def test_projecting_the_nodes_first_equals_gathering_them_first(edge_chunk_size)
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-4), *results)
 
 
+def test_a_node_set_without_latent_size_passes_as_it_is():
+  """A step that updates only the receivers leaves the features of the senders as they were: the residual connection added
+  them to themselves, doubling them."""
+  rng = np.random.default_rng(0)
+  nodes = {n: typed_graph.NodeSet(n_node=np.array([4]), features=rng.normal(size=(4, 8))) for n in ("s", "r")}
+  edges = typed_graph.EdgeSet(
+    n_edge=np.array([4]), indices=typed_graph.EdgesIndices(np.arange(4), np.arange(4)), features=rng.normal(size=(4, 8))
+  )
+  graph = _graph()._replace(nodes=nodes, edges={typed_graph.EdgeSetKey("e", ("s", "r")): edges})
+  options = {"embed_nodes": False, "embed_edges": False, "node_output_size": None, "num_message_passing_steps": 1}
+  output, _ = _run(graph, node_latent_size={"r": 8}, **options)
+  np.testing.assert_array_equal(output.nodes["s"].features, nodes["s"].features)
+  assert not np.allclose(output.nodes["r"].features, nodes["r"].features)
+
+
 def test_a_scan_of_one_step_keeps_the_recomputation():
   """XLA inlines a loop of one step, and would then merge its recomputation with the forward pass: prevent_cse, left out of
   longer scans, applies to it, so that the compiled gradient has the matrix products of the unrolled step."""

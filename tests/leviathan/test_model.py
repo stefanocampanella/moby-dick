@@ -24,8 +24,8 @@ import pytest
 import xarray as xr
 from jax.extend.core import subjaxprs
 
-from mobydick.geometry.grid import Grid
 from mobydick.graphs import icosahedral, model_graphs
+from mobydick.graphs.mesh import faces_to_edges
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.model import Leviathan, _check_rollout_inputs
 from mobydick.predictors.casting import Bfloat16Cast
@@ -75,8 +75,13 @@ def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
 
   def build():
     model = tiny_model.leviathan(mask=tiny_model.mask.values)
-    for name in ("grid2mesh", "mesh", "mesh2grid"):
-      (edges,) = getattr(model, f"_{name}_graph_structure").edges.values()
+    structures = {
+      "grid2mesh": model._grid2mesh_graph_structure,
+      "mesh": model._mesh_graph_structures[0],
+      "mesh2grid": model._mesh2grid_graph_structure,
+    }
+    for name, graph in structures.items():
+      (edges,) = graph.edges.values()
       built[name] = (edges.indices.senders, edges.indices.receivers)
 
   hk.transform(build).init(None)
@@ -90,18 +95,137 @@ def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
     np.testing.assert_array_equal(built[name][1], edges.receivers)
 
 
-def test_a_hierarchy_is_refused(tiny_model):
-  """Leviathan has one processor: graphs of several meshes (a hierarchy) are refused rather than run on the finest."""
-  meshes = [icosahedral.get_multi_mesh_data(splits) for splits in (2, 1)]
-  graphs = model_graphs.build(
-    meshes, Grid(lat=tiny_model.lat, lon=tiny_model.lon, mask=tiny_model.mask.values), 0.6, 1.5
+def _hierarchy(tiny_model, splits=(2, 1)) -> model_graphs.ModelGraphs:
+  """The graphs of a hierarchy, of two meshes by default, each with only the edges of its own triangles, none of coarser
+  levels."""
+  meshes = []
+  for mesh in map(icosahedral.get_multi_mesh_data, splits):
+    edges = faces_to_edges(mesh.mesh_graph.faces)
+    meshes.append(dataclasses.replace(mesh, mesh_graph=dataclasses.replace(mesh.mesh_graph, edges=edges)))
+  return model_graphs.build(meshes, tiny_model.graphs().grid, 0.6, 1.5)
+
+
+def _transformed(tiny_model, graphs, steps, decoder="interpolation", **options):
+  settings = tiny_model.settings.model_copy(update={"decoder": decoder, "gnn_msg_steps": steps})
+  return hk.transform(
+    lambda *batch: Leviathan(_settings=settings, _task=tiny_model.task, _graphs=graphs, **options)(*batch)
   )
 
-  def build():
-    Leviathan(_settings=tiny_model.settings, _task=tiny_model.task, _graphs=graphs)
 
-  with pytest.raises(ValueError, match="one mesh, not a hierarchy of 2"):
-    hk.transform(build).init(None)
+def _zos(prediction) -> np.ndarray:
+  return np.asarray(xarray_jax.unwrap_data(prediction["zos"]), np.float32)
+
+
+@pytest.mark.parametrize("steps", [1, (1, 1), (1, 1, 1, 1, 1)])
+def test_the_steps_match_the_meshes_of_the_graph_store(tiny_model, steps):
+  """The steps along the cycle say how many meshes the model has: another number than the graph store's is an error,
+  rather than a run on some of the meshes."""
+  with pytest.raises(ValueError, match="The graph store has 2 meshes: gnn_msg_steps needs 3"):
+    _transformed(tiny_model, _hierarchy(tiny_model), steps).init(jax.random.key(0), *tiny_model.batch)
+
+
+@pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
+def test_the_coarser_mesh_extends_the_reach(tiny_model, decoder):
+  """With one step before and after, a change at one grid point reaches farther when the coarser mesh runs steps of its
+  own: information goes down to it and comes back up."""
+  graphs = _hierarchy(tiny_model)
+  inputs, targets, forcings = tiny_model.batch
+  changed = inputs.copy(deep=True)
+  changed["zos"].values[..., 2, 3] += 10.0
+
+  def reached(steps):
+    model = _transformed(tiny_model, graphs, steps, decoder)
+    params = model.init(jax.random.key(0), inputs, targets, forcings)
+    difference = _zos(model.apply(params, None, changed, targets, forcings)) - _zos(
+      model.apply(params, None, inputs, targets, forcings)
+    )
+    return np.abs(difference).max(axis=tuple(range(difference.ndim - 2))) > 1e-6
+
+  without, through_coarse = reached((1, 0, 1)), reached((1, 2, 1))
+  assert (through_coarse >= without).all()
+  assert through_coarse.sum() > without.sum()
+
+
+def test_a_coarser_mesh_without_steps_changes_nothing(tiny_model):
+  """Without steps on the coarser mesh its state does not change, so it corrects nothing: the model is that of the finer
+  mesh alone, whose parameters keep their names."""
+  graphs = _hierarchy(tiny_model)
+  alone = dataclasses.replace(
+    graphs, meshes=graphs.meshes[:1], encoders=graphs.encoders[:1], decoders=graphs.decoders[:1]
+  )
+  hierarchy, one_mesh = _transformed(tiny_model, graphs, (1, 0, 0)), _transformed(tiny_model, alone, 1)
+  params = hierarchy.init(jax.random.key(0), *tiny_model.batch)
+  names = one_mesh.init(jax.random.key(0), *tiny_model.batch).keys()
+  assert set(names) < set(params)
+  assert {"leviathan/~_run_mesh_gnn/mesh_edge_embedder/mesh_edge_embedder_mlp/~/linear_0"} <= set(names)
+  expected = one_mesh.apply({name: params[name] for name in names}, None, *tiny_model.batch)
+  np.testing.assert_array_equal(_zos(hierarchy.apply(params, None, *tiny_model.batch)), _zos(expected))
+
+
+@pytest.mark.parametrize(
+  "options",
+  [{"_scan": True, "_remat": True}, {"_edge_chunk_size": 50}],
+  ids=["scan", "chunks"],
+)
+@pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
+def test_the_memory_options_do_not_change_the_cycle(tiny_model, decoder, options):
+  """Scanning, rematerialization and chunks apply to every part of the cycle and keep parameters and predictions. With a
+  latent size of 16: the predictions of the tiny model's 4 are so sensitive to rounding that they differ by 1e-4 on some
+  processors."""
+  graphs = _hierarchy(tiny_model)
+  tiny_model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"latent_size": 16}))
+  plain, other = (_transformed(tiny_model, graphs, (2, 2, 2), decoder, **o) for o in ({}, options))
+  params = plain.init(jax.random.key(0), *tiny_model.batch)
+  assert jax.tree.map(np.shape, other.init(jax.random.key(0), *tiny_model.batch)) == jax.tree.map(np.shape, params)
+  results = [_zos(model.apply(params, None, *tiny_model.batch)) for model in (plain, other)]
+  np.testing.assert_allclose(*results, rtol=1e-5, atol=1e-5)
+
+
+def test_the_gnn_decoder_brings_every_coarser_mesh_back_with_a_message_passing_step(tiny_model):
+  """With the gnn decoder, each mesh of a hierarchy takes the result of the next one through a message passing step on the
+  graph's decoder edges, which adds an update to its own state: without the update (the scale of the last normalization
+  of the node MLP at 0, and no offset) nothing comes back, and the model is that of the finest mesh alone."""
+  graphs = _hierarchy(tiny_model, (2, 1, 0))
+  alone = dataclasses.replace(
+    graphs, meshes=graphs.meshes[:1], encoders=graphs.encoders[:1], decoders=graphs.decoders[:1]
+  )
+  hierarchy = _transformed(tiny_model, graphs, (1, 1, 1, 1, 0), "gnn")
+  params = hierarchy.init(jax.random.key(0), *tiny_model.batch)
+  built = {}
+
+  def build():
+    model = Leviathan(
+      _settings=tiny_model.settings.model_copy(update={"gnn_msg_steps": (1, 1, 1, 1, 0)}),
+      _task=tiny_model.task,
+      _graphs=graphs,
+    )
+    built.update(enumerate(model._mesh_decoder_structures))
+
+  hk.transform(build).init(None)
+  for level, structure in built.items():
+    (edges,) = structure.edges.values()
+    np.testing.assert_array_equal(edges.indices.senders, graphs.decoders[level + 1].senders)
+    np.testing.assert_array_equal(edges.indices.receivers, graphs.decoders[level + 1].receivers)
+  assert set(built) == {0, 1}
+
+  one_mesh = _transformed(tiny_model, alone, 1, "gnn")
+  names = one_mesh.init(jax.random.key(0), *tiny_model.batch).keys()
+  expected = _zos(one_mesh.apply({name: params[name] for name in names}, None, *tiny_model.batch))
+  assert np.abs(_zos(hierarchy.apply(params, None, *tiny_model.batch)) - expected).max() > 1e-3
+  norms = [name for name in params if "mesh1_to_mesh0_gnn" in name and "nodes" in name and "layer_norm" in name]
+  assert len(norms) == 1
+  silent = {**params, norms[0]: jax.tree.map(np.zeros_like, params[norms[0]])}
+  np.testing.assert_array_equal(_zos(hierarchy.apply(silent, None, *tiny_model.batch)), expected)
+
+
+@pytest.mark.parametrize(
+  ("steps", "message"),
+  [((4, 8), "2 n - 1"), ((0, 0, 0), "not all 0")],
+)
+def test_steps_that_are_no_cycle_fail(steps, message):
+  """An even number of steps or no steps at all fail when read."""
+  with pytest.raises(ValueError, match=message):
+    LeviathanConfig(latent_size=8, gnn_msg_steps=steps, hidden_layers=1)
 
 
 def test_forcings_without_grid_dimensions(tiny_model):
