@@ -39,6 +39,7 @@ Generalization to TypedGraphs of the deep Graph Neural Network from:
 """
 
 from collections.abc import Mapping
+from functools import partial
 
 import haiku as hk
 import jax
@@ -198,22 +199,30 @@ class DeepTypedGraphNet(hk.Module):
       return
     self._initialized = True
 
+    # The concat trick of PhysicsNemo by NVIDIA: the first layer of an MLP of several arguments is one linear layer per
+    # argument, summed, instead of one of their concatenation. See
+    # https://github.com/NVIDIA/physicsnemo/blob/f4bc2336af73f9ab3e73f43e8a911267076b79ed/physicsnemo/nn/module/gnn_layers/mesh_graph_mlp.py#L369
+    def first_layer(name, output_size, n, arg):
+      size = self._mlp_hidden_size if self._mlp_num_hidden_layers else output_size
+      return hk.Linear(size, name=name + f"_linear_concat_trick_arg_{n}")(arg)
+
+    def other_layers(name, output_size, summed_args):
+      if not self._mlp_num_hidden_layers:
+        return summed_args
+      mlp = hk.nets.MLP(
+        output_sizes=[self._mlp_hidden_size] * (self._mlp_num_hidden_layers - 1) + [output_size],
+        name=name + "_mlp",
+        activation=self._activation,
+      )
+      return mlp(self._activation(summed_args))
+
     def build_mlp(name, output_size):
       if self._use_concat_trick:
-        # Implements the concat trick in PhysicsNemo by NVIDIA, see:
-        # https://github.com/NVIDIA/physicsnemo/blob/f4bc2336af73f9ab3e73f43e8a911267076b79ed/physicsnemo/nn/module/gnn_layers/mesh_graph_mlp.py#L369
+
         def concat_trick_mlp(*args, **kwargs):
           combined_args = tree.tree_flatten(args)[0] + tree.tree_flatten(kwargs)[0]
-          # The first layer of the MLP, split by argument, then the others: the layers of the branch without the trick.
-          first_size, *other_sizes = [self._mlp_hidden_size] * self._mlp_num_hidden_layers + [output_size]
-          linear_layers = [
-            hk.Linear(first_size, name=name + f"_linear_concat_trick_arg_{n}") for n, _ in enumerate(combined_args)
-          ]
-          single_arg = sum(layer(arg) for layer, arg in zip(linear_layers, combined_args, strict=False))
-          if not other_sizes:
-            return single_arg
-          mlp = hk.nets.MLP(output_sizes=other_sizes, name=name + "_mlp", activation=self._activation)
-          return mlp(self._activation(single_arg))
+          summed_args = sum(first_layer(name, output_size, n, arg) for n, arg in enumerate(combined_args))
+          return other_layers(name, output_size, summed_args)
 
         return concat_trick_mlp
       else:
@@ -224,7 +233,23 @@ class DeepTypedGraphNet(hk.Module):
         )
         return jraph.concatenated_args(mlp)
 
-    def build_mlp_with_maybe_layer_norm(name, output_size):
+    # The same MLP for the edges of a message passing step, in two parts. Its first layer is a sum over the edge (argument
+    # 0), its sender (1) and its receiver (2), and a linear layer of a node gives the same on every edge of that node:
+    # those of the senders and receivers run once per node, and their outputs are gathered on the edges and added.
+    def build_node_projections(name, output_size):
+      def project_nodes(sender_features, receiver_features):
+        return first_layer(name, output_size, 1, sender_features), first_layer(name, output_size, 2, receiver_features)
+
+      return project_nodes
+
+    def build_mlp_of_projected_nodes(name, output_size):
+      def edge_mlp(edge_features, projected_senders, projected_receivers):
+        summed_args = first_layer(name, output_size, 0, edge_features) + projected_senders + projected_receivers
+        return other_layers(name, output_size, summed_args)
+
+      return edge_mlp
+
+    def build_mlp_with_maybe_layer_norm(name, output_size, build_mlp=build_mlp):
       network = build_mlp(name, output_size)
       if self._use_layer_norm:
         layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=name + "_layer_norm")
@@ -296,13 +321,23 @@ class DeepTypedGraphNet(hk.Module):
         nodes={k: s._replace(features=nodes[k]) for k, s in graph.nodes.items()},
         edges={k: s._replace(features=edges[k]) for k, s in graph.edges.items()},
       )
+      build_edge_fns = partial(
+        _build_update_fns_for_edge_types,
+        graph_template=graph_template,
+        prefix="processor_edges_",
+        output_sizes=self._edge_latent_size,
+      )
+      if self._use_concat_trick:
+        edge_fns = {
+          "project_nodes_fn": build_edge_fns(build_node_projections),
+          "update_edge_fn": build_edge_fns(
+            partial(build_mlp_with_maybe_layer_norm, build_mlp=build_mlp_of_projected_nodes)
+          ),
+        }
+      else:
+        edge_fns = {"update_edge_fn": build_edge_fns(build_mlp_with_maybe_layer_norm)}
       return typed_graph_net.InteractionNetwork(
-        update_edge_fn=_build_update_fns_for_edge_types(
-          build_mlp_with_maybe_layer_norm,
-          graph_template,
-          "processor_edges_",
-          output_sizes=self._edge_latent_size,
-        ),
+        **edge_fns,
         update_node_fn=_build_update_fns_for_node_types(
           build_mlp_with_maybe_layer_norm,
           graph_template,
