@@ -103,6 +103,7 @@ def get_predictor(
       locations=mean_by_level,
       skip_names=configs.normalization.skip_names,
       sea_masks=sea_masks,
+      asinh=configs.normalization.asinh,
     )
   predictor = OutputNormalization(
     predictor, residual_scales=diffs_stddev_by_level, scales=stddev_by_level, locations=mean_by_level

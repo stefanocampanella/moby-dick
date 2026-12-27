@@ -59,3 +59,15 @@ def test_unknown_checkpoint_settings_are_rejected():
   """Orbax's own retention keys (max_to_keep) are not settings of ours: retention is keep_latest and keep_best."""
   with pytest.raises(ValueError, match="max_to_keep"):
     CheckpointConfig.model_validate({"max_to_keep": 3})
+
+
+@pytest.mark.parametrize(("names", "message"), [(["waves"], "neither inputs nor forcings"), (["deptho"], "skip_names")])
+def test_asinh_names_are_checked(training_configs, names, message):
+  """asinh applies to inputs and forcings of the task that are normalized: a misspelt name would leave the ablation
+  without effect, silently."""
+  settings = training_configs.model_dump()
+  settings["normalization"]["asinh"] = ["thetao"]
+  assert TrainingConfig.model_validate(settings).normalization.asinh == ["thetao"]
+  settings["normalization"]["asinh"] = names
+  with pytest.raises(ValueError, match=message):
+    TrainingConfig.model_validate(settings)

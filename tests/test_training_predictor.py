@@ -130,3 +130,14 @@ def test_skipped_variables_reach_the_model_as_they_are(run):
     STATE, CHANGE, mean=[34.0, 34.0], std=[0.1, 0.1], diff_std=[1.0, 1.0], skip_names=["so"], bfloat16=False
   )
   np.testing.assert_allclose(values[0, 0, 0, 0], STATE[0, 0], rtol=1e-6)
+
+
+def test_compressed_inputs(run):
+  """With asinh the model sees asinh of the normalized values, still 0 on land, and the loss of the same prediction does
+  not change: runs with and without it can be compared."""
+  arguments = {"mean": [30.0, 30.0], "std": [0.1, 0.1], "diff_std": [0.01, 0.01], "bfloat16": False}
+  (linear, _), first = run(STATE, CHANGE, **arguments)
+  (compressed, _), second = run(STATE, CHANGE, **arguments, asinh=["so"])
+  np.testing.assert_allclose(compressed, np.arcsinh(linear), rtol=1e-5)
+  assert not compressed[(..., *LAND)].any() and linear.max() > 40
+  assert first == second

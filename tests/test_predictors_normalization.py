@@ -150,6 +150,24 @@ class TestInputNormalization:
     np.testing.assert_allclose(inner.forcings["wind"].values, [[1.0, 0.0]])
     np.testing.assert_array_equal(inner.inputs["depth_field"].values, [0.3, 0.7])
 
+  def test_asinh(self, data):
+    """Listed variables are compressed after the normalization, inputs and forcings alike: unchanged near 0, 6 instead of
+    200 far away, with the sign kept and finite gradients. The targets and the predictions stay linear, so that losses
+    with and without it are comparable, and without it nothing changes."""
+    inputs, targets, _, forcings = data
+    inputs["x"].values[0, 0] = 401.0
+    scales, locations = xr.Dataset({"x": 2.0, "f": 10.0}), xr.Dataset({"x": 1.0, "f": 0.0})
+    linear, compressed = _Recorder(value=1.0), _Recorder(value=1.0)
+    _, first = InputNormalization(linear, scales, locations).loss_and_predictions(inputs, targets, forcings=forcings)
+    predictor = InputNormalization(compressed, scales, locations, asinh=["x"])
+    _, second = predictor.loss_and_predictions(inputs, targets, forcings=forcings)
+    assert linear.inputs is not None and compressed.inputs is not None
+    assert linear.inputs["x"].values[0, 0] == 200.0
+    np.testing.assert_allclose(compressed.inputs["x"].values, np.arcsinh(linear.inputs["x"].values), rtol=1e-6)
+    xr.testing.assert_identical(compressed.forcings, linear.forcings)
+    xr.testing.assert_identical(compressed.targets, targets)
+    xr.testing.assert_identical(first, second)
+
   def test_needs_statistics(self):
     """Without scales or locations there is nothing to normalize: the wrapper is not created."""
     with pytest.raises(ValueError, match="needs scales or locations"):

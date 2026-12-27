@@ -25,10 +25,11 @@ used separately or nested (`OutputNormalization` outside).
 import logging
 from collections.abc import Iterable
 
+import jax.numpy as jnp
 import xarray
 
 from mobydick.predictors import base
-from mobydick.xarray_utils import xarray_tree
+from mobydick.xarray_utils import xarray_jax, xarray_tree
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,9 @@ def unnormalize[Values: (xarray.Dataset, xarray.DataArray)](
 class InputNormalization(base.Predictor):
   """Normalizes inputs and forcings with `scales` and (optionally) `locations`; targets and predictions unchanged.
 
-  Variables in `skip_names` (static fields, and derived features already in [-1, 1]) are passed unchanged. With
+  Variables in `skip_names` (static fields, and derived features already in [-1, 1]) are passed unchanged. Those in
+  `asinh` are compressed after the normalization, x -> asinh(x): linear near 0, logarithmic in the tails, so that values
+  hundreds of standard deviations away do not dominate the first layer. Targets are not, nor the residuals. With
   `sea_masks` (training.loss_masks.get_sea_masks), normalized variables are 0 outside the sea at their level: the 0 the
   store holds there would become -mean / std, which for raw fields is far from any value of the sea. Nest it inside
   `OutputNormalization`, which needs the original inputs to compute residuals.
@@ -103,6 +106,7 @@ class InputNormalization(base.Predictor):
     locations: xarray.Dataset | None = None,
     skip_names: Iterable[str] | None = None,
     sea_masks: xarray.Dataset | None = None,
+    asinh: Iterable[str] = (),
   ):
     if scales is None and locations is None:
       raise ValueError("InputNormalization needs scales or locations: without them, do not wrap the predictor.")
@@ -111,6 +115,7 @@ class InputNormalization(base.Predictor):
     self._locations = locations
     self._skip_names = skip_names or ()
     self._sea_masks = sea_masks
+    self._asinh = frozenset(asinh)
 
   def _mask_land(self, values: xarray.Dataset) -> xarray.Dataset:
     if self._sea_masks is None:
@@ -124,10 +129,14 @@ class InputNormalization(base.Predictor):
       }
     )
 
+  def _compress(self, values: xarray.Dataset) -> xarray.Dataset:
+    compressed = {name: xarray_jax.apply_ufunc(jnp.arcsinh, values[name]) for name in values if name in self._asinh}
+    return values.assign(compressed)
+
   def _normalize(self, inputs: xarray.Dataset, forcings: xarray.Dataset) -> tuple[xarray.Dataset, xarray.Dataset]:
     return (
-      self._mask_land(normalize(inputs, self._scales, self._locations, skip_names=self._skip_names)),
-      self._mask_land(normalize(forcings, self._scales, self._locations, skip_names=self._skip_names)),
+      self._mask_land(self._compress(normalize(inputs, self._scales, self._locations, skip_names=self._skip_names))),
+      self._mask_land(self._compress(normalize(forcings, self._scales, self._locations, skip_names=self._skip_names))),
     )
 
   def __call__(

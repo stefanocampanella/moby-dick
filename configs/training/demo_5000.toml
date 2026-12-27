@@ -119,6 +119,8 @@ local_batch_size = 1
 scales = "scales"
 # Passed as they are: static fields (min-max normalized in the store) and the year progress.
 skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progress_sin"]
+# Compressed by asinh after the normalization, against long tails (e.g. ["so", "thetao"]); targets stay linear.
+asinh = []
 
 [policy]
 names_which_can_be_saved = []
