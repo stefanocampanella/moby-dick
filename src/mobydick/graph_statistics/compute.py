@@ -58,9 +58,10 @@ def compute(
   """The statistics of every graph (by name, in data-flow order), the coverage of every pair of levels and the
   squashed grid-to-grid graph, and the connectivity of the basins of `config.basin_connections` (regions from
   `regions_config`); `model_graphs` are those of `config.graph`, read."""
-  if model_graphs.num_levels != len(config.message_passing_steps):
+  if len(config.message_passing_steps) != 2 * model_graphs.num_levels - 1:
     raise ValueError(
-      f"{model_graphs.num_levels} meshes for {len(config.message_passing_steps)} message passing steps in the settings"
+      f"message_passing_steps has {len(config.message_passing_steps)} numbers, not the "
+      f"{2 * model_graphs.num_levels - 1} of a V-cycle over {model_graphs.num_levels} meshes"
     )
   regions_config = regions_config or RegionsConfig()
   if missing := undefined_regions(config, regions_config):

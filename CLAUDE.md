@@ -53,7 +53,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   `report`, `commands`;
   `configs/analysis/graph_statistics.toml`, the production model: `graph`, the model's graph store (`geometry/uniform_50km.zarr`
   in the data directory, as in the training configs), and
-  `message_passing_steps`, one per mesh, finest first; until 13 Nov 2026 the mask and meshes were CLI arguments, until
+  `message_passing_steps`, the model's steps along the V-cycle (since 24 Dec 2026; before, one per mesh); until 13 Nov 2026 the mask and meshes were CLI arguments, until
   14 Dec 2026 settings, with the encoder radius): the graphs of a model read from its graph store, the graphs it trains
   on: encoders grid → mesh 0
   and mesh i−1 → mesh i, processors, decoders mesh i → mesh i−1 and mesh 0 → grid (mesh-to-mesh graphs follow the
@@ -68,9 +68,9 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   degree-6 target was dropped as too strict), and a warning in the log for each component of at most
   `small_component_max_faces` faces (an enclosed sea meshed as one triangle);
   coverage of each pair of levels; the squashed grid-to-grid graph (`[squashed]`; i → j when the input at i reaches
-  the output at j through encoders, steps and decoders; a hierarchy is a V-cycle, as the planned hierarchical
-  processor: steps on each mesh on the way down, then each decoder ORs the coarser result into the finer mesh's state
-  of the way down, the U-Net skip connection): out-degrees (domain of influence, forward) and in-degrees (receptive
+  the output at j through encoders, steps and decoders; a hierarchy is the model's V-cycle:
+  steps on each mesh on the way down, then each decoder ORs the coarser result into the finer mesh's state of the way down
+  and more steps follow; a mesh without steps, on it or below, hands nothing back): out-degrees (domain of influence, forward) and in-degrees (receptive
   field, backward with the transposed operations in reverse order) from `num_sources` sampled grid nodes, by
   propagating boolean indicator blocks through the boolean sparse matrices (scipy's boolean products are OR of ANDs;
   each step is x ← x OR P x, so L steps give (I + P)^L = I + P + … + P^L, the nodes within at most L hops; the

@@ -99,7 +99,8 @@ def _quantities(entry: dict, path: str = "") -> list[str]:
 def _reach_matrix(built: list[graphs.Graph], steps: list[int]) -> np.ndarray:
   """The squashed graph's dense boolean adjacency (receivers × senders) for one mesh or two, from the formula of the
   V-cycle written out by hand (numpy's product of boolean matrices is OR of ANDs):
-  I + D0 [(I + P0)^L0 + D1 (I + P1)^L1 E1 (I + P0)^L0] E0."""
+  I + D0 (I + P0)^U0 [I + D1 (I + P1)^L1 E1] (I + P0)^L0 E0; without the second mesh's term if L1 = 0; and if L0 = U0 = 0 only
+  the change of the second mesh passes: I + D0 D1 (I + P1)^L1 E1 E0."""
   dense = {g.name: squashed.adjacency(g).toarray() for g in built}
 
   def steps_on(name, count):
@@ -113,7 +114,8 @@ def _reach_matrix(built: list[graphs.Graph], steps: list[int]) -> np.ndarray:
   inner = steps_on("mesh_0", steps[0])
   if "mesh_1" in dense:
     e1, d1 = dense["mesh_0_to_mesh_1"], dense["mesh_1_to_mesh_0"]
-    inner = inner | d1 @ steps_on("mesh_1", steps[1]) @ e1 @ steps_on("mesh_0", steps[0])
+    correction = d1 @ steps_on("mesh_1", steps[1]) @ e1 @ inner if steps[1] else np.zeros_like(inner)
+    inner = steps_on("mesh_0", steps[2]) @ (inner | correction) if steps[0] or steps[2] else correction
   return np.eye(e0.shape[1], dtype=bool) | d0 @ inner @ e0
 
 
@@ -187,7 +189,7 @@ def test_hierarchy_has_mesh_to_mesh_encoders_and_decoders():
   assert decoder.sender_nodes.name == "mesh_1" and decoder.receiver_nodes.size == len(fine)
   np.testing.assert_array_equal(np.bincount(decoder.receivers), 3)
   results = compute.compute(
-    model_graphs.build(meshes, _grid(), 0.6, 1.5), _config([2, 1], num_sources=4, squashed={"num_sources": 8})
+    model_graphs.build(meshes, _grid(), 0.6, 1.5), _config([2, 1, 1], num_sources=4, squashed={"num_sources": 8})
   )
   assert [(c["lower"], c["upper"]) for c in results["coverage"]] == [("grid", "mesh_0"), ("mesh_0", "mesh_1")]
   assert results["coverage"][1]["lower_in_both"]["percent"] == 100.0
@@ -548,16 +550,25 @@ def test_cli_prints_tables_and_writes_described_statistics(mask_path, tmp_path, 
   result = CliRunner().invoke(commands.graph_statistics_command, [*arguments[:2], "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   assert "Quality targets" in result.output and sorted(tmp_path.iterdir()) == files
-  two_meshes = config_path.read_text().replace("message_passing_steps = [1]", "message_passing_steps = [1, 1]")
+  two_meshes = config_path.read_text().replace("message_passing_steps = [1]", "message_passing_steps = [1, 1, 1]")
   config_path.write_text(two_meshes)
   result = CliRunner().invoke(
     commands.graph_statistics_command, [*arguments[:2], "--json", str(tmp_path / "other.json")]
   )
-  assert result.exit_code != 0 and "1 meshes for 2 message passing steps" in str(result.exception)
+  assert result.exit_code != 0 and "3 numbers, not the 1 of a V-cycle over 1 meshes" in str(result.exception)
 
 
 @pytest.mark.parametrize(
-  ("splits", "steps"), [((1,), [0]), ((1,), [1]), ((1,), [2]), ((2, 1), [1, 2]), ((2, 1), [2, 0]), ((2, 1), [0, 1])]
+  ("splits", "steps"),
+  [
+    ((1,), [0]),
+    ((1,), [1]),
+    ((1,), [2]),
+    ((2, 1), [1, 2, 1]),
+    ((2, 1), [2, 0, 1]),
+    ((2, 1), [0, 0, 0]),
+    ((2, 1), [0, 1, 0]),
+  ],
 )
 def test_squashed_reach_equals_the_matrix_product(splits, steps):
   """Propagating boolean indicator vectors through the operations gives the columns (forward) and rows (backward) of
@@ -615,10 +626,11 @@ def test_message_passing_steps_reach_every_node_within_that_many_hops():
   )
 
 
-@pytest.mark.parametrize("steps", [1, 2])
+@pytest.mark.parametrize("steps", [1, 2, (1, 1, 1), (1, 0, 1), (0, 1, 0), (0, 1, 1)])
 def test_reach_matches_the_models_dependencies(steps):
   """`reach` describes the dependencies of a Leviathan model built with moby-dick's code (random weights, 5° grid
-  with land, icosahedral mesh with 3 refinements, so that a grid point reaches about 2–30 % of the others):
+  with land, icosahedral mesh with 3 refinements, so that a grid point reaches about 2–30 % of the others; also with a
+  coarser mesh, as a V-cycle, where a mesh without steps hands on only what it gets):
   - perturbing the input at a grid point changes the output only inside its domain of influence (forward reach);
   - the forward-mode derivative of the outputs with respect to that input is nonzero exactly on that domain (a finite
     perturbation leaves some points of the domain unchanged: their derivative, below 1e-6, is lost in float32
@@ -626,12 +638,25 @@ def test_reach_matches_the_models_dependencies(steps):
   - the gradient of the output at a grid point with respect to the inputs is nonzero exactly on its receptive field
     (backward reach).
   Both directions are thus exact: `reach` misses no dependency and adds none."""
-  lat, lon = np.arange(-87.5, 90.0, 5.0), np.arange(0.0, 360.0, 5.0)
+  # Longitudes off the meridians of the mesh's edges, where a point would have an interpolation weight of 0.
+  lat, lon = np.arange(-87.5, 90.0, 5.0), np.arange(0.0, 360.0, 5.0) + 0.7
   mask = np.broadcast_to(lat[:, None] < 70.0, (lat.size, lon.size)).copy()
   mask[10:14, 20:30] = False  # A continent: grid points without nodes, and coasts.
-  mesh = icosahedral.get_multi_mesh_data(3)
-  settings = LeviathanConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1)
-  model_graph_set = model_graphs.build([mesh], Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
+  meshes = [icosahedral.get_multi_mesh_data(3)]
+  decoder = "gnn"
+  if isinstance(steps, tuple):
+    # Two meshes with the edges of their own triangles only, so that no edge spans the domain. The coarser one covers the
+    # south only: finer nodes in the north get nothing from it, and those on its edges have interpolation weights of 0.
+    meshes, decoder = [icosahedral.get_multi_mesh_data(splits) for splits in (3, 2)], "interpolation"
+    for i, mesh in enumerate(meshes):
+      vertices, faces = mesh.mesh_graph.vertices, mesh.mesh_graph.faces
+      if i:
+        used, faces = np.unique(faces[vertices[faces][:, :, 2].max(axis=1) < 2e6], return_inverse=True)
+        vertices, faces = vertices[used], faces.reshape(-1, 3)
+      own_edges = dataclasses.replace(mesh.mesh_graph, vertices=vertices, faces=faces, edges=faces_to_edges(faces))
+      meshes[i] = dataclasses.replace(mesh, mesh_graph=own_edges, mesh_size=None)
+  settings = LeviathanConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1, decoder=decoder)
+  model_graph_set = model_graphs.build(meshes, Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
   task = Task(
     input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
   )
@@ -666,7 +691,7 @@ def test_reach_matches_the_models_dependencies(steps):
   unperturbed = np.asarray(predict(zos))
 
   built = graphs.graph_list(model_graph_set)
-  operations, sizes = squashed.schedule(built, [steps]), squashed.node_sizes(built)
+  operations, sizes = squashed.schedule(built, settings.cycle_steps), squashed.node_sizes(built)
   points = np.flatnonzero(mask.reshape(-1))  # Grid node -> flattened grid point.
   nodes = np.array([0, len(points) // 3, len(points) // 2, len(points) - 1])
   domains = squashed.reach(operations, sizes, "grid", nodes)
@@ -679,8 +704,11 @@ def test_reach_matches_the_models_dependencies(steps):
 
   for node, domain, receptive_field in zip(nodes, map(on_grid, domains), map(on_grid, receptive_fields), strict=True):
     i, j = np.unravel_index(points[node], mask.shape)
-    # Non-trivial sets: more than the point itself, far from the whole ocean.
-    assert 1 < domain.sum() < mask.sum() // 2 and 1 < receptive_field.sum() < mask.sum() // 2
+    # Non-trivial sets: far from the whole ocean, and more than the point itself, except in the north when only the coarser
+    # mesh, which does not cover it, has steps.
+    alone = steps == (0, 1, 0) and lat[i] > 20
+    assert (domain.sum() == 1) == (receptive_field.sum() == 1) == alone
+    assert domain.sum() < mask.sum() // 2 and receptive_field.sum() < mask.sum() // 2
     changed = np.asarray(predict(zos.at[0, 0, i, j].add(1.0))) != unperturbed
     assert changed[i, j] and not np.any(changed & ~domain), node
     _, derivative = jax.jvp(predict, (zos,), (jnp.zeros_like(zos).at[0, 0, i, j].set(1.0),))
@@ -688,6 +716,13 @@ def test_reach_matches_the_models_dependencies(steps):
     weights = jnp.zeros(mask.shape, jnp.float32).at[i, j].set(1.0)
     dependencies = np.asarray(gradient(zos, weights))[0, 0] != 0
     np.testing.assert_array_equal(dependencies, receptive_field, err_msg=f"node {node}")
+
+
+def test_the_steps_must_be_those_of_a_v_cycle():
+  """One number per mesh, as before the V-cycle, is an error for a hierarchy: the steps on the way up are missing."""
+  built = _built([icosahedral.get_multi_mesh_data(s) for s in (2, 1)], _grid(), 0.6)
+  with pytest.raises(ValueError, match="2 meshes need 3 numbers of steps"):
+    squashed.schedule(built, [1, 1])
 
 
 def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
@@ -699,7 +734,7 @@ def test_hierarchy_keeps_the_paths_of_the_finer_mesh():
   hierarchy = _built(meshes, grid, 0.6)
   single = _built(meshes[:1], grid, 0.6)
   nodes = np.arange(hierarchy[0].sender_nodes.size)
-  with_coarse = squashed.reach(squashed.schedule(hierarchy, [1, 1]), squashed.node_sizes(hierarchy), "grid", nodes)
+  with_coarse = squashed.reach(squashed.schedule(hierarchy, [1, 1, 0]), squashed.node_sizes(hierarchy), "grid", nodes)
   alone = squashed.reach(squashed.schedule(single, [1]), squashed.node_sizes(single), "grid", nodes)
   assert np.all(with_coarse | ~alone) and with_coarse.sum() > alone.sum()
 
@@ -735,7 +770,7 @@ def test_regions_are_the_nodes_inside_their_polygons():
   np.testing.assert_array_equal(regions.in_region(nodes, [square, triangle]), [True, True, True, False, True])
 
 
-@pytest.mark.parametrize(("splits", "steps"), [((2,), [1]), ((2, 1), [1, 1])])
+@pytest.mark.parametrize(("splits", "steps"), [((2,), [1]), ((2, 1), [1, 1, 1])])
 def test_basin_connectivity_matches_the_matrix_product(splits, steps):
   """The shares of each region's nodes whose input reaches the other equal those of the squashed adjacency (dense
   matrix product), and the fewest steps that connect the regions are the smallest n whose adjacency with n steps on every
@@ -752,7 +787,7 @@ def test_basin_connectivity_matches_the_matrix_product(splits, steps):
 
   def fewest(sources, targets):
     for n in range(9):
-      if _reach_matrix(built, [n] * len(splits))[np.ix_(targets, sources)].any():
+      if _reach_matrix(built, [n] * len(steps))[np.ix_(targets, sources)].any():
         return n
     return None
 
@@ -833,7 +868,7 @@ def test_shipped_settings_describe_the_production_model(data_dir):
   )
   training = read_configs(configs / "training" / "production_run.toml", schema=TrainingConfig)
   assert settings.graph == training.graph.path
-  assert settings.message_passing_steps == [training.model.gnn_msg_steps]
+  assert settings.message_passing_steps == list(training.model.cycle_steps)
 
 
 def test_graph_statistics_is_imported_only_when_it_runs():
