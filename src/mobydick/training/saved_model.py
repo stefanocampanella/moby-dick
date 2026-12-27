@@ -15,8 +15,8 @@
 """The saved model, written at the end of training: a Zarr v3 directory with consolidated metadata, whose root group
 holds the settings (attribute `settings`, JSON validated by `SavedModelSettings`) and the parameters (group `params`:
 the parameter `name` of the Haiku module `path` is the array `params/<path>/<name>`, one chunk, compressed with Blosc).
-The graphs the model was trained on stay in their graph store, and the residual scales in tendency_std: running the
-model needs both."""
+The settings include the scales of the normalization, a few numbers per variable and level. Running the model also needs
+the graph store it was trained on, and the sea fraction of the training store: normalized inputs are 0 outside the sea."""
 
 import dataclasses
 import json
@@ -32,6 +32,7 @@ from jax.experimental import multihost_utils
 from pydantic import BaseModel, ConfigDict, field_validator
 from zarr.codecs import BloscCodec
 
+from mobydick.data.stores import Scales
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.task import Task
 from mobydick.training.config import TrainingConfig
@@ -45,12 +46,19 @@ _COMPRESSOR = BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")
 
 
 class SavedModelSettings(BaseModel):
-  """What a saved model was trained with: the model's settings and the task, at the depth positions it was trained on."""
+  """What a saved model was trained with: the model's settings, the task at the depth positions it was trained on, and
+  the normalization of its inputs and of the changes it predicts."""
 
   model_config = ConfigDict(extra="forbid", frozen=True)
 
   model: LeviathanConfig
   task: Task
+  # Inputs and forcings are given to the model as (x - mean) / std, except those of skip_names, as they are; it predicts
+  # the daily change of a target over diff_std. Per statistic and variable: a number, or one per depth position.
+  scales: dict[str, dict[str, float | list[float]]]
+  skip_names: tuple[str, ...]
+  # Whether the model computes in bfloat16 (float32 otherwise).
+  bfloat16: bool
   description: str
   license: str
 
@@ -121,14 +129,29 @@ def _move_into_place(temporary: pathlib.Path, output_path: pathlib.Path) -> None
 
 
 def save_model(
-  output_path: pathlib.Path, configs: TrainingConfig, task: Task, params: Params, *, overwrite: bool = False
+  output_path: pathlib.Path,
+  configs: TrainingConfig,
+  task: Task,
+  scales: Scales,
+  params: Params,
+  *,
+  overwrite: bool = False,
 ) -> None:
-  """Save the model's settings and parameters to the directory output_path (an existing saved model is replaced with
+  """Save the model's settings (with the scales it was trained with) and parameters to the directory output_path (an existing saved model is replaced with
   overwrite). Every process takes part (the parameters are global arrays); the first one writes, into a temporary
   directory beside output_path that takes its place when complete, so that an interrupted save leaves the previous
   model (or none), never a partial one."""
   settings = SavedModelSettings(
-    model=configs.model, task=task, description=configs.description, license=configs.license
+    model=configs.model,
+    task=task,
+    scales={
+      statistic: {str(name): values.values.tolist() for name, values in dataset.items()}
+      for statistic, dataset in scales._asdict().items()
+    },
+    skip_names=tuple(configs.normalization.skip_names),
+    bfloat16=configs.policy.bfloat16,
+    description=configs.description,
+    license=configs.license,
   )
   # Every process checks (a shared filesystem), so that none waits for a primary that failed; the barrier keeps the
   # primary from writing before all have checked.

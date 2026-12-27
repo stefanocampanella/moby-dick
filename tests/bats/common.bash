@@ -27,7 +27,7 @@ common_setup() {
     # Module systems such as Lmod export `module` as a shell function, which would win over the stand-in on PATH.
     unset -f module ml 2> /dev/null || true
     # Nothing of the caller's site environment reaches the scripts.
-    unset APPTAINER_IMAGE APPTAINERENV_PREPEND_PATH DATA_ROOT DATA_DIR DATASET MASK TENDENCY_STD GEOMETRY_DIR \
+    unset APPTAINER_IMAGE APPTAINERENV_PREPEND_PATH DATA_ROOT DATA_DIR DATASET MASK SCALES GEOMETRY_DIR \
         PROJECT_DIR CONFIG_DIR OUTPUT_DIR TRAIN_DIR TB_DIR LOG_DIR LOG_LEVEL SLURM_SUBMIT_DIR SLURM_JOB_ID \
         SLURM_CPUS_PER_TASK
     export HOME="${BATS_TEST_TMPDIR}/home"

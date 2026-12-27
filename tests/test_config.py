@@ -57,10 +57,8 @@ def test_data_paths_are_joined_to_the_data_directory(tmp_path, data_dir):
   xarray through fsspec) kept, so that settings files work wherever the data are; validated by hand, without a data
   directory, a path stays as it is."""
   path = tmp_path / "config.toml"
-  path.write_text('relative = "geometry/mesh.zarr"\nabsolute = "/srv/mask"\nurl = "s3://bucket/tendency_std"\n')
-  expected = _Inputs(
-    relative=str(data_dir / "geometry/mesh.zarr"), absolute="/srv/mask", url="s3://bucket/tendency_std"
-  )
+  path.write_text('relative = "geometry/mesh.zarr"\nabsolute = "/srv/mask"\nurl = "s3://bucket/scales"\n')
+  expected = _Inputs(relative=str(data_dir / "geometry/mesh.zarr"), absolute="/srv/mask", url="s3://bucket/scales")
   assert read_configs(path, schema=_Inputs) == expected
   assert _Inputs.model_validate({"relative": "a", "absolute": "/b"}) == _Inputs(relative="a", absolute="/b")
 

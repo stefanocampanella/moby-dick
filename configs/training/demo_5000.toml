@@ -91,12 +91,12 @@ vo = 1.0
 [graph]
 path = "geometry/uniform_120km.zarr"
 
-# Value of the points outside the loss masks (the mask of the graph store and tendency_std > 0).
+# Value of missing inputs and targets.
 [mask]
 fill_value = 0.0
 
 # Training store written by moby-dick make-training-store, read with TensorStore; task.levels are selected here and
-# in tendency_std.
+# in the scales.
 [dataset]
 path = "dataset"
 # TensorStore concurrency of file I/O and decoding, per process (each Grain worker has its own).
@@ -113,8 +113,12 @@ local_batch_size = 1
 # Grain reader and multiprocessing options are read from MOBYDICK_GRAIN_* environment variables, see
 # mobydick.data.grain_runtime.GrainRuntimeConfig and clusters/jupiter/.env.
 
+# Inputs and forcings: minus the mean, over the standard deviation of each variable and level; the predicted changes: over
+# the root mean square daily change (statistics of the training store, moby-dick compute-scales).
 [normalization]
-skip_names = ["year_progress_cos", "year_progress_sin"]
+scales = "scales"
+# Passed as they are: static fields (min-max normalized in the store) and the year progress.
+skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progress_sin"]
 
 [policy]
 names_which_can_be_saved = []
@@ -128,14 +132,8 @@ prevent_cse = false
 scan = true
 # Update edge sets with more edges in chunks of this many edges (0: off).
 edge_chunk_size = 0
-
-# Standard deviation of the one-step tendencies (residual normalization), read with xarray.open_dataset (read table:
-# its options; training requires chunks=None, the default when chunks is omitted).
-[tendency_std]
-path = 'tendency_std'
-
-[tendency_std.read]
-engine = "zarr"
+# Run the model in bfloat16 (false: float32, twice the memory).
+bfloat16 = true
 
 [optimizer.schedule]
 name = 'warmup_cosine_decay_schedule'

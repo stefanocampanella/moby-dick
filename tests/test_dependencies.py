@@ -142,8 +142,8 @@ def test_settings_import_only_settings(path):
   assert all("config" in name.split(".")[1:3] or name.split(".")[1] == "task" for name in imported), imported
 
 
-# Settings that forward their extra keys: to xarray.open_dataset and to an optax transformation.
-FORWARDING = {"mobydick.data.config.ReadConfig", "mobydick.training.config.NamedOptaxConfig"}
+# Settings that forward their extra keys: to an optax transformation.
+FORWARDING = {"mobydick.training.config.NamedOptaxConfig"}
 
 
 @pytest.mark.parametrize("path", CONFIG_MODULES, ids=lambda path: str(path.relative_to(PACKAGE)))

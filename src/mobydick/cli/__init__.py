@@ -32,7 +32,7 @@ from mobydick.config import DATA_DIR_ENVVAR, DATA_DIR_KEY
 COMMANDS = {
   "compute-climatology": ("mobydick.data.commands", "compute_climatology", None),
   "compute-mask": ("mobydick.data.commands", "compute_mask", None),
-  "compute-tendency-std": ("mobydick.data.commands", "compute_tendency_std", None),
+  "compute-scales": ("mobydick.data.commands", "compute_scales", None),
   "download": ("mobydick.data.commands", "download", None),
   "graph-statistics": ("mobydick.graph_statistics.commands", "graph_statistics_command", None),
   "make-icosahedral-mesh": ("mobydick.graphs.commands", "make_icosahedral_mesh", None),

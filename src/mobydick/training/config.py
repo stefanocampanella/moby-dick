@@ -14,7 +14,6 @@
 # limitations under the License.
 """Validated training settings, independent of the training runtime."""
 
-import warnings
 from typing import Annotated
 
 from pydantic import (
@@ -23,19 +22,18 @@ from pydantic import (
   Field,
   NonNegativeInt,
   PositiveInt,
-  ValidationInfo,
-  field_validator,
   model_validator,
 )
 
-from mobydick.data.config import GrainDatasetConfig, SourceConfig, StoreConfig
+from mobydick.config import DataPath
+from mobydick.data.config import GrainDatasetConfig, StoreConfig
 from mobydick.graphs.config import GraphStoreConfig
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.task import Task
 
 
 class MaskConfig(BaseModel):
-  """The value of the points outside the loss masks (the grid mask of the graph store and tendency_std > 0)."""
+  """The value of missing inputs and targets."""
 
   model_config = ConfigDict(extra="forbid")
 
@@ -69,12 +67,27 @@ class PolicyConfig(BaseModel):
     description="If positive, update edge sets with more edges in chunks of this many edges, one after the other, "
     "so that only one chunk of gathered features and MLP intermediates is alive at a time. 0: off.",
   )
+  bfloat16: bool = Field(
+    default=True,
+    description="Run the model in bfloat16. False: in float32, with twice the memory, e.g. for inputs whose daily "
+    "changes are below bfloat16's resolution of the normalized values (2^-8 near 1), as those of raw deep salinity.",
+  )
 
 
 class NormalizationConfig(BaseModel):
+  """How the fields of the training store are normalized for the model, per variable and level."""
+
   model_config = ConfigDict(extra="forbid")
 
-  skip_names: list[str] = Field(default_factory=list)
+  scales: DataPath = Field(description="Statistics of the training store (moby-dick compute-scales)")
+  residual_scales: DataPath | None = Field(
+    default=None,
+    description="Statistics whose daily changes normalize the predicted changes, those of another store: two models "
+    "trained on different representations of the fields (anomalies, raw fields) then have the same loss. None: `scales`",
+  )
+  skip_names: list[str] = Field(
+    default_factory=list, description="Inputs and forcings passed as they are (static fields, year progress)"
+  )
 
 
 class NamedOptaxConfig(BaseModel):
@@ -143,7 +156,6 @@ class TrainingConfig(BaseModel):
   policy: PolicyConfig = Field(default_factory=PolicyConfig)
   grain_dataset: GrainDatasetConfig
   dataset: StoreConfig
-  tendency_std: SourceConfig
   optimizer: OptimizerConfig
   checkpoints: CheckpointConfig = Field(default_factory=CheckpointConfig)
   validation: ValidationConfig | None = None
@@ -156,16 +168,3 @@ class TrainingConfig(BaseModel):
         f"validation.interval_steps ({self.validation.interval_steps}): checkpoints are ranked by validation loss."
       )
     return self
-
-  @field_validator("tendency_std")
-  @classmethod
-  def warn_about_chunks(cls, source: SourceConfig, info: ValidationInfo):
-    if source.read.chunks is not None:
-      warnings.warn(
-        f"{info.field_name}.read.chunks={source.read.chunks!r}: training currently requires "
-        "chunks=None. The configured value is forwarded unchanged; omit chunks "
-        "to use the required default.",
-        UserWarning,
-        stacklevel=2,
-      )
-    return source

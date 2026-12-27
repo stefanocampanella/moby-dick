@@ -28,7 +28,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   stderr, on rank 0 only, `MOBYDICK_NO_BANNER=1` to silence it; `python -m mobydick` works too; paths of inputs in the
   settings files are relative to the data directory, `moby-dick --data-dir DIR` or `MOBYDICK_DATA_DIR`, default the
   current directory, unless absolute (since 16 Dec 2026; before, absolute container paths `/data/...`), and the
-  shipped configs name them `geometry/…`, `dataset`, `tendency_std`, `mask`, `bathymetry/…`):
+  shipped configs name them `geometry/…`, `dataset`, `scales`, `mask`, `bathymetry/…`):
   `moby-dick train CONFIG.toml OUTPUT TRAIN_CKPT`,
   `moby-dick make-ocean-mesh CONFIG.toml OUTPUT.zarr [--msh FILE]` (mesh from `configs/mesh/*.toml`, written with the
   grid of the training mask and the model's graphs as a graph store, see "Graph stores" below; `--msh` also writes the
@@ -123,11 +123,11 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
     Marmara and Azov pairs, which Black Sea–Aegean covers).
 - Training run on JUPITER: `sbatch [--account=… --nodes=N] clusters/jupiter/slurm/train.slurm [--env-file F]
   [--config-dir D] [--tb-dir D] CONFIG_NAME OUTPUT_NAME TRAIN_CKPT_NAME`. It sources `clusters/jupiter/.env`
-  (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the standardized anomaly
-  store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
+  (data paths, Grain and zarr settings) and calls `scripts/train.sh`, which binds DATASET (the training
+  store), SCALES (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
   14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands). Since 17 Dec 2026 `.env` and JUBE's
-  `training.xml` point at the ARCO-OCEAN v2 stores in `$FSCRATCH/graphcast/data/anomalies_v2/` (`zarr_v3_lexi`,
-  `seafrac_mask`, `tendency_std`), which are still to be written with the shipped configs; the v1 stores stay
+  `training.xml` point at the ARCO-OCEAN v2 stores in `$FSCRATCH/graphcast/data/ocean_v2/` (`anomalies.zarr`, `mask`,
+  `scales` since 23 Dec 2026), which are still to be written with the shipped configs; the v1 stores stay
   in `anomalies/` until the v2 baselines exist.
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
@@ -139,8 +139,8 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   `download.sh` with `--mask` and `--tendency-std`). `download DATASET OUTPUT --config configs/data/dataset.toml
   [--dataset-ref REF]` (the local copy), `compute-mask DATASET OUTPUT --config configs/data/mask.toml` (from the copy),
   `compute-climatology DATASET OUTPUT --config configs/data/climatology.toml`, `make-training-store DATASET CLIMATOLOGY
-  OUTPUT --config configs/data/training_store.toml`, `compute-tendency-std STORE OUTPUT --config
-  configs/data/tendency_std.toml`. See "Local copy of the dataset", "Climatology" and "Training store".
+  OUTPUT --config configs/data/training_store.toml`, `compute-scales STORE OUTPUT`. See "Local copy of the
+  dataset", "Climatology", "Training store" and "Normalization".
 - `--set KEY=VALUE` (every command, `train.sh` too; since 23 Dec 2026) overrides a setting of the TOML file: a dotted key and
   a TOML value (text that is none is taken as a string), validated with the rest (`mobydick.config.apply_overrides`).
   The stores of `download` keep the final settings in their attribute `settings`.
@@ -294,6 +294,28 @@ copy and its climatology, which must be of the same snapshot.
   min-max normalized but those in `unnormalized`; the TOA radiation added (`[toa]`); no night rule for `ssrd`.
 - **Provenance:** the attributes hold the snapshot, the settings of the store and of the climatology, its epoch and period.
 - The normals are computed block by block from the coefficients, which are held once in memory (8.5 GB at 0.25°).
+
+## Normalization
+
+`moby-dick compute-scales STORE OUTPUT` (`data/scales.py`, since 23 Dec 2026, instead of `compute-tendency-std`): for every
+variable of the training store that varies in time, per level as in GraphCast, `mean`, `std` and `diff_std` (root mean
+square daily change), over the sea (where the grid nodes are), weighted by sea area, over the climatology's period (from the
+store's attributes, so the two cannot differ). Training (`[normalization] scales`) gives the model (x − mean) / std and
+predicts the daily change / diff_std.
+
+- **The mean** is 0 for anomalies (at most 4e-6 std at 1°); raw fields need it (`so`: 34.7 psu, std 0.07–2).
+- **Land:** the store has 0 there, which would become −mean / std (raw `so`: −17 at the surface, −522 at the deepest level):
+  `InputNormalization` sets normalized values to 0 outside the sea at each level.
+- **Cells do not matter one by one:** no floor, no rule for near-constant cells. The loss mask is the sea at each level
+  (`seafrac > 0`) and decoded from the mesh (before, `tendency_std > 0` of the cell). At 1° the largest |value| of `so`
+  goes from 2e11 (z-scores) to 228.
+- **`skip_names`** lists the variables passed as they are (static fields, year progress); any other without scales is an error.
+- **`residual_scales`** takes the daily changes from other scales: a model of raw fields with those of the anomalies has the
+  same loss as a model of anomalies (an error of the anomaly is the same error of the field).
+- **Resolution:** at 0.25° deep `so` changes in steps of 1.7e-4 psu (GLORYS12's packing), so 60 % of its daily changes are 0
+  at 2,900 m and 74 % at 4,400 m; a scale per cell would amplify that rounding. bfloat16 resolves the anomalies, but not
+  the daily changes of raw fields, below 2^-7 of the std on 17 of 49 levels of `so` and 11 of `thetao`: train on raw
+  fields with `[policy] bfloat16 = false` to tell the effect of the precision from that of the representation.
 
 ## Standardized anomaly stores (until 23 Dec 2026)
 
@@ -734,7 +756,7 @@ by its sea share (median ratio 1.05, 1st percentile 0.005 for nearly-land coasta
 **Training loop** (`training/loop.py`, `loop.run`; the command in `training/commands.py`; helpers in `training/`:
 `predictor`, `optimizer`, `checkpoints`, `saved_model`, `parallel`, `tensorboard`, `memory`, `loss_masks`): reads the
 graphs (`get_graphs` →
-`graph_store.read_graph_store`, `[graph] path`; the dataset and tendency_std must have the file's grid), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
+`graph_store.read_graph_store`, `[graph] path`; the training store must have the file's grid), the predictor, an optax optimizer from named transformations, Orbax checkpoints,
 TensorBoard logging, and a data-parallel map over the device mesh (`training.parallel.data_parallel`). The train step is
 lowered and compiled once; its XLA memory analysis (`training.memory.run_analysis_and_report`, "Memory usage" in the
 log) predicts GPU OOM before training starts.
@@ -780,9 +802,8 @@ log) predicts GPU OOM before training starts.
 
 **Predictor stack** (`training.predictor.get_predictor`), outermost first:
 `Mask` (`predictors/mask.py`, per-variable loss masks, sea-area weights) → `OutputNormalization` (`predictors/normalization.py`, residuals
-/ tendency_std) →
-[`InputNormalization`, only with input statistics; the standardized store needs none] → `Bfloat16Cast`
-(`predictors/casting.py`)
+/ the daily change of each level) → `InputNormalization` (minus the mean, over the std of each level; 0 outside the sea) →
+`Bfloat16Cast` (`predictors/casting.py`, `[policy] bfloat16`)
 → the model of `[model] architecture` (`models.MODELS`; `Leviathan`, `leviathan/model.py`). Training is one-step;
 `predictors/autoregressive.py` / `predictors/rollout.py` handle multi-step.
 
@@ -797,8 +818,8 @@ which cannot be loaded any more; in PR #25, of the same day, Orbax directories) 
 `name` of Haiku module `path` as the array `params/<path>/<name>`, one chunk, Blosc-zstd with shuffle) and
 `SavedModelSettings` as JSON in the root group's attributes (`settings`: the frozen `[model]` settings, the task with
 its levels resolved to depth positions, description, license); process 0 writes host copies into a temporary sibling
-directory renamed when complete, and `--overwrite` replaces only a saved model. No mesh, grid or tendency_std:
-running one needs its graph store and tendency_std (decided).
+directory renamed when complete, and `--overwrite` replaces only a saved model. No mesh, grid or scales:
+running one needs its graph store and scales (decided).
 `load_model` restores the parameters as host numpy arrays whatever devices trained them. The model's settings are the
 pydantic `LeviathanConfig` (frozen), the task one frozen pydantic `mobydick.task.Task` (the `[task]` table; `levels`
 may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the task at the dataset's levels, which
@@ -824,7 +845,7 @@ geodesic edge features use `geometry/gis.py`.
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
 the standardized anomaly store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
-workers; residuals are normalized with `tendency_std`, and the boolean surface mask (from `moby-dick compute-mask`) comes
+workers; inputs and residuals are normalized with the scales, and the boolean surface mask (from `moby-dick compute-mask`) comes
 from the graph store. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
 GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 1 worker x 2 threads.

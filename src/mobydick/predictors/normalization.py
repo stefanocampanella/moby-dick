@@ -39,21 +39,23 @@ def normalize[Values: (xarray.Dataset, xarray.DataArray)](
   locations: xarray.Dataset | None,
   skip_names: Iterable[str] | None = None,
 ) -> Values:
-  """Normalize variables using the given scales and (optionally) locations."""
-  skip_names = skip_names or {}
+  """Normalize variables using the given scales and (optionally) locations; those in skip_names are returned as they are."""
+  skip_names = skip_names or ()
 
   def normalize_array(array):
     if array.name is None:
       raise ValueError("Can't look up normalization constants because array has no name.")
+    if array.name in skip_names:
+      return array
     if locations is not None:
       if array.name in locations:
         array = array - locations[array.name].astype(array.dtype)
-      elif array.name not in skip_names:
+      else:
         logger.warning("No normalization location found for %s", array.name)
     if scales is not None:
       if array.name in scales:
         array = array / scales[array.name].astype(array.dtype)
-      elif array.name not in skip_names:
+      else:
         logger.warning("No normalization scale found for %s", array.name)
     return array
 
@@ -88,7 +90,9 @@ def unnormalize[Values: (xarray.Dataset, xarray.DataArray)](
 class InputNormalization(base.Predictor):
   """Normalizes inputs and forcings with `scales` and (optionally) `locations`; targets and predictions unchanged.
 
-  Variables in `skip_names` (e.g. derived features already in [-1, 1]) are passed unchanged. Nest it inside
+  Variables in `skip_names` (static fields, and derived features already in [-1, 1]) are passed unchanged. With
+  `sea_masks` (training.loss_masks.get_sea_masks), normalized variables are 0 outside the sea at their level: the 0 the
+  store holds there would become -mean / std, which for raw fields is far from any value of the sea. Nest it inside
   `OutputNormalization`, which needs the original inputs to compute residuals.
   """
 
@@ -98,18 +102,32 @@ class InputNormalization(base.Predictor):
     scales: xarray.Dataset | None,
     locations: xarray.Dataset | None = None,
     skip_names: Iterable[str] | None = None,
+    sea_masks: xarray.Dataset | None = None,
   ):
     if scales is None and locations is None:
       raise ValueError("InputNormalization needs scales or locations: without them, do not wrap the predictor.")
     self._predictor = predictor
     self._scales = scales
     self._locations = locations
-    self._skip_names = skip_names
+    self._skip_names = skip_names or ()
+    self._sea_masks = sea_masks
+
+  def _mask_land(self, values: xarray.Dataset) -> xarray.Dataset:
+    if self._sea_masks is None:
+      return values
+    masks = self._sea_masks
+    return values.assign(
+      {
+        name: array.where(masks["volume" if "level" in array.dims else "surface"], 0).transpose(*array.dims)
+        for name, array in values.items()
+        if name not in self._skip_names
+      }
+    )
 
   def _normalize(self, inputs: xarray.Dataset, forcings: xarray.Dataset) -> tuple[xarray.Dataset, xarray.Dataset]:
     return (
-      normalize(inputs, self._scales, self._locations, skip_names=self._skip_names),
-      normalize(forcings, self._scales, self._locations, skip_names=self._skip_names),
+      self._mask_land(normalize(inputs, self._scales, self._locations, skip_names=self._skip_names)),
+      self._mask_land(normalize(forcings, self._scales, self._locations, skip_names=self._skip_names)),
     )
 
   def __call__(
@@ -135,8 +153,7 @@ class OutputNormalization(base.Predictor):
   """Makes the inner predictor predict normalized residuals, or normalized targets, and maps its predictions back.
 
   - With `residual_scales`, a target variable that is also an input is predicted as the residual (target - last
-    input) / residual scale, which roughly standardizes the targets (as GraphCast does). Residual scales are 0 where a
-    series is constant (excluded from the loss): residuals are divided by 1 there, and predictions keep the input.
+    input) / residual scale, which roughly standardizes the targets (as GraphCast does).
   - Other target variables (or all of them, without `residual_scales`) are predicted directly, normalized with
     `scales` and `locations` if given.
 
@@ -156,10 +173,8 @@ class OutputNormalization(base.Predictor):
     self._scales = scales
     self._locations = locations
     if residual_scales is None:
-      self._residual_divisors = None
       logger.info("No residual scales: target variables are predicted directly.")
     else:
-      self._residual_divisors = xarray_tree.map_structure(lambda scale: scale.where(scale > 0, 1), residual_scales)
       logger.info("Target variables that are inputs are predicted as residuals divided by the residual scales.")
 
   def _is_residual(self, name, inputs: xarray.Dataset) -> bool:
@@ -170,7 +185,7 @@ class OutputNormalization(base.Predictor):
       raise ValueError("OutputNormalization only supports predicting a single timestep.")
     if self._is_residual(target.name, inputs):
       residual = target - inputs[target.name].isel(time=-1)
-      return normalize(residual, self._residual_divisors, None)
+      return normalize(residual, self._residual_scales, None)
     return normalize(target, self._scales, self._locations)
 
   def _unnormalize_prediction(self, inputs: xarray.Dataset, prediction: xarray.DataArray) -> xarray.DataArray:

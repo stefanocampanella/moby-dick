@@ -11,8 +11,6 @@ starting with the date it was finished, followed by what was done and, when know
   CLAUDE.md), the largest `tp` score against the other forcings' tails, |z| > 10 in partial cells with small `seafrac`;
   then the baselines (`demo_5000`, `production_run`) with scores per year and for the polar caps, and retire the v1
   stores and their tendency_std. Rebuild the image first (icechunk). **EXTREME PRIORITY**
-* Decide on a tendency_std floor from the 1° and 0.25° numbers (deep `thetao`/`so` reach 3–8e-4; CLAUDE.md,
-  "Periods and splits"). (Medium priority)
 * Deferred until the baselines' per-year scores exist (ARCO-OCEAN v2 plan):
   * drift beyond the 1993–2023 normal (`zos` +1.0 in 2024–2026): subtract the daily global mean of `zos`, a per-cell
     linear trend fitted on the training years, or a trend-aware normal in ARCO-OCEAN;

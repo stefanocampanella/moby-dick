@@ -1,7 +1,7 @@
 # Moby-Dick training benchmark (JUBE)
 
 Benchmarks Moby-Dick training on JUPITER at all 50 depth levels (`configs/training/production_run.toml`) while varying how the
-data is stored and read: the standardized anomaly store (sharded zarr v3) as a directory or a SquashFS image,
+data is stored and read: the training store (sharded zarr v3) as a directory or a SquashFS image,
 Grain workers and threads, TensorStore I/O threads, CPUs per task and node count, and the model size that fits in GPU
 memory. It follows the structure of the
 [AI4HPC JUBE benchmark](https://gitlab.jsc.fz-juelich.de/SLFSE/codes/ai4hpc/-/tree/master/Bench):
@@ -141,10 +141,10 @@ These follow from the dataloader investigations (login-node `test_dataloader.py`
   (`save_interval_steps = 1000000`; `production_run.toml` saves every 500 steps). The checkpoint time is still reported
   separately.
 - **Caching**: each workpackage uses a different seed, so that runs do not read samples cached by earlier
-  runs. The jobs read the standardized anomaly store written by `moby-dick standardize` (`zarr_v3_lexi`: zarr v3
+  runs. The jobs read the training store written by `moby-dick make-training-store` (`zarr_v3_lexi`: zarr v3
   sharded 8 time x all depths, the chunks of each shard in lexicographic order) or its SquashFS image
-  (`squashfs_v3_lexi`), both in `$FSCRATCH/graphcast/data/anomalies` so that only the format differs. The
-  mask (`moby-dick compute-mask`) and `tendency_std` are small and loaded once, the same for all formats.
+  (`squashfs_v3_lexi`), both in `$FSCRATCH/graphcast/data/ocean_v2` so that only the format differs. The
+  mask (`moby-dick compute-mask`) and the scales are small and loaded once, the same for all formats.
 - **Concurrent jobs share the file system**: jobs that run while many others read from `/e/scratch` see data
   stalls of seconds on single ranks (in `results/2026-10-22-final-v2`, jobs started after the I/O experiments
   were in full swing took 0.88 instead of 0.47 s per step, with the same median compute). Compare cases that ran
@@ -157,4 +157,4 @@ The training configuration is `configs/training/production_run.toml` with the me
 `checkpoints.save_interval_steps` overridden, so the benchmark follows changes to the model configuration.
 Jobs run `scripts/train.sh` with `--config-dir`, `--output-dir`, `--train-dir` and `--tb-dir` in the
 workpackage directory. It binds SquashFS images and zarr directories
-alike: both launchers accept either source type through `DATASET` and `TENDENCY_STD` (the mask is in the graph store).
+alike: both launchers accept either source type through `DATASET` and `SCALES` (the mask is in the graph store).

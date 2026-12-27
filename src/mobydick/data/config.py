@@ -13,11 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Validated settings of the data: the commands that prepare them (moby-dick download, compute-mask,
-compute-climatology, make-training-store, compute-tendency-std) and the sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
+compute-climatology, make-training-store, compute-scales) and the sections of a training config the data pipeline reads (dataset, grain_dataset; the task is
 `mobydick.task.Task`)."""
 
 import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import (
   BaseModel,
@@ -130,29 +130,13 @@ class TrainingStoreConfig(BaseModel):
     return self
 
 
-class TendencyStdConfig(BaseModel):
-  """Settings of the standard deviation of the one-step differences of the training store."""
+class ScalesConfig(BaseModel):
+  """Settings of the statistics that normalize the training store."""
 
   model_config = ConfigDict(extra="forbid")
 
-  variables: list[str] | None = Field(default=None, description="Time-dependent variables; all of them if omitted")
-  period: tuple[datetime.date, datetime.date] | None = Field(
-    default=None,
-    description="Days whose one-step differences are used (inclusive; e.g. the training years, so that the held-out "
-    "days do not enter the residual scales). None: the whole store",
-  )
-  time_chunk: PositiveInt = Field(default=256, description="Timesteps per Dask chunk (of one depth level)")
-  compressor: CompressorConfig = Field(default_factory=CompressorConfig)
-  zarr_format: Literal[2, 3] = 2
-  num_workers: PositiveInt = Field(default=8, description="Dask threads")
-  io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O, S3 requests, decoding")
-  attrs: dict[str, str] = Field(default_factory=dict, description="Global attributes of the output")
-
-  @model_validator(mode="after")
-  def check_period(self):
-    if self.period is not None and self.period[0] > self.period[1]:
-      raise ValueError("period must start before it ends")
-    return self
+  num_workers: PositiveInt = Field(default=8, description="Levels computed at the same time, each with a block of days")
+  io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O and decoding")
 
 
 class MaskConfig(BaseModel):
@@ -211,53 +195,6 @@ class ClimatologyConfig(BaseModel):
     if self.precipitation is not None and self.precipitation.variable in self.trend:
       raise ValueError(f"{self.precipitation.variable} is the precipitation variable: it has no trend")
     return self
-
-
-class ReadConfig(BaseModel):
-  """Options forwarded to xarray.open_dataset, including backend-specific keywords."""
-
-  model_config = ConfigDict(extra="allow")
-  engine: str | None = None
-  chunks: int | str | dict[str, int] | None = None
-  cache: bool | None = None
-  decode_cf: bool | None = None
-  mask_and_scale: bool | dict[str, bool] | None = None
-  decode_times: bool | dict[str, bool] | None = None
-  decode_timedelta: bool | dict[str, bool] | None = None
-  use_cftime: bool | None = None
-  concat_characters: bool | dict[str, bool] | None = None
-  decode_coords: bool | str | None = None
-  drop_variables: str | list[str] | None = None
-  inline_array: bool = False
-  chunked_array_type: str | None = None
-  from_array_kwargs: dict[str, Any] = Field(default_factory=dict)
-  backend_kwargs: dict[str, Any] = Field(default_factory=dict)
-  create_default_indexes: bool = True
-
-  @model_validator(mode="after")
-  def reject_path(self):
-    if "filename_or_obj" in (self.model_extra or {}):
-      raise ValueError("filename_or_obj must be specified using the source's path")
-    return self
-
-
-def source_read() -> ReadConfig:
-  return ReadConfig(engine="zarr", chunks=None)
-
-
-class SourceConfig(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  path: DataPath
-  read: ReadConfig = Field(default_factory=source_read)
-
-  @model_validator(mode="before")
-  @classmethod
-  def read_defaults(cls, values):
-    if isinstance(values, dict) and isinstance(values.get("read"), dict):
-      defaults = source_read().model_dump(exclude_unset=True)
-      return {**values, "read": {**defaults, **values["read"]}}
-    return values
 
 
 class StoreConfig(BaseModel):
