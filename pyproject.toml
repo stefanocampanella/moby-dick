@@ -106,6 +106,9 @@ dev = [
 notebooks = [
     "jupyterlab",
     "jupytext >= 1.19",
+    # The models of enso_ocean_atmosphere and zero_inflated_anomalies.
+    "scikit-learn",
+    "statsmodels",
 ]
 
 [build-system]
