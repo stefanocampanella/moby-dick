@@ -2636,3 +2636,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   the scan loops, where it would take 0.6–1.3 GiB more, but not in a processor of one step, whose loop XLA inlines.
 - **Choice** (as the notes suggest): the encoder's and decoder's inputs stay among those offloaded. At 0.25° they are
   2–5 GiB, which save 2 GiB on the device for 3–8 % more time.
+
+## 2026-12-27: the curriculum measured at 1°
+
+- **Experiment** (Leonardo, 8 nodes, about 710 h of the GPU budget against the 650 estimated; in pieces of 30 minutes in the debug queue): the
+  learning rate of the last phase on 2 autoregressive steps, a control on one step, then 2 to 6 steps. Table in `docs/training-curriculum.md`.
+- **Result:** 3e-5 is the best of three rates, a hundred times GraphCast's. Loss over 10 days −6.6 % with up to 4 steps, −8.5 % with up to 6, for
+  +2.6 and +4.4 % on the first day; the control gains nothing.
+- **Change** (`feature/training-curriculum`): `end_value = 3.0e-5` in `production_run.toml`. The curriculum stays at 4 steps, as decided.
+- **Limits:** one seed; 500 updates for each number of steps against 1,000 in production; the first 5,000 updates ended at 3e-7, not at 3e-5;
+  smoothing not measured.
