@@ -23,6 +23,7 @@ import pytest
 
 from mobydick.config import read_configs
 from mobydick.data.config import (
+  ClimatologyConfig,
   DownloadConfig,
   GrainDatasetConfig,
   MaskConfig,
@@ -130,6 +131,36 @@ def test_shipped_download_config_is_valid():
   configs = read_configs(CONFIG_DIR / "dataset.toml", schema=DownloadConfig)
   standardized = read_configs(CONFIG_DIR / "standardize.toml", schema=StandardizeConfig)
   assert configs.variables == standardized.variables and configs.period is None
+
+
+def test_shipped_climatology_config_is_valid():
+  """The shipped climatology is fitted over the training years of the training configs, with a trend for every variable
+  of the copy that varies in time but the currents and precipitation."""
+  configs = read_configs(CONFIG_DIR / "climatology.toml", schema=ClimatologyConfig)
+  training = read_configs(CONFIG_DIR.parent / "training" / "production_run.toml")
+  assert configs.period is not None and configs.period[1] == training["grain_dataset"]["train_end"]
+  variables = read_configs(CONFIG_DIR / "dataset.toml", schema=DownloadConfig).variables
+  assert variables is not None and set(configs.trend) <= set(variables)
+  assert not {"uo", "vo", "tp"} & set(configs.trend)
+  assert configs.precipitation is not None and configs.harmonics == 4
+
+
+@pytest.mark.parametrize(
+  "settings",
+  [
+    {"harmonics": -1},
+    {"period": ["2019-06-30", "1993-01-01"]},
+    {"trend": ["tp"], "precipitation": {"variable": "tp"}},
+    {"precipitation": {"window": 28}},
+    {"precipitation": {"prior_days": 0}},
+    {"precipitation": {"threshold": 0}},
+  ],
+)
+def test_invalid_climatology_settings(settings):
+  """A negative number of harmonics, an inverted period, a trend of precipitation, an even window (it has no centre) and
+  no prior (a cell never wet would have no mean) are rejected."""
+  with pytest.raises(pydantic.ValidationError):
+    ClimatologyConfig.model_validate(settings)
 
 
 def test_mask_defaults():

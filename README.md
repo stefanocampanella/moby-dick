@@ -101,6 +101,7 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 |---|---|
 | `moby-dick download DATASET OUTPUT --config configs/data/dataset.toml` | copy the dataset, as published, into a local Zarr store (input: ARCO-OCEAN's Icechunk repository, local or on S3, at a branch, tag or snapshot) |
 | `moby-dick compute-mask DATASET OUTPUT --config configs/data/mask.toml` | write the ocean mask of the grid, for the mesh commands, from the local copy |
+| `moby-dick compute-climatology DATASET OUTPUT --config configs/data/climatology.toml` | fit a constant, a linear trend and annual harmonics at each cell of the local copy, and the statistics of precipitation |
 | `moby-dick standardize DATASET STATISTICS OUTPUT --config configs/data/standardize.toml` | standardize the raw dataset into a local Zarr store (inputs: Icechunk repositories) |
 | `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/data/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
@@ -158,7 +159,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph stores |
 | `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
 | `mobydick.graph_statistics` | statistics of the graphs of a model |
-| `mobydick.data` | the local copy of the dataset, the mask, the standardized anomaly stores and the training samples (Grain pipeline) |
+| `mobydick.data` | the local copy of the dataset, the mask, the climatology, the standardized anomaly stores and the training samples (Grain pipeline) |
 | `mobydick.gnn` | typed graph networks (from GraphCast) |
 | `mobydick.predictors` | predictor interface, losses, normalization, masks, autoregressive rollouts |
 | `mobydick.leviathan`, `mobydick.models` | the Leviathan model; the registry of models |

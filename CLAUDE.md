@@ -258,6 +258,26 @@ attribute xarray adds). Its attributes hold the snapshot (`input_dataset`, `inpu
 `moby-dick compute-mask` (`data/mask.py`) writes the mask from the copy, in Zarr v3. The size at 0.25° is about 10 TB
 uncompressed, at 1° 650 GB.
 
+## Climatology
+
+`moby-dick compute-climatology DATASET OUTPUT --config configs/data/climatology.toml` (`data/climatology.py`, since 23 Dec
+2026; before, arco-make computed 365-day means published in ARCO-OCEAN's `statistics` repositories).
+
+- **Fit:** per cell and level, least squares of a constant, a linear trend (`trend` lists the variables) and K annual
+  harmonics (`harmonics`), all together, over `period` (the training years). In terms of tau, the years of 365.2425 days
+  from the middle of the period (attribute `epoch`). The store has the coefficients (`mean`, `trend` per year, `cos1`,
+  `sin1`, …, float32); `climatology.evaluate(climatology, name, time)` gives the normal of any date. One pass, one level per
+  thread, 256 days at a time: every cell has values on all days or none (an error otherwise), so all share one matrix.
+- **Choices, measured at 1° (logbook, 20–23 Dec 2026):** K = 4 (2 to 6 within 1 % in cross-validation by years; the
+  forcings need 4 near the poles); no trend for `uo` and `vo` (not significant: extrapolated, it makes 2019–2023 worse, mean
+  |bias| 0.61–0.65 interannual std against 0.52–0.59); from 1993 rather than 2005 (better above 2,000 m, worse below, where
+  GLORYS12's assimilation changed in 2004–2006). The anomalies average to 0 at every cell over the period.
+- **Precipitation** (`[precipitation]`): the probability of a wet day (`tp_wet_probability`, at least 1 mm) and the mean of
+  ln(tp / 1 mm) on wet days (`tp_log_mean`), per day of a 365-day year, over a Gaussian window (29 days, scale 7). The
+  mean of a day is shrunk to the cell's yearly mean, and this to the global one, by `prior_days` = 2 wet days: finite in
+  cells wet once or never (27 cells at 1° over the training years). On the wet days after the period, in windows with 1 to
+  5 wet days, the rms error is 0.68 against 0.77 with a threshold of 5 days and the yearly mean below it.
+
 ## Standardized anomaly stores
 
 `moby-dick standardize` (`data/standardize.py`, `moby-dick download` until 23 Dec 2026, settings in `data/config.py`) standardizes the raw

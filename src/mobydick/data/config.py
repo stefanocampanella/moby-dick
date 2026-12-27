@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Validated settings of the data: the commands that prepare them (moby-dick download, compute-mask, standardize,
-compute-tendency-std) and the sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
+"""Validated settings of the data: the commands that prepare them (moby-dick download, compute-mask,
+compute-climatology, standardize, compute-tendency-std) and the sections of a training config the data pipeline reads (dataset, grain_dataset, tendency_std; the task is
 `mobydick.task.Task`)."""
 
 import datetime
@@ -203,6 +203,54 @@ class MaskConfig(BaseModel):
   name: str = Field(default="seafrac", description="Mask variable of the dataset: the mask is where it is positive")
   level: NonNegativeInt = Field(default=0, description="Zero-based position along depth, as in task.levels")
   io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O and decoding")
+
+
+class PrecipitationConfig(BaseModel):
+  """Settings of the climatology of precipitation: a wet-day probability and a mean logarithm of the amount on wet days,
+  per day of the year."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  variable: str = Field(default="tp", description="Precipitation, in the dataset")
+  threshold: PositiveFloat = Field(default=0.001, description="Smallest amount of a wet day, in its units (1 mm)")
+  window: PositiveInt = Field(default=29, description="Days of the year averaged around each one (odd)")
+  window_scale: PositiveFloat = Field(default=7.0, description="Standard deviation of the window's Gaussian, in days")
+  prior_days: PositiveFloat = Field(
+    default=2.0,
+    description="Weight, in wet days, of the yearly mean in that of each day of the year, and of the global mean in the "
+    "yearly one: what cells with few wet days, or none, fall back on",
+  )
+
+  @model_validator(mode="after")
+  def check_window(self):
+    if self.window % 2 == 0 or self.window > 365:
+      raise ValueError("window must be odd and at most 365")
+    return self
+
+
+class ClimatologyConfig(BaseModel):
+  """Settings of the climatology: a constant, a linear trend and annual harmonics fitted at each cell."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  period: tuple[datetime.date, datetime.date] | None = Field(
+    default=None, description="Days fitted (inclusive; e.g. the training years). None: all of the dataset"
+  )
+  harmonics: NonNegativeInt = Field(default=4, description="Annual harmonics of the seasonal cycle (0: none)")
+  trend: list[str] = Field(default_factory=list, description="Variables with a linear trend")
+  precipitation: PrecipitationConfig | None = Field(
+    default=None, description="Precipitation has other statistics; None: it is fitted as the other variables"
+  )
+  num_workers: PositiveInt = Field(default=8, description="Levels fitted at the same time, each with a block of days")
+  io_threads: PositiveInt = Field(default=16, description="TensorStore concurrency of file I/O and decoding")
+
+  @model_validator(mode="after")
+  def check_settings(self):
+    if self.period is not None and self.period[0] > self.period[1]:
+      raise ValueError("period must start before it ends")
+    if self.precipitation is not None and self.precipitation.variable in self.trend:
+      raise ValueError(f"{self.precipitation.variable} is the precipitation variable: it has no trend")
+    return self
 
 
 class ReadConfig(BaseModel):
