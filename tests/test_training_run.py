@@ -68,15 +68,15 @@ def _set(text: str, pattern: str, replacement: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def setup(standardized_path, mask_path, tmp_path_factory) -> dict[str, Any]:
+def setup(training_store_path, mask_path, tmp_path_factory) -> dict[str, Any]:
   """The tiny training config, its inputs in a data directory at the paths of the shipped configs (synthetic store,
   tendency_std, a graph store of the icosahedral mesh on the grid of the synthetic mask), and the output paths."""
   root = tmp_path_factory.mktemp("training")
   data = root / "data"
   (data / "geometry").mkdir(parents=True)
-  (data / "dataset").symlink_to(standardized_path)
+  (data / "dataset").symlink_to(training_store_path)
   tendency_std = data / "tendency_std"
-  result = CliRunner().invoke(compute_tendency_std, [standardized_path, str(tendency_std), "--log-level", "warning"])
+  result = CliRunner().invoke(compute_tendency_std, [training_store_path, str(tendency_std), "--log-level", "warning"])
   assert result.exit_code == 0, result.output
   graph = data / "geometry" / "uniform_50km.zarr"
   write_graph_store(graph, model_graphs.build([icosahedral.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))

@@ -33,15 +33,15 @@ def dataset(local_copy_path) -> xr.Dataset:
 
 class TestMask:
   @pytest.mark.parametrize("level", [0, 1])
-  def test_get_mask(self, dataset, inputs, level):
+  def test_get_mask(self, dataset, raw, level):
     """The mask at a depth position is boolean (lat, lon), without depth."""
     mask = get_mask(dataset, MaskConfig(level=level))
     assert mask.dtype == bool
     assert mask.dims == ("lat", "lon")
     assert "depth" not in mask.coords
-    expected = inputs[0]["seafrac"].isel(depth=level).values > 0
+    expected = raw["seafrac"].isel(depth=level).values > 0
     np.testing.assert_array_equal(mask.values, expected)
-    np.testing.assert_array_equal(mask["lat"].values, inputs[0]["lat"].values)
+    np.testing.assert_array_equal(mask["lat"].values, raw["lat"].values)
 
   def test_rejects_time_dependent_variables(self, dataset):
     """A mask must be static."""
@@ -74,15 +74,15 @@ class TestMask:
     assert "moby-dick compute-mask" in attrs["history"]
     assert attrs["input_dataset_snapshot"] == icechunk_store.read_session(attrs["input_dataset"]).snapshot_id
 
-  def test_cli_float_mask_with_a_nan_fill(self, inputs, tmp_path, write_repository):
+  def test_cli_float_mask_with_a_nan_fill(self, raw, tmp_path, write_repository):
     """A float sea fraction with a NaN fill (as ARCO-OCEAN v2's seafrac) gives a boolean mask of its positive points,
     through the local copy: the fill of the source must not become the fill of the boolean store, which would read every
     True as missing, and NaN (here on land) is not sea, although NaN casts to True."""
-    sea = inputs[0]["seafrac"] > 0
-    seafrac = xr.where(sea, inputs[0]["seafrac"], np.float32(np.nan)).astype(np.float32)
+    sea = raw["seafrac"] > 0
+    seafrac = xr.where(sea, raw["seafrac"], np.float32(np.nan)).astype(np.float32)
     dataset = xr.Dataset({"seafrac": seafrac})
     dataset["seafrac"].encoding["_FillValue"] = np.float32(np.nan)
-    write_repository(tmp_path / "dataset", {None: dataset})
+    write_repository(tmp_path / "dataset", dataset)
     copy, output = str(tmp_path / "copy.zarr"), str(tmp_path / "mask")
     for command, arguments in (
       (commands.download, [str(tmp_path / "dataset"), copy]),
@@ -92,7 +92,7 @@ class TestMask:
       assert result.exit_code == 0, result.output
     mask = xr.open_dataarray(output, engine="zarr").load()
     assert mask.dtype == bool
-    np.testing.assert_array_equal(mask.values, inputs[0]["seafrac"].isel(depth=0).values > 0)
+    np.testing.assert_array_equal(mask.values, raw["seafrac"].isel(depth=0).values > 0)
 
   def test_cli_requires_overwrite(self, local_copy_path, tmp_path):
     """The mask CLI refuses to replace an existing store without --overwrite."""
@@ -104,7 +104,7 @@ class TestMask:
     assert "--overwrite" in result.output
     assert CliRunner().invoke(commands.compute_mask, [*arguments, "--overwrite"]).exit_code == 0
 
-  def test_cli_level_from_config(self, local_copy_path, inputs, tmp_path):
+  def test_cli_level_from_config(self, local_copy_path, raw, tmp_path):
     """The mask level comes from the config."""
     config_path = tmp_path / "mask.toml"
     config_path.write_text("level = 1\n")
@@ -112,4 +112,4 @@ class TestMask:
     result = CliRunner().invoke(commands.compute_mask, [local_copy_path, str(output), "--config", str(config_path)])
     assert result.exit_code == 0, result.output
     mask = xr.open_dataarray(output, engine="zarr").load()
-    np.testing.assert_array_equal(mask.values, inputs[0]["seafrac"].isel(depth=1).values > 0)
+    np.testing.assert_array_equal(mask.values, raw["seafrac"].isel(depth=1).values > 0)

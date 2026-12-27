@@ -30,7 +30,7 @@ from mobydick.data import config as data_config
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainOptions, GrainRuntimeConfig
 from mobydick.data.source import (
   InputsTargetsForcings,
-  StandardizedAnomalySource,
+  TrainingStoreSource,
 )
 from mobydick.data.stores import level_selection
 from mobydick.data.windows import _get_steps_per_window, extract_inputs_targets_forcings
@@ -60,7 +60,7 @@ def get_dataset_stream(
   seed: int,
   grain_runtime: GrainRuntimeConfig | None = None,
 ) -> DatasetStream:
-  """Return the training stream of the standardized anomaly store, opened with the task levels (get_dataset).
+  """Return the training stream of the training store, opened with the task levels (get_dataset).
 
   Grain options come from grain_runtime (MOBYDICK_GRAIN_* environment variables by default), unless
   grain_dataset.pick_performance_config is set.
@@ -123,9 +123,9 @@ def _get_source(
   target_lead_times: str,
   start_date: str | None = None,
   end_date: str | None = None,
-) -> StandardizedAnomalySource:
+) -> TrainingStoreSource:
   """Windows of the store between start_date and end_date (included), as long as one input and target period."""
-  return StandardizedAnomalySource(
+  return TrainingStoreSource(
     store.path,
     levels=level_selection(levels),
     start_date=start_date,

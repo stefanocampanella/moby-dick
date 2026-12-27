@@ -244,7 +244,7 @@ def test_command(local_copy_path, tmp_path):
   result = CliRunner().invoke(commands.compute_climatology, arguments)
   assert result.exit_code == 0, result.output
   written, copy = open_store(str(output), 2), open_store(local_copy_path, 2)
-  assert set(written.data_vars) == {"thetao", "zos", "ssrd", "siconc", "tp_wet_probability", "tp_log_mean"}
+  assert set(written.data_vars) == {"thetao", "zos", "ssrd", "tp_wet_probability", "tp_log_mean"}
   np.testing.assert_allclose(
     written["thetao"].sel(coefficient="mean").values, copy["thetao"].mean("time", skipna=False).values, rtol=1e-6
   )

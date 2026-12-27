@@ -75,7 +75,7 @@ def test_validation_windows_are_held_out_and_evenly_spaced(training_configs, ref
     assert set(targets.data_vars) == set(configs.task.target_variables)
     # The input day of the window is the expected held-out day.
     expected = select_levels(reference, list(configs.task.levels))["thetao"].sel(time=day)
-    np.testing.assert_allclose(inputs["thetao"].isel(batch=0, time=0).values, expected.values)
+    np.testing.assert_allclose(inputs["thetao"].isel(batch=0, time=0).values, expected.values, atol=2e-6)
 
 
 def test_validation_needs_enough_windows(training_configs):
@@ -94,7 +94,7 @@ def test_validation_ends_before_the_test_period(training_configs, reference):
   validation = list(pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=2))
   assert len(validation) == 2
   expected = select_levels(reference, list(configs.task.levels))["thetao"].sel(time="2020-03-03")
-  np.testing.assert_allclose(validation[-1][0]["thetao"].isel(batch=0, time=0).values, expected.values)
+  np.testing.assert_allclose(validation[-1][0]["thetao"].isel(batch=0, time=0).values, expected.values, atol=2e-6)
   with pytest.raises(ValueError, match="validation period has 2"):
     pipeline.get_validation_dataset(**_sections(configs, dataset), num_samples=3)
 

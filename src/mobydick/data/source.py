@@ -61,22 +61,22 @@ def select_levels(dataset: xr.Dataset, levels: LevelSelection) -> xr.Dataset:
   return dataset
 
 
-def open_standardized_anomalies(
+def open_training_store(
   path: str,
   levels: LevelSelection,
   end_date: str | None = None,
   io_threads: int = 16,
   start_date: str | None = None,
 ) -> xr.Dataset:
-  """Open a standardized anomaly store (written by moby-dick standardize) lazily, with TensorStore.
+  """Open a training store (written by moby-dick make-training-store) lazily, with TensorStore.
 
   Only the selected levels and the timesteps from start_date to end_date (both included) are kept.
   """
   return select_levels(open_store(path, io_threads), levels).sel(time=slice(start_date, end_date))
 
 
-class StandardizedAnomalySource(grain.RandomAccessDataSource):
-  """A data source returning windows of a standardized anomaly store, with a batch dimension and relative time.
+class TrainingStoreSource(grain.RandomAccessDataSource):
+  """A data source returning windows of a training store, with a batch dimension and relative time.
 
   The store is opened lazily in each process: pickled sources (e.g. sent to Grain workers) reopen it on first access.
   """
@@ -107,7 +107,7 @@ class StandardizedAnomalySource(grain.RandomAccessDataSource):
   def dataset(self) -> xr.Dataset:
     """The lazily opened store, with the selected levels and timesteps."""
     if self._dataset is None:
-      self._dataset = open_standardized_anomalies(
+      self._dataset = open_training_store(
         self._path, self._levels, self._end_date, self._io_threads, start_date=self._start_date
       )
     return self._dataset

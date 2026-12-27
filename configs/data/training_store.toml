@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Stefano Campanella
+# SPDX-License-Identifier: Apache-2.0
+
+# The store training reads (moby-dick make-training-store), in Zarr v3: one chunk per timestep and depth level, in
+# shards of 8 (with depth) or 256 timesteps; the chunks of each shard are ordered by time, then depth.
+time_shard = 256
+depth_time_shard = 8
+# Dask threads hold up to 7 GB each at 0.25 degrees, besides 8.5 GB of climatology; on a node with few cores use
+# num_workers = 8 and io_threads = 16.
+num_workers = 16
+io_threads = 64
+
+# Variables written as anomalies from the climatology and its trend, in their units: all those that vary in time. The
+# others would be written as they are: --set 'anomalies=[]' gives raw fields.
+anomalies = ["zos", "thetao", "so", "uo", "vo", "10u", "10v", "2d", "2t", "mslp", "ssrd", "strd", "tp"]
+# Static fields written as they are, not min-max normalized: the sea fraction (already in [0, 1]) and the cell areas and
+# sea volumes (weights).
+unnormalized = ["seafrac", "areacello", "volcello"]
+
+# Values outside the sea (sea fraction 0) are 0 (a mask with depth masks variables without depth by its first level);
+# variables without a mask must be finite everywhere.
+[masks]
+seafrac = ["thetao", "so", "uo", "vo", "zos", "deptho"]
+
+# The top-of-atmosphere incident solar radiation, summed over each day and divided by the daily sum of 1361 W m-2.
+[toa]
+name = "toa_incident_solar_radiation"
+scale = 1.1759040e8

@@ -25,11 +25,12 @@ GLORYS12 ocean reanalysis with ERA5 atmospheric fields:
 
 Sea ice is in the dataset but not used.
 
-ARCO-OCEAN, an Icechunk repository, is copied once into a local Zarr store (`moby-dick download`), from which the mask
-of the grid is computed. The raw dataset is then standardized into a store of z-scores (`moby-dick standardize`): anomalies with respect to
-a daily climatology divided by their standard deviation, with explicit conventions for leap days, constant series,
-masked points and static fields. Precipitation becomes two features (wet day or not, and the amount on wet days as a
-normal score), shortwave radiation is 0 at night, and the top-of-atmosphere solar radiation is computed and added. Training reads that store with [TensorStore](https://google.github.io/tensorstore/)
+ARCO-OCEAN, an Icechunk repository, is copied once into a local Zarr store (`moby-dick download`), and everything else is
+computed from the copy: the mask of the grid, the climatology of each cell with its linear trend (`moby-dick
+compute-climatology`), and the store training reads (`moby-dick make-training-store`). That store has anomalies from the
+climatology and its trend, or raw fields, variable by variable, in their units. Precipitation becomes two features (wet day
+or not, and the logarithm of the amount on wet days), and the top-of-atmosphere solar radiation is computed and added.
+Training reads that store with [TensorStore](https://google.github.io/tensorstore/)
 and [Grain](https://github.com/google/grain) workers.
 
 ## Models
@@ -102,8 +103,8 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick download DATASET OUTPUT --config configs/data/dataset.toml` | copy the dataset, as published, into a local Zarr store (input: ARCO-OCEAN's Icechunk repository, local or on S3, at a branch, tag or snapshot) |
 | `moby-dick compute-mask DATASET OUTPUT --config configs/data/mask.toml` | write the ocean mask of the grid, for the mesh commands, from the local copy |
 | `moby-dick compute-climatology DATASET OUTPUT --config configs/data/climatology.toml` | fit a constant, a linear trend and annual harmonics at each cell of the local copy, and the statistics of precipitation |
-| `moby-dick standardize DATASET STATISTICS OUTPUT --config configs/data/standardize.toml` | standardize the raw dataset into a local Zarr store (inputs: Icechunk repositories) |
-| `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/data/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
+| `moby-dick make-training-store DATASET CLIMATOLOGY OUTPUT --config configs/data/training_store.toml` | write the store training reads: anomalies, or raw fields with `--set 'anomalies=[]'` |
+| `moby-dick compute-tendency-std STORE OUTPUT --config configs/data/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.zarr` | the same for the icosahedral multi-mesh (experimental) |
 | `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
@@ -159,7 +160,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph stores |
 | `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
 | `mobydick.graph_statistics` | statistics of the graphs of a model |
-| `mobydick.data` | the local copy of the dataset, the mask, the climatology, the standardized anomaly stores and the training samples (Grain pipeline) |
+| `mobydick.data` | the local copy of the dataset, the mask, the climatology, the training store and the training samples (Grain pipeline) |
 | `mobydick.gnn` | typed graph networks (from GraphCast) |
 | `mobydick.predictors` | predictor interface, losses, normalization, masks, autoregressive rollouts |
 | `mobydick.leviathan`, `mobydick.models` | the Leviathan model; the registry of models |

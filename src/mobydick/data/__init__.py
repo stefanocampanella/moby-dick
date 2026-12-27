@@ -12,9 +12,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The data: the standardized anomaly stores and their statistics, written once (`download`, `moby-dick
-download`, `compute-mask`, `compute-climatology`, `standardize`, `compute-tendency-std`), and the training samples read from them (`source`, `stores`,
-`pipeline` with Grain, `grain_runtime`, `windows`, `solar_radiation`); settings in `config`, commands in `commands`.
+"""The data: the training stores and their statistics, written once (`moby-dick download`, `compute-mask`,
+`compute-climatology`, `make-training-store`, `compute-tendency-std`), and the training samples read from them (`source`,
+`stores`, `pipeline` with Grain, `grain_runtime`, `windows`, `solar_radiation`); settings in `config`, commands in `commands`.
 
 No model or training code: it may import `mobydick.config`, `mobydick.task`, `mobydick.geometry` and
 `mobydick.xarray_utils`.
