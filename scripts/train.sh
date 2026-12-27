@@ -209,7 +209,8 @@ readable_file 'training config' "$CONFIG_PATH"
 check_bind_path "$DATA_DIR"
 
 # Data destinations used by the training configs; extra inputs use --bind.
-APPTAINER_ARGS=(run --nv --pwd "$PROJECT_DIR")
+# --no-eval: without it the start script evaluates the arguments, and lists of names given to --set lose their quotes.
+APPTAINER_ARGS=(run --no-eval --nv --pwd "$PROJECT_DIR")
 add_data_bind DATASET "${DATASET:-}" dataset
 add_data_bind SCALES "${SCALES:-}" scales
 add_directory_bind GEOMETRY_DIR "${GEOMETRY_DIR:-}" geometry
