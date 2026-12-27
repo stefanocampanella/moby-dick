@@ -28,13 +28,15 @@ from typing import Any
 
 import numpy as np
 import pytest
+import xarray as xr
 from click.testing import CliRunner
 
+from mobydick.cli import cli
 from mobydick.data.commands import compute_scales, make_training_store
 from mobydick.data.source import open_store
 from mobydick.geometry.grid import get_grid
 from mobydick.graphs import icosahedral, model_graphs
-from mobydick.graphs.graph_store import write_graph_store
+from mobydick.graphs.graph_store import read_graph_store, write_graph_store
 from mobydick.training.saved_model import load_model
 
 REPOSITORY = pathlib.Path(__file__).parents[1]
@@ -112,6 +114,7 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
   return {
     "configs": configs,
     "data": data,
+    "mask": mask_path,
     "model": root / "model",
     "train": root / "train",
     "tensorboard": root / "tb",
@@ -175,6 +178,44 @@ def test_train_and_continue(setup):
   assert levels == tuple(range(len(levels))) != ()  # The store's, resolved.
   assert model.settings.model.latent_size == 8
   assert model.params
+
+
+def test_evaluate(setup, tmp_path):
+  """moby-dick evaluate on the model trained above: the errors of persistence equal those computed directly from the
+  store, on the target days of the validation windows (so each error is on its own day and level); the model has errors of
+  the same order; other settings than those of its training are refused."""
+  if not setup["model"].exists():
+    assert _train(setup["configs"][TRAINING_STEPS], setup).returncode == 0
+  output = tmp_path / "errors"
+  arguments = ["--data-dir", str(setup["data"]), "evaluate", str(setup["configs"][TRAINING_STEPS]), str(setup["model"])]
+  result = CliRunner().invoke(cli, [*arguments, str(output), "--log-level", "warning"])
+  assert result.exit_code == 0, result.output
+  assert "persistence" in result.output
+  errors = xr.open_zarr(output)
+  assert set(errors.data_vars) == {"thetao", "zos"} and errors["zos"].dims == ("time", "forecast")
+  assert errors["time"].values.min() > np.datetime64("2020-02-29") and errors.sizes["time"] == 4
+
+  store = open_store(str(setup["data"] / "dataset"), 1).load()
+  decoded = read_graph_store(setup["data"] / "geometry" / "uniform_50km.zarr").decoded_grid_mask()
+  weights = (store["areacello"] * store["seafrac"]).astype(np.float64) * xr.DataArray(decoded, dims=("lat", "lon"))
+  days = errors["time"].values
+  for name, area in (("thetao", weights), ("zos", weights.isel(depth=0, drop=True))):
+    change = store[name].sel(time=days).values - store[name].sel(time=days - np.timedelta64(1, "D")).values
+    squares = xr.DataArray(change.astype(np.float64) ** 2, dims=store[name].dims)
+    expected = (squares * area).sum(["lat", "lon"]) / area.sum(["lat", "lon"])
+    ours = errors[name].sel(forecast="persistence")
+    np.testing.assert_allclose(ours.values, expected.transpose(*ours.dims).values, rtol=1e-4)
+    model = errors[name].sel(forecast="model").values
+    assert np.isfinite(model).all() and (model < 100 * ours.values.max()).all()
+
+  result = CliRunner().invoke(cli, [*arguments, str(output), "--set", "policy.bfloat16=false", "--overwrite"])
+  assert result.exit_code != 0 and "bfloat16" in str(result.exception)
+  other = setup["data"] / "geometry" / "other.zarr"
+  write_graph_store(other, model_graphs.build([icosahedral.get_multi_mesh_data(2)], get_grid(setup["mask"]), 0.6, 1.5))
+  result = CliRunner().invoke(cli, [*arguments, str(output), "--set", "graph.path=geometry/other.zarr", "--overwrite"])
+  assert result.exit_code != 0 and "graph" in str(result.exception)
+  result = CliRunner().invoke(cli, [*arguments, str(setup["model"]), "--overwrite"])
+  assert result.exit_code != 0 and setup["model"].exists()
 
 
 def test_train_on_raw_fields_in_float32(

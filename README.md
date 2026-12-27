@@ -110,6 +110,7 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
 | `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph store (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to the directory `OUTPUT` |
+| `moby-dick evaluate CONFIG MODEL OUTPUT` | the errors of a saved model and of persistence over the validation days, in the units of the fields, by day and level |
 
 Paths of inputs in the TOML files (the training store, its scales, graph stores, the mask, the coastline, the bathymetry)
 are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable

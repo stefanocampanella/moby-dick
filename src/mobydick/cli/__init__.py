@@ -34,6 +34,7 @@ COMMANDS = {
   "compute-mask": ("mobydick.data.commands", "compute_mask", None),
   "compute-scales": ("mobydick.data.commands", "compute_scales", None),
   "download": ("mobydick.data.commands", "download", None),
+  "evaluate": ("mobydick.training.commands", "evaluate", None),
   "graph-statistics": ("mobydick.graph_statistics.commands", "graph_statistics_command", None),
   "make-icosahedral-mesh": ("mobydick.graphs.commands", "make_icosahedral_mesh", None),
   # gmsh and seamsh (GPL) only in the `mesh` extra: see mobydick.meshing.

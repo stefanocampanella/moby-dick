@@ -163,3 +163,13 @@ ${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/da
     train demo model ckpt
     assert_failure 75
 }
+
+@test "--evaluate runs moby-dick evaluate on the model instead of training, with the same binds and settings" {
+    require_gnu_getopt
+    train --evaluate --set seed=1 --bind "${PROJECT}/data/dataset:/data/anomaly_scales:ro" demo model ckpt
+    assert_success
+    run calls
+    assert_output --partial "--bind ${PROJECT}/data/dataset:/data/anomaly_scales:ro"
+    assert_output --regexp " python -m mobydick --data-dir /data evaluate --log-level=info --set seed=1 -- \
+${PROJECT}/configs/training/demo.toml ${PROJECT}/data/models/model ${PROJECT}/data/models/model.errors.zarr$"
+}

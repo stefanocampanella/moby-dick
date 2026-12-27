@@ -16,6 +16,7 @@ import operator
 from typing import SupportsIndex
 
 import grain.python as grain
+import numpy as np
 import tensorstore
 import xarray as xr
 import xarray_tensorstore
@@ -117,6 +118,10 @@ class TrainingStoreSource(grain.RandomAccessDataSource):
 
   def __len__(self):
     return self.dataset.sizes["time"] - self._window_size + 1
+
+  def last_times(self) -> np.ndarray:
+    """The last time of each window."""
+    return self.dataset["time"].values[self._window_size - 1 :]
 
   def __getitem__(self, record_key: SupportsIndex) -> xr.Dataset:  # ty: ignore[invalid-method-override]
     """Return the window of `_window_size` timesteps starting at `record_key`."""

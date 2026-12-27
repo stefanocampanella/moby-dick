@@ -32,6 +32,7 @@ The processor of each mesh is its edges (`MeshGraph.edges`).
 """
 
 import dataclasses
+import hashlib
 import logging
 from collections.abc import Sequence
 
@@ -104,6 +105,21 @@ class ModelGraphs:
   @property
   def num_levels(self) -> int:
     return len(self.meshes)
+
+  def digest(self) -> str:
+    """A hash of the grid, the vertices and every edge: a model's parameters fit any graphs, but its predictions make
+    sense only on those it was trained on."""
+    arrays = [*self.grid]
+    for mesh, encoder, decoder in zip(self.meshes, self.encoders, self.decoders, strict=True):
+      arrays += [mesh.mesh_graph.vertices, *mesh.mesh_graph.edges]
+      arrays += [encoder.senders, encoder.receivers, decoder.senders, decoder.receivers]
+    result = hashlib.sha256()
+    for array in arrays:
+      array = np.ascontiguousarray(array)
+      # The types may differ between graphs just built and those read from a store.
+      array = array.astype(np.float64 if array.dtype.kind == "f" else np.int64)
+      result.update(str(array.shape).encode() + array.tobytes())
+    return result.hexdigest()
 
   @property
   def grid_points(self) -> np.ndarray:

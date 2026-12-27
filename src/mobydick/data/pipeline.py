@@ -139,21 +139,15 @@ def _get_source(
   )
 
 
-def get_validation_dataset(
+def _get_validation_windows(
   *,
   task: Task,
   store: data_config.StoreConfig,
   grain_dataset: data_config.GrainDatasetConfig,
   dataset: xr.Dataset,
   num_samples: int,
-) -> grain.MapDataset:
-  """Validation batches after grain_dataset.train_end, up to validation_end (inclusive; the end of the store without
-  it): num_samples windows, evenly spaced, in order. The days after validation_end are a test period, never read here.
-
-  The windows depend only on the store and the settings (not on the seed or mesh), so validation losses of different
-  runs are comparable. Each process gets every process_count-th window; the number of windows is rounded up to a
-  multiple of the global batch size.
-  """
+) -> "_Subset":
+  """The windows of get_validation_dataset, those of every process."""
   resolved = task.resolve(dataset.level.values)
   times = dataset["time"].values
   held_out = times[times >= np.datetime64(pd.Timestamp(grain_dataset.train_end) + pd.Timedelta(days=1))]
@@ -174,12 +168,48 @@ def get_validation_dataset(
   if num_samples > len(datasource):
     raise ValueError(f"{num_samples} validation windows requested, the validation period has {len(datasource)}")
   indices = np.linspace(0, len(datasource) - 1, num_samples).round().astype(int)
+  return _Subset(datasource, indices.tolist())
+
+
+def get_validation_times(
+  *,
+  task: Task,
+  store: data_config.StoreConfig,
+  grain_dataset: data_config.GrainDatasetConfig,
+  dataset: xr.Dataset,
+  num_samples: int,
+) -> np.ndarray:
+  """The time of the target of each window of get_validation_dataset, in order (those of every process)."""
+  windows = _get_validation_windows(
+    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, num_samples=num_samples
+  )
+  return windows.last_times()
+
+
+def get_validation_dataset(
+  *,
+  task: Task,
+  store: data_config.StoreConfig,
+  grain_dataset: data_config.GrainDatasetConfig,
+  dataset: xr.Dataset,
+  num_samples: int,
+) -> grain.MapDataset:
+  """Validation batches after grain_dataset.train_end, up to validation_end (inclusive; the end of the store without
+  it): num_samples windows, evenly spaced, in order. The days after validation_end are a test period, never read here.
+
+  The windows depend only on the store and the settings (not on the seed or mesh), so validation losses of different
+  runs are comparable. Each process gets every process_count-th window; the number of windows is rounded up to a
+  multiple of the global batch size.
+  """
+  windows = _get_validation_windows(
+    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, num_samples=num_samples
+  )
   map_dataset = (
-    grain.MapDataset.source(_FlatSource(_Subset(datasource, indices.tolist())))
+    grain.MapDataset.source(_FlatSource(windows))
     .map(_unflatten_sample)
     .slice(slice(jax.process_index(), None, jax.process_count()))
   )
-  return _batch_and_extract(map_dataset, grain_dataset, resolved)
+  return _batch_and_extract(map_dataset, grain_dataset, task.resolve(dataset.level.values))
 
 
 class _FlatSource(grain.RandomAccessDataSource):
@@ -221,7 +251,7 @@ def _unflatten_sample(flat_sample):
 class _Subset(grain.RandomAccessDataSource):
   """The records of a source at the given indices, in their order."""
 
-  def __init__(self, source: grain.RandomAccessDataSource, indices: list[int]):
+  def __init__(self, source: TrainingStoreSource, indices: list[int]):
     self._source = source
     self._indices = indices
 
@@ -230,6 +260,10 @@ class _Subset(grain.RandomAccessDataSource):
 
   def __getitem__(self, record_key):  # ty: ignore[invalid-method-override]
     return self._source[self._indices[record_key.__index__()]]
+
+  def last_times(self) -> np.ndarray:
+    """The last time of each window."""
+    return self._source.last_times()[self._indices]
 
 
 def _batch_and_extract(map_dataset: grain.MapDataset, grain_dataset: data_config.GrainDatasetConfig, task: Task):

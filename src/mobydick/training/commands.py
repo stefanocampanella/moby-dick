@@ -21,12 +21,13 @@ import sys
 import time
 
 import click
+import xarray as xr
 from pydantic import ValidationError
 
 from mobydick.cli import options
 from mobydick.config import read_configs
 from mobydick.data.grain_runtime import GRAIN_ENV_PREFIX, GrainRuntimeConfig
-from mobydick.training import loop
+from mobydick.training import evaluation, loop
 from mobydick.training.config import TrainingConfig
 
 logger = logging.getLogger(__name__)
@@ -113,3 +114,36 @@ def train(
     )
   except loop.Preempted:
     sys.exit(loop.PREEMPTED_EXIT_STATUS)
+
+
+@click.command()
+@click.argument("config_path", type=click.Path(path_type=pathlib.Path, exists=True, dir_okay=False, resolve_path=True))
+@click.argument("model_path", type=click.Path(path_type=pathlib.Path, exists=True, file_okay=False, resolve_path=True))
+@click.argument("output_path", type=click.Path(path_type=pathlib.Path, file_okay=False, resolve_path=True))
+@click.option("--overwrite", is_flag=True, default=False, help="Overwrite OUTPUT_PATH if it exists.")
+@options.SET_OPTION
+@options.LOG_LEVEL_OPTION
+def evaluate(
+  config_path: pathlib.Path,
+  model_path: pathlib.Path,
+  output_path: pathlib.Path,
+  overwrite: bool = False,
+  overrides: tuple[str, ...] = (),
+  log_level: str = "info",
+):
+  """Write the errors of the saved model MODEL_PATH over the validation days to OUTPUT_PATH, a small Zarr store.
+
+  The mean squared error of each target variable, in its units, by day and level, of the model and of persistence; the
+  root mean square errors over all days are printed. CONFIG_PATH and --set are those the model was trained with; the
+  number of days is validation.num_samples. One process, on one GPU.
+  """
+  options.configure_logging(log_level)
+  configs = read_configs(config_path, schema=TrainingConfig, overrides=overrides)
+  if output_path.exists() and not overwrite:
+    raise click.ClickException(f"{output_path} exists: pass --overwrite to replace it")
+  # A mistyped path must not delete the model or a data store.
+  if output_path.exists() and "forecast" not in xr.open_zarr(output_path).dims:
+    raise click.ClickException(f"{output_path} is not the output of moby-dick evaluate: it is not replaced")
+  errors = evaluation.evaluate(configs, model_path)
+  errors.to_zarr(output_path, mode="w", zarr_format=3, consolidated=True)
+  click.echo(evaluation.summary(errors))
