@@ -60,7 +60,7 @@ class PolicyConfig(BaseModel):
   )
   edge_chunk_size: NonNegativeInt = Field(
     default=0,
-    description="If positive, update edge sets with more edges in chunks of this many edges, one after the other, "
+    description="If positive, embed and update edge sets with more edges in chunks of this many edges, one after the other, "
     "so that only one chunk of gathered features and MLP intermediates is alive at a time. 0: off.",
   )
   bfloat16: bool = Field(

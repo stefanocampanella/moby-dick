@@ -102,7 +102,7 @@ def test_graph_map_features():
 
 @pytest.mark.parametrize("chunk_size", [1, 3, 4, 100])
 def test_edge_chunks_equal_the_whole_update(chunk_size):
-  """Updating the edges in chunks (the last one padded with edges from node 0 to node 0, dropped afterwards) gives
+  """Updating the edges in chunks (the last one repeating edges of the one before, dropped afterwards) gives
   the same edges, nodes and gradients as updating them at once, also with a learned edge function."""
   rng = np.random.default_rng(0)
   num_nodes, num_edges = 5, 11
@@ -132,3 +132,15 @@ def test_edge_chunks_equal_the_whole_update(chunk_size):
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-5, atol=1e-6), actual, expected)
   grads = [jax.grad(lambda p, f=f: sum(x.sum() for x in f.apply(p, None, nodes)))(params) for f in (whole, chunked)]
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-5), grads[1], grads[0])
+
+
+def test_chunks_copy_no_argument():
+  """When the chunk size does not divide the rows, the arguments are not padded: the padded copies took more memory than the
+  chunks saved."""
+
+  def chunked(x):
+    return hk.transform(lambda x: typed_graph_net.map_in_chunks(jnp.tanh, 4, x)).apply({}, None, x)
+
+  x = jnp.arange(20.0).reshape(10, 2)
+  np.testing.assert_allclose(chunked(x), jnp.tanh(x))
+  assert "pad" not in str(jax.make_jaxpr(chunked)(x))

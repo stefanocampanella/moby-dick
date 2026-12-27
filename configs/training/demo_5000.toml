@@ -130,7 +130,7 @@ offload_step_inputs = false
 # scan over message passing.
 prevent_cse = true
 scan = true
-# Update edge sets with more edges in chunks of this many edges (0: off).
+# Embed and update edge sets with more edges in chunks of this many edges (0: off).
 edge_chunk_size = 0
 # Run the model in bfloat16 (false: float32, twice the memory).
 bfloat16 = true
