@@ -2754,8 +2754,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Decision:** `asinh = []` stays the default; the item is closed in TODO.md.
 - **Insight** (queue): the run had an average priority, with some 1,700 jobs ahead. Of what differs between jobs of the normal queue, the fair share
   counts most, and the 2,400 h used since 24 Dec had lowered it. The experiment now runs in pieces of 30 minutes in the debug queue.
-- **Bug found, not fixed yet:** lists of names given with `--set` through `scripts/train.sh` (such as `normalization.asinh=["so"]`) lose their
-  quotes in the container's start script and are refused. Until then, set them in the configuration file.
+- **Bug found and fixed** (on `feature/local-copy`, carried up): lists of names given with `--set` through `scripts/train.sh` (such as
+  `normalization.asinh=["so"]`) lost their quotes in the container's start script and were refused. A 20-step training with such a list now runs.
 
 - **Change** (`fix/position-precision`, maintainer's OK): computed in float32, then rounded. The effect on skill is being measured.
 
