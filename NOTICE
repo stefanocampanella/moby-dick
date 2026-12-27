@@ -39,7 +39,6 @@ are recorded in the git history:
   tests/test_graphs_mesh.py
   tests/test_xarray_utils_xarray_jax.py
   tests/test_xarray_utils_xarray_tree.py
-  notebooks/graphcast_demo.ipynb
 
 spack/templates/container/moby-dick.def is a modified copy of Spack's Singularity container template, released
 under the Apache License, Version 2.0 or the MIT license, at your option, and distributed here under the former:

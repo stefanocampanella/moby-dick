@@ -102,6 +102,11 @@ dev = [
     "scipy-stubs ~= 1.18.1",
     "types-tqdm",
 ]
+# The notebooks (notebooks/, jupytext).
+notebooks = [
+    "jupyterlab",
+    "jupytext >= 1.19",
+]
 
 [build-system]
 requires = ["setuptools (>= 67.0)"]
@@ -139,9 +144,15 @@ fail_under = 80
 [tool.ruff]
 indent-width = 2
 line-length = 120
-# The notebooks are not maintained with the code (some cells are not valid Python); bats-core and its libraries are
+# The notebooks on the meshes are to be updated to the package's layout (TODO.md); bats-core and its libraries are
 # submodules of the shell tests.
-extend-exclude = ["notebooks", "tests/bats/helpers"]
+extend-exclude = [
+    "notebooks/check_mesh.py",
+    "notebooks/mesh_comparison.py",
+    "notebooks/multiscale_meshgraph.py",
+    "notebooks/spilhaus.py",
+    "tests/bats/helpers",
+]
 
 [tool.ruff.format]
 indent-style = "space"
