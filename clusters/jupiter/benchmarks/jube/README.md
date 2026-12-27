@@ -47,7 +47,7 @@ was zarr_v2 (the loader results of 29 Oct 2026 compare all six formats: within 3
 Each case runs twice (`rep=1,2`, different seeds) for 60 training steps. Modifiers: `quick` (one repetition of 30
 steps), `long` (1024 steps, 3 hour time limit), `devel` (develbooster reservation), `dryrun` (check the generated job
 scripts with `bash -n` instead of submitting them), `small_buffers` (one sample per Grain worker and reader prefetch
-buffer instead of two), `offload` (`policy.remat_loss = true`: the named activations go to pinned host memory),
+buffer instead of two), `offload` (`policy.offload_step_inputs = true`: pinned host memory; until 24 Dec 2026 `policy.remat_loss`),
 `edge_chunks` (`policy.edge_chunk_size = 262144`), `fine`, `msg12`, `msg16` (model size), and for `memfit`
 `one_worker` (1x2) or `no_workers` (0x4), which leave more host memory for offloading.
 
@@ -85,7 +85,7 @@ comparable with the current ones. Findings that still guide the sweeps:
   more than unrolled (50 km with 16 message passing steps, 40 km with 8); offloading (`offload`) saves about 10 % of GPU
   memory for 8 to 87 GiB of pinned host memory and fills host memory with 2 Grain workers; edge chunks of 262144 fit 40
   km with 16 steps and 35 km with 12; the fine mesh (704078 nodes) fits with none. `model.connected_grid_nodes` (grid nodes for
-  the unmasked points only, always since 14 Dec 2026) saved 4.7 GiB (median); `prevent_cse` did not move the limit. The limit is about 85 GiB per GPU (95 % of a GH200's 96
+  the unmasked points only, always since 14 Dec 2026) saved 4.7 GiB (median); `prevent_cse` did not move the limit then (it does with the code of 25 Dec 2026: CLAUDE.md, "Memory controls"). The limit is about 85 GiB per GPU (95 % of a GH200's 96
   GB, `XLA_PYTHON_CLIENT_MEM_FRACTION=.95` in `.env`); training logs the memory XLA plans for a step (`Memory usage` in
   task-0.err), also for cases that do not fit.
 - Results measured before 78997d4 (2026-10-22) are not valid: `DeepTypedGraphNet` discarded all message passing steps.

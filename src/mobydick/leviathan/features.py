@@ -18,7 +18,7 @@
 """Utilities for building models."""
 
 import dataclasses
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Hashable, Mapping
 from typing import Any
 
 import haiku as hk
@@ -27,7 +27,6 @@ import jax.numpy as jnp
 import numpy as np
 import pyproj
 import xarray
-from jax.ad_checkpoint import checkpoint_name
 
 from mobydick.geometry.gis import (
   cartesian_unit_sphere_crs,
@@ -447,7 +446,6 @@ class Embedder(hk.Module):
   mlp_num_hidden_layers: int
   output_dim: int
   remat: bool = False
-  policy: Callable[..., bool] | None = None
   prevent_cse: bool = False
   name: str | None = None
 
@@ -464,10 +462,6 @@ class Embedder(hk.Module):
     layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{self.name}_layer_norm")
     network = hk.Sequential([network, layer_norm])
 
-    # Name the output inside the remat, as DeepTypedGraphNet does, so that the remat policy can save or offload it.
-    def _embedder_network(features):
-      return checkpoint_name(network(features), "embedder")
-
     if self.remat:
-      _embedder_network = hk.remat(_embedder_network, policy=self.policy, prevent_cse=self.prevent_cse)
-    return _embedder_network(input_features)
+      network = hk.remat(network, prevent_cse=self.prevent_cse)
+    return network(input_features)
