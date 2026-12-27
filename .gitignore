@@ -30,6 +30,7 @@ build
 # Apptainer images and the generated recipe
 *.sif
 /moby-dick.def
+/spack-env
 # Coverage data
 .coverage
 .coverage.*

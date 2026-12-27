@@ -27,12 +27,14 @@ From: mambaorg/micromamba:2.10.0
   export MAMBA_ROOT_PREFIX=/opt/conda
   micromamba create --yes --root-prefix /opt/conda --name mesh --file /app/mesh-environment.yml
   # The license texts of the conda packages (gmsh, GDAL, PROJ, ...), from the package cache, before cleaning it.
-  for info in /opt/conda/pkgs/*/info/licenses; do
+  find /opt/conda/pkgs -type d -path '*/info/licenses' | while read -r info; do
     package=$(basename "$(dirname "$(dirname "$info")")")
     mkdir -p "/licenses/conda/$package"
     cp -r "$info/." "/licenses/conda/$package/"
   done
   micromamba clean --all --yes
+  # pip finds git (to fetch seamsh) and the compilers (to build it) in the environment.
+  export PATH=/opt/conda/envs/mesh/bin:$PATH
   python=/opt/conda/envs/mesh/bin/python
   "$python" -m pip install --upgrade "pip >= 25.1"
   "$python" -m pip install "/app[mesh]" --group /app/pyproject.toml:dev
@@ -54,6 +56,8 @@ PY
 %environment
   export MAMBA_ROOT_PREFIX=/opt/conda
   export PATH=/opt/conda/envs/mesh/bin:$PATH
+  # Set by the activation of the environment, which the container does not run.
+  export PROJ_DATA=/opt/conda/envs/mesh/share/proj GDAL_DATA=/opt/conda/envs/mesh/share/gdal
 
 %labels
   org.opencontainers.image.title moby-dick mesh image

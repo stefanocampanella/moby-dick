@@ -9,6 +9,9 @@ starting with the date it was finished, followed by what was done and, when know
   reading the Icechunk repository from a login node first: the copy is about 10 TB uncompressed, and the training store
   as much. Then the baselines (`demo_5000`, `production_run`) with their errors by year and for the polar caps
   (`moby-dick evaluate`), and delete the v1 stores. Rebuild the image first (icechunk). **EXTREME PRIORITY**
+* Download the 0.25° data on Leonardo: the serial partition, the only one with internet, stops jobs after 4 hours, and the
+  copy takes about 9 at the speed measured at 1°. `download` needs to go on from where a job stopped (or the Icechunk
+  repository copied first, on the data mover). Check the quotas: 1 TB in each of `$WORK` and `$FAST`. **HIGH PRIORITY**
 * Anomalies against raw fields: `clusters/jupiter/slurm/representation_study.sh`, at 1° with both precisions, then at 0.25°
   on the 50 km mesh × 16 (65–80 node-h; check the memory: the mesh has 29 % more vertices than before 16 Dec 2026).
   **HIGH PRIORITY**
@@ -42,7 +45,8 @@ starting with the date it was finished, followed by what was done and, when know
 ## Checks and improvements
 * On JUPITER, after the refactoring PRs (#9–#26). **HIGH PRIORITY**
   * Build the training image (once anyway after #23: the old console script fails on the new sources) and the mesh
-    image (`containers/mesh.def`, no NVIDIA software, GPL-3.0-or-later); run the tests in both.
+    image (`containers/mesh.def`, no NVIDIA software, GPL-3.0-or-later); run the tests in both (done on Leonardo, x86-64,
+    on 24 Dec 2026).
   * Regenerate the graph stores with the mesh configs of 16 Dec 2026 (20 km coastline, CLAUDE.md, Meshes): graph files
     from before 17 Dec 2026 (NetCDF) are no longer read (#26). Then check the GPU memory of `production_run.toml` on
     the new `uniform_50km` (234,287 vertices, +29 %; memfit) and rerun the JUBE baseline before comparing step times or

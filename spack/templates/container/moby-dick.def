@@ -84,6 +84,9 @@ Stage: final
   {{ os_packages_final.install }} {{ os_packages_final.list | join | replace('\n', ' ') }}
   {{ os_packages_final.clean }}
 {% endif %}
+  # Spack leaves the view's lib64 out of LD_LIBRARY_PATH: on x86-64 OpenSSL installs there, and without it Python loads
+  # the system's older OpenSSL first, with which GDAL's libcurl cannot be loaded.
+  echo 'export LD_LIBRARY_PATH={{ paths.view }}/lib64:$LD_LIBRARY_PATH' >> {{ paths.environment }}/environment_modifications.sh
   # Modify the environment without relying on sourcing shell specific files at startup
   cat {{ paths.environment }}/environment_modifications.sh >> $SINGULARITY_ENVIRONMENT
 
