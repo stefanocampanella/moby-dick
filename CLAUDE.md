@@ -716,6 +716,9 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
 - `compress_step_inputs = true` (26 Dec 2026, off by default) keeps the same inputs as 8-bit integers scaled by the largest value of
   each node or edge, on the device or, with offloading, on the host. The forward pass uses the exact ones, so predictions and loss are the
   same; the backward pass recomputes the steps from the copies (`deep_typed_graph_net._recomputed_from_compressed_input`).
+  Gradients with respect to the input fields pass through too, as approximate (27 Dec 2026; not measured on trained models). **Second derivatives
+  are wrong without an error** (the copy counts as a constant), and forward mode (`jax.jvp`) fails: turn it off for sensitivities and
+  adjoints. Saved models do not depend on it.
 - `prevent_cse = true` (default since 25 Dec 2026) keeps XLA from merging the recomputation of the blocks outside the scan
   (embedders, encoder, decoder, output) with their forward pass, which kept their activations on the device: with the GNN
   decoder at 0.25° and 50 km x 16, 81.7 → 62.6 GiB planned. The scan of the processor does not need it, unless it has one

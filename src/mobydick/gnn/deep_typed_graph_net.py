@@ -150,6 +150,7 @@ class DeepTypedGraphNet(hk.Module):
       scan: Whether to use scan to reduce compilation times.
       compress_step_inputs: With remat, whether to recompute each step in the backward pass from a copy of its input in
         8 bits (`_recomputed_from_compressed_input`). The policy must keep `STEP_INPUT`, on the device or the host.
+        First derivatives only, in reverse mode: forward mode fails, and second derivatives are wrong without an error.
       edge_chunk_size: If positive, update edge sets with more edges in chunks of this many edges (see
         `typed_graph_net.GraphNetwork`).
       name: Name of the model.
@@ -569,7 +570,8 @@ def _decompress(x: _Compressed) -> jax.Array:
 def _recomputed_from_compressed_input(step, policy, prevent_cse):
   """step(params, features) with the same result, whose backward pass recomputes it from a copy of the features in 8 bits,
   all that is kept of them, where the remat policy keeps `STEP_INPUT`: the gradients are those at slightly different
-  features, as in ActNN (https://arxiv.org/abs/2104.14129).
+  features, as in ActNN (https://arxiv.org/abs/2104.14129). Second derivatives are wrong, without an error: the copy counts
+  as a constant, though it depends on the features.
 
   The recomputation starts from other values than the forward pass, so XLA cannot merge the two, but outside a loop it can
   run it long before the backward pass needs it, and hold its activations: prevent_cse makes it wait for the cotangents."""

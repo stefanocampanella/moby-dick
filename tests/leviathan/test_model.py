@@ -398,6 +398,29 @@ def test_compressed_step_inputs_in_bfloat16(tiny_model, decoder):
   assert 0 < np.linalg.norm(a - b) < 0.05 * np.linalg.norm(a)
 
 
+@pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
+def test_compressed_step_inputs_let_the_gradient_reach_the_input_fields(tiny_model, decoder):
+  """The rounding of the step inputs, whose derivative is zero, must not stop the gradient of the input fields: training
+  on several autoregressive steps goes through it. With compression it stays near the exact one (this model, untrained and
+  4 features wide, is more sensitive than a real one); lost, its error would be 1."""
+  model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"decoder": decoder}))
+  inputs, targets, forcings = model.batch
+
+  def gradient(compress: bool):
+    options = {"_policy": get_policy(PolicyConfig(compress_step_inputs=compress)), "_compress_step_inputs": compress}
+    transformed = hk.transform(lambda *batch: model.leviathan(scan=True, _remat=True, **options)(*batch))
+    params = transformed.init(jax.random.key(0), *model.batch)
+
+    def loss(zos):
+      fields = inputs.assign(zos=(inputs["zos"].dims, xarray_jax.wrap(zos)))
+      return xarray_jax.unwrap_data((transformed.apply(params, None, fields, targets, forcings)["zos"] ** 2).sum())
+
+    return np.asarray(jax.jit(jax.grad(loss))(inputs["zos"].values))
+
+  exact, compressed = gradient(False), gradient(True)
+  assert 0 < np.linalg.norm(compressed - exact) < 0.25 * np.linalg.norm(exact)
+
+
 def test_the_messages_are_summed_in_float32(tiny_model):
   """In a model that runs in bfloat16, the encoder and the processor add up the messages of each node in float32, which
   rounds less and is faster on some GPUs."""

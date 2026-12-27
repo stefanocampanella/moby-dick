@@ -54,7 +54,8 @@ class PolicyConfig(BaseModel):
     default=False,
     description="Keep the same inputs in 8 bits, scaled by the largest value of each node or edge: half the memory of "
     "bfloat16, on the device or, with offload_step_inputs, on the host. The predictions do not change; the gradients do, "
-    "slightly, as the backward pass recomputes the steps from the rounded inputs. Use it with prevent_cse.",
+    "slightly, as the backward pass recomputes the steps from the rounded inputs, and second derivatives are wrong, without an "
+    "error. Use it with prevent_cse.",
   )
   prevent_cse: bool = Field(
     default=True,

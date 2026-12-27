@@ -2738,3 +2738,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Experiment** (same jobs): the hierarchy takes 67.9 GiB with 4 steps and 8 bits, 36.9 on the host. It does not fit on an A100 beyond one
   step, and should on a GH200. Table in CLAUDE.md, "20 km meshes at 0.25°".
 - **Estimate:** 520–810 node-h on JUPITER for a full training on 8 nodes, to confirm with a test on one node (TODO.md).
+- **Question** (maintainer): can the model be differentiated with respect to its input fields with 8-bit step inputs? Yes, approximately (error of 1 to
+  13 % in the tiny untrained model of the tests); second derivatives are wrong without an error. A warning in the option's description and a
+  test of the input gradients added, with the maintainer's OK.
