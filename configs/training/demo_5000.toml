@@ -77,6 +77,8 @@ architecture = "leviathan"
 latent_size = 512
 gnn_msg_steps = 8
 hidden_layers = 1
+# How the grid takes the result of the mesh: "gnn", or "interpolation" (of the change of the latent state, much less memory).
+decoder = "gnn"
 
 # Level weights sum to 1, so a volume variable's loss is about 1/49 of a surface variable's at 49 levels: a weight of
 # 1/49 makes the surface variable count as one volume variable. Change it with the number of levels.
@@ -123,8 +125,8 @@ skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progre
 asinh = []
 
 [policy]
-# Keep the inputs of the message passing steps, encoder and decoder included, in host memory (less device memory, slower
-# steps).
+# Keep the inputs of the message passing steps, encoder and GNN decoder included, in host memory (less device memory,
+# slower steps).
 offload_step_inputs = false
 # Remat options of the blocks: prevent_cse (without it XLA keeps much of what remat should discard outside the scan) and
 # scan over message passing.

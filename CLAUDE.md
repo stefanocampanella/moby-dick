@@ -653,7 +653,7 @@ log) predicts GPU OOM before training starts.
 before, it built its encoder and decoder from the mesh, the mask and `radius_query_fraction_edge_length` /
 `connected_grid_nodes`, settings now gone; see "Graph stores"). Grid nodes are the unmasked points (what
 `connected_grid_nodes = true` gave): inputs are gathered there and predictions scattered back, zero elsewhere. The
-model ignores the decoder weights (for the planned interpolating decoder). Saved models
+model uses the decoder weights only with the interpolating decoder. Saved models
 (`training/saved_model.py`, since 17 Dec 2026; before, an `.npz` of GraphCast's serialized `CheckPoint` dataclass,
 which cannot be loaded any more; in PR #25, of the same day, Orbax directories) are Zarr v3 directories written with zarr-python (no Orbax): the parameters (group `params`, the parameter
 `name` of Haiku module `path` as the array `params/<path>/<name>`, one chunk, Blosc-zstd with shuffle) and
@@ -667,14 +667,18 @@ may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the ta
 models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 `DeepTypedGraphNet`s (`gnn/deep_typed_graph_net.py`,
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
-(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). Feature construction is in `leviathan/features.py`;
+(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). With `decoder = "interpolation"` (24 Dec 2026) the
+decoder is a multigrid correction instead: grid state += interpolation of a linear map and LayerNorm of the mesh state's change over
+the steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. The encoder, the processor and the interpolation add up in float32
+(26 Dec 2026): sums in bfloat16 are slow on an A100 and stop growing at 256 times their terms. Feature construction is in `leviathan/features.py`;
 geodesic edge features use `geometry/gis.py`.
 
 **Memory controls** (`[policy]`):
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
   features entering each step: (mesh nodes + processor edges) × 1 KiB per step in bfloat16, 1.5 GiB at 50 km.
 - `offload_step_inputs = true` keeps them in pinned host memory (`deep_typed_graph_net.STEP_INPUT`, named inside the
-  remat of the step, so that the scan stacks them there), those of the encoder and the decoder included. Until 24 Dec
+  remat of the step, so that the scan stacks them there), those of the encoder and the GNN decoder included (not the interpolating
+  one's, 26 Dec 2026: it would save little device memory for 1–3 GiB more on the host). Until 24 Dec
   2026 the names marked the outputs of the blocks, which a block never keeps: offloading did nothing by default, and
   with `remat_loss = true` (a checkpoint around the whole loss, removed) the backward pass rebuilt the stack of states
   on the device.
@@ -726,7 +730,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     nodes, radius `radius_query_fraction_edge_length` × the longest triangle edge at each vertex;
   - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: decoders, the 3 vertices of each receiver's closest face, with the
     barycentric `weights` of the closest point (float32; `geometry.basis.barycentric_coordinates`, one trimesh query),
-    the weights of the planned interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
+    the weights of the interpolating decoder. Links are one-way: no coarse-in-fine links, no distance or
     `inside` flag (unused). **Decoder cutoff** (15 Dec 2026, same rule for every decoder): a receiver whose orthogonal
     projection onto its closest face's plane is more than `decoder_circumradius_factor` circumradii (1.5 in every
     shipped config, ≥ 1 so that a node inside a face is never dropped) from the face's circumcentre gets no edges

@@ -26,7 +26,9 @@ from jax.extend.core import subjaxprs
 
 from mobydick.geometry.grid import Grid
 from mobydick.graphs import icosahedral, model_graphs
+from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.model import Leviathan, _check_rollout_inputs
+from mobydick.predictors.casting import Bfloat16Cast
 from mobydick.task import Task
 from mobydick.training.config import PolicyConfig
 from mobydick.training.predictor import get_policy
@@ -242,6 +244,23 @@ def test_the_step_inputs_of_every_graph_are_offloaded(tiny_model, offload, expec
   assert transfers(jax.make_jaxpr(gradient)(params).jaxpr) == expected
 
 
+def test_the_messages_are_summed_in_float32(tiny_model):
+  """In a model that runs in bfloat16, the encoder and the processor add up the messages of each node in float32, which
+  rounds less and is faster on some GPUs."""
+  settings = tiny_model.settings.model_copy(update={"decoder": "interpolation"})
+  model = dataclasses.replace(tiny_model, settings=settings)
+  transformed = hk.transform(
+    lambda *batch: xarray_jax.unwrap_data(Bfloat16Cast(model.leviathan())(*batch)["zos"], require_jax=True)
+  )
+  params = transformed.init(jax.random.key(0), *model.batch)
+
+  def sums(jaxpr) -> list[str]:
+    here = [str(e.outvars[0].aval.dtype) for e in jaxpr.eqns if e.primitive.name == "scatter-add"]
+    return here + [dtype for inner in subjaxprs(jaxpr) for dtype in sums(inner)]
+
+  assert set(sums(jax.make_jaxpr(transformed.apply)(params, None, *model.batch).jaxpr)) == {"float32"}
+
+
 def test_grid_nodes_are_the_unmasked_points(tiny_model):
   """Only the unmasked points of the graphs' grid are grid nodes: the inputs at masked points do not reach any
   prediction, and the predictions there are zero (the Mask wrapper sets them to the fill value)."""
@@ -267,3 +286,46 @@ def test_mesh_nodes_are_embedded_from_their_positions_only(tiny_model):
   params = transformed.init(jax.random.key(0), inputs, targets, forcings)
   (name,) = [name for name in params if "mesh_node_embedder" in name and name.endswith("linear_0")]
   assert params[name]["w"].shape[0] == 4
+
+
+def test_the_interpolating_decoder_predicts_without_the_mesh_where_nothing_is_decoded(tiny_model):
+  """With the interpolating decoder the model has no parameters of the mesh2grid network, gives finite predictions of the
+  targets, and a grid point without decoder edges is still predicted, from its own state: a change of the inputs there
+  changes its prediction, one of the inputs elsewhere does not."""
+  inputs, targets, forcings = tiny_model.batch
+  graphs = tiny_model.graphs()
+  decoder = graphs.decoders[0]
+  assert decoder.weights is not None
+  partial = model_graphs.Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
+  settings = tiny_model.settings.model_copy(update={"decoder": "interpolation"})
+
+  def predict(inputs, targets, forcings):
+    model = Leviathan(
+      _settings=settings, _task=tiny_model.task, _graphs=dataclasses.replace(graphs, decoders=[partial]), _remat=True
+    )
+    return model(inputs, targets, forcings)
+
+  transformed = hk.transform(predict)
+  params = transformed.init(jax.random.key(0), inputs, targets, forcings)
+  assert not [name for name in params if "mesh2grid_gnn" in name or "mesh2grid_edge" in name]
+
+  def zos(inputs):
+    return np.asarray(xarray_jax.unwrap_data(transformed.apply(params, None, inputs, targets, forcings)["zos"]))
+
+  left_out = np.zeros(graphs.grid.mask.shape, bool)
+  left_out[np.unravel_index(graphs.grid_points[0], left_out.shape)] = True
+  predictions = zos(inputs)
+  assert np.isfinite(predictions).all()
+  changed_there, changed_elsewhere = inputs.copy(deep=True), inputs.copy(deep=True)
+  changed_there["zos"].values[..., left_out] += 1.0
+  changed_elsewhere["zos"].values[..., ~left_out] += 1.0
+  assert not np.allclose(zos(changed_there)[..., left_out], predictions[..., left_out])
+  np.testing.assert_allclose(zos(changed_elsewhere)[..., left_out], predictions[..., left_out], rtol=1e-5, atol=1e-6)
+
+
+def test_the_edge_normalization_belongs_to_the_gnn_decoder():
+  """A setting that the interpolating decoder would ignore is an error."""
+  with pytest.raises(ValueError, match="gnn decoder only"):
+    LeviathanConfig(
+      latent_size=8, gnn_msg_steps=1, hidden_layers=1, decoder="interpolation", mesh2grid_edge_normalization_factor=1.0
+    )
