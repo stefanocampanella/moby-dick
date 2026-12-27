@@ -127,19 +127,22 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   store), TENDENCY_STD (SquashFS or directories) and `GEOMETRY_DIR` under `/data` in the container (no MASK since
   14 Dec 2026: the mask is in the graph store; `.env` keeps MASK for the mesh commands). Since 17 Dec 2026 `.env` and JUBE's
   `training.xml` point at the ARCO-OCEAN v2 stores in `$FSCRATCH/graphcast/data/anomalies_v2/` (`zarr_v3_lexi`,
-  `seafrac_mask`, `tendency_std`), which are still to be written with the shipped download configs; the v1 stores stay
+  `seafrac_mask`, `tendency_std`), which are still to be written with the shipped configs; the v1 stores stay
   in `anomalies/` until the v2 baselines exist.
   Use `--reservation=develbooster` for short tests on up to 4 nodes (its nodes jpbo-101-[01-08] are in maintenance
   until 29 Nov 2026, `maint_row_6.1`: until then use the normal queue). To test the code of a worktree, use an env file
   with `APPTAINERENV_PYTHONPATH` set to the worktree's `src` (the shared `.env` points at the main checkout) and
   submit from the worktree.
-- Standardized anomaly stores (preprocessing done once): `bash clusters/jupiter/slurm/download.slurm DATASET
-  STATISTICS OUTPUT --config configs/download/zarr_v3_lexi.toml [--dataset-ref REF]
-  [--statistics-ref REF]` on a login node (S3 or local inputs), or the same with `sbatch` on a booster node (no
-  internet: local inputs only; since 17 Dec 2026 the inputs are Icechunk repositories, see "Inputs" below); the mask
-  with `bash clusters/jupiter/slurm/download.slurm --mask DATASET OUTPUT --config configs/download/mask.toml`, the
-  tendency statistics with `--tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml`. See
-  "Standardized anomaly stores" below.
+- Data preparation: `bash clusters/jupiter/slurm/data.slurm COMMAND ARGUMENTS...` on a login node (S3), or the same with
+  `sbatch` on a booster node (no internet: local inputs only); it sources `clusters/jupiter/.env` and runs
+  `scripts/data.sh`, which runs `moby-dick COMMAND` in the image (since 23 Dec 2026; before, `download.slurm` and
+  `download.sh` with `--mask` and `--tendency-std`). `download DATASET OUTPUT --config configs/data/dataset.toml
+  [--dataset-ref REF]` (the local copy), `compute-mask DATASET OUTPUT --config configs/data/mask.toml` (from the copy),
+  `standardize DATASET STATISTICS OUTPUT --config configs/data/standardize.toml`, `compute-tendency-std STANDARDIZED
+  OUTPUT --config configs/data/tendency_std.toml`. See "Local copy of the dataset" and "Standardized anomaly stores".
+- `--set KEY=VALUE` (every command, `train.sh` too; since 23 Dec 2026) overrides a setting of the TOML file: a dotted key and
+  a TOML value (text that is none is taken as a string), validated with the rest (`mobydick.config.apply_overrides`).
+  The stores of `download` keep the final settings in their attribute `settings`.
 - Mesh study: `clusters/jupiter/slurm/mesh_study.sh [--account A] STUDY SEEDS MESH:MSG_STEPS[:EDGE_CHUNK_SIZE[:HH:MM:SS]]
   ...` (demo_5000 on 8 nodes per case and seed, validation loss on held-out windows; jobs use the checkout's `src`;
   MESH is a uniform mesh's size, `GEOMETRY_DIR/uniform_MESH.zarr`, or another graph store's name, `GEOMETRY_DIR/MESH.zarr`).
@@ -190,9 +193,9 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
 - Shell scripts: **bats-core** tests in `tests/bats` (since 27 Nov 2026; layout as in arco-ocean): bats-core v1.14.0,
   bats-support v0.3.0, bats-assert v2.2.4 and bats-file v0.4.0 are git submodules in `tests/bats/helpers` (`git
   submodule update --init`); `common.bash` gives each test its own project directory and stand-ins (`stub`) for
-  `apptainer`, `srun`, `sbatch` and `module`, which record their calls. They cover `scripts/download.sh`,
+  `apptainer`, `srun`, `sbatch` and `module`, which record their calls. They cover `scripts/data.sh`,
   `scripts/train.sh` (skipped without GNU getopt, e.g. on macOS) and the JUPITER launchers (`train.slurm`,
-  `download.slurm`, `mesh_study.sh` with the real `demo_5000.toml`). Run `tests/bats/helpers/bats-core/bin/bats
+  `data.slurm`, `mesh_study.sh` with the real `demo_5000.toml`). Run `tests/bats/helpers/bats-core/bin/bats
   tests/bats` (a few seconds). ShellCheck checks them too (settings in `tests/bats/.shellcheckrc`).
 - CI (`.github/workflows/ci.yml`, GitHub Actions, pushes to `develop`/`main` and pull requests), five independent
   jobs: `lint` (ruff and ShellCheck hooks, `setup-python` and pre-commit only), `reuse` (the REUSE hook), `secrets`
@@ -207,7 +210,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
 - Image rebuild (needed after dependency changes; `src/` comes from `APPTAINERENV_PYTHONPATH`; and once after the
   subpackages PR of 16 Dec 2026, whose console script is `mobydick.cli:cli`: the `moby-dick` command of an image built before runs
   `from mobydick import cli` on the current sources, gets the `mobydick.cli` package and fails with `TypeError:
-  'module' object is not callable`. `scripts/train.sh` and `scripts/download.sh` run `python -m mobydick`, which
+  'module' object is not callable`. `scripts/train.sh` and `scripts/data.sh` run `python -m mobydick`, which
   works with any image; run the other commands the same way in old images, e.g. `apptainer exec moby-dick.sif python
   -m mobydick make-icosahedral-mesh ...`):
   `spack env create --dir spack-env spack.yaml`, `spack -e spack-env containerize > moby-dick.def`, then
@@ -244,25 +247,36 @@ or container runtimes) the outcome differs and has to be checked again. The imag
 - After a kernel driver upgrade to 615 or later, `cudaCheck` decides whether `lib.real` is used, and `exec` uses the
   host driver anyway: no rebuild needed for that.
 
+## Local copy of the dataset
+
+Since 23 Dec 2026 (plan: the normalization redesign; logbook) moby-dick copies ARCO-OCEAN once into a local Zarr v3 store
+and computes everything else from it. `moby-dick download` (`data/download.py`): the variables, coordinates and
+attributes as published, NaN on land included, one chunk per day and level, shards of 8 days × all levels (256 days for
+2D fields), Blosc lz4; read with zarr-python and Icechunk (`data/icechunk_store.py`), written with TensorStore
+(`data/zarr_store.py`), read by the other commands with TensorStore (`data.source.open_store`, which drops the `_FillValue`
+attribute xarray adds). Its attributes hold the snapshot (`input_dataset`, `input_dataset_snapshot`) and the settings.
+`moby-dick compute-mask` (`data/mask.py`) writes the mask from the copy, in Zarr v3. The size at 0.25° is about 10 TB
+uncompressed, at 1° 650 GB.
+
 ## Standardized anomaly stores
 
-`moby-dick download` (`data/download.py` and `data/commands.py`, settings in `data/config.py`) standardizes the raw
+`moby-dick standardize` (`data/standardize.py`, `moby-dick download` until 23 Dec 2026, settings in `data/config.py`) standardizes the raw
 dataset once
 (climatology alignment, filling, clipping, z-scores, min-max static fields, float32) and writes one local store;
 training reads it with `data.source.StandardizedAnomalySource`, which adds the batch dimension, the `datetime`
 coordinate and relative time (the previous `ARCOTimeseriesSource` did all of this per sample from the raw dataset,
-climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick download-mask` writes the training mask: the
+climatology and anomaly_std; it was removed on 28 Oct 2026). `moby-dick compute-mask` (`download-mask` until 23 Dec 2026) writes the training mask: the
 mask variable where positive (`name`, default `seafrac`, the sea fraction of ARCO-OCEAN v2; `glorys_mask` of v1
 until 17 Dec 2026) at one depth position (`level`), as a single boolean `(lat, lon)`
-DataArray (`configs/download/mask.toml`); the mesh commands read it (`geometry.grid.get_grid`: lat, lon, mask) and
+DataArray (`configs/data/mask.toml`); the mesh commands read it (`geometry.grid.get_grid`: lat, lon, mask) and
 store it in the graph store, from which training takes the grid (since 14 Dec 2026; before, from `[mask] path`).
 
 - `tendency_std` (residual normalization in training) is the zero-mean standard deviation of the one-step differences
   of the standardized anomalies over the whole series, per variable and point (no time dimension). The copy in use,
   `/e/scratch/training2647/graphcast_data/zarr_v2/tendency_std` (also `s3://ogs-arco-ocean/tendency_std/res=0p25`,
   to be deleted there), was computed with arco-make's `diff_std` step, which is expensive: keep it. `moby-dick
-  compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` (`data.download.tendency_std`,
-  `TendencyStdConfig`; `download.sh`/`download.slurm --tendency-std`) recomputes it from a standardized store,
+  compute-tendency-std STANDARDIZED OUTPUT --config configs/data/tendency_std.toml` (`data.standardize.tendency_std`,
+  `TendencyStdConfig`; `data.sh`/`data.slurm compute-tendency-std`) recomputes it from a standardized store,
   in float64, with Dask chunks of 256 days of one depth level. A std of 0 stays 0 (constant series, out of the loss:
   convention 6); training rejects missing or negative values (`stores.get_tendency_std`). Since 17 Dec 2026
   `TendencyStdConfig.period` (inclusive dates, in the output's `period` attribute) limits the differences to some
@@ -363,7 +377,7 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     `wet_day_probability`) is their probability. The store gets `tp_wet` = 1{tp ≥ τ} − p (in [−1, 1], std 0.41 at
     1°; no factor, and no division by √(p(1 − p)), which reaches 23 where p is small) and `tp` = Φ⁻¹(F(tp − τ)) on
     wet days, F the Gamma distribution fitted by moments (shape (m/σ)², scale σ²/m, m = c − τ), 0 on dry days and
-    where c is NaN, σ ≤ 0 or m ≤ 0 (`download.gamma_normal_score`; no clip). Computed with `scipy.special.ndtri_exp`
+    where c is NaN, σ ≤ 0 or m ≤ 0 (`standardize.gamma_normal_score`; no clip). Computed with `scipy.special.ndtri_exp`
     of the log of `gammainc` below the median and minus that of `gammaincc` above; these (like scipy 1.18's
     `gamma.logcdf`/`logsf`, logs of the CDF and SF) underflow beyond about 700 scale units, or for an excess near 0
     with shapes ≥ 1, so the leading terms k log x − lnΓ(k+1) and (k−1) log x − x − lnΓ(k) replace them there: finite
@@ -385,8 +399,8 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
     is in the window); without it, `add_tisr_var` and `extract_inputs_targets_forcings` compute it with the same
     function (`windows.toa_incident_solar_radiation`, default `ToaConfig`; before, a window ending at the timestamp,
     1 h by default, in J m⁻²). `solar_radiation.get_toa_incident_solar_radiation_for_xarray` was removed (unused).
-    `moby-dick download` sets JAX's platform to the CPU (`clusters/jupiter/.env` exports `JAX_PLATFORMS=cuda`, and
-    `download.sh` starts the container without GPUs, where JAX fails instead of falling back).
+    `moby-dick standardize` sets JAX's platform to the CPU (`clusters/jupiter/.env` exports `JAX_PLATFORMS=cuda`, and
+    `data.sh` starts the container without GPUs, where JAX fails instead of falling back).
     Window checked at 1° (5 days in February and September 2020): `ssrd` > TOA where TOA > 1e5 J m⁻² never with the
     same day's window, 370–566 cell-days with the day before or after in September; below 1e5 J m⁻² (the polar-night
     edge) some cell-days exceed it, likely cell means against TOA at the cell centre.
@@ -416,7 +430,7 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
 - **1° smoke test of the v2 stack** (17 Dec 2026, bjoe, the code of #35; scripts and logs in
   `scratch/claude-work/ee403142-74a9-4412-a651-a4d81d21e8b1/smoke/`, data in `data/arco_ocean_v2/smoke/`): the mask
   (3.5 s), `uniform_200km` with it (53 s; 76,533 vertices; 2,010 of the 45,328 1° grid points, 4.4 %, too far from
-  the mesh to be decoded), January 2020 with the shipped download config (7.4 min, 6.6 GB peak, 1.0 GB), tendency_std
+  the mesh to be decoded), January 2020 with the shipped config (7.4 min, 6.6 GB peak, 1.0 GB), tendency_std
   over 2020-01-01 → 01-24 (5 s), and 30 CPU training steps of a `demo_5000` derivative (latent 32, 2 steps, 1.2 s per
   step, 7.6 GB peak; validation loss 0.159 → 0.149 → 0.149 at steps 9, 19, 29; the saved model loads). Training
   outside Slurm needs a runner that initializes `jax.distributed` with one local process first, as
@@ -464,8 +478,8 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   equals the old `get_surface_mask` result (693,039 ocean points of 721 × 1440). Samples took 0.08–0.16 s on a login
   node with 16 I/O threads.
 
-- Entry points: `scripts/download.sh` is portable (inherited environment, `APPTAINER_IMAGE` defaulting to
-  `PROJECT_DIR/moby-dick.sif`); `clusters/jupiter/slurm/download.slurm` sources `clusters/jupiter/.env` (or
+- Entry points: `scripts/data.sh` is portable (inherited environment, `APPTAINER_IMAGE` defaulting to
+  `PROJECT_DIR/moby-dick.sif`); `clusters/jupiter/slurm/data.slurm` sources `clusters/jupiter/.env` (or
   `--env-file`) and runs it. Paths are CLI arguments; the TOML holds settings only (Zarr format, v3 shard sizes,
   order of chunks within shards, Blosc, `num_workers` Dask threads, `io_threads` TensorStore concurrency).
 - **Permanent copies** (3 Nov 2026), in `$PROJECT/data` (`/e/project1/e-dev-2026d09-119/data`; provenance and
@@ -513,7 +527,7 @@ store it in the graph store, from which training takes the grid (since 14 Dec 20
   grid and still read single chunks, while zarr-python read whole shards of such arrays ("Combining a
   `sharding_indexed` codec disables partial reads"). Morton order (zarr-python writer only) was dropped: 2 h to write,
   no faster to read. Only the lexicographic layout is left.
-- Leap years: `data.download.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
+- Leap years: `data.calendar.climatology_index` maps Feb 29 to Feb 28's climatology and later days back by one (the old
   `_handle_leap_years` gave Feb 26 and 27 the same day).
 - S3 credentials: none for the inputs since 17 Dec 2026 (public, read anonymously). Until then they came from the
   environment, never from configs (profiles are user-specific): on JUPITER `AWS_PROFILE=xarray-s3-writer` (a
@@ -769,7 +783,7 @@ geodesic edge features use `geometry/gis.py`.
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
 the standardized anomaly store (zarr or SquashFS, read with xarray-tensorstore) fed through Grain multiprocessing
-workers; residuals are normalized with `tendency_std`, and the boolean surface mask (from `moby-dick download-mask`) comes
+workers; residuals are normalized with `tendency_std`, and the boolean surface mask (from `moby-dick compute-mask`) comes
 from the graph store. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
 GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 1 worker x 2 threads.

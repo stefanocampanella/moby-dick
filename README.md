@@ -25,7 +25,8 @@ GLORYS12 ocean reanalysis with ERA5 atmospheric fields:
 
 Sea ice is in the dataset but not used.
 
-The raw dataset is standardized once into a local store of z-scores (`moby-dick download`): anomalies with respect to
+ARCO-OCEAN, an Icechunk repository, is copied once into a local Zarr store (`moby-dick download`), from which the mask
+of the grid is computed. The raw dataset is then standardized into a store of z-scores (`moby-dick standardize`): anomalies with respect to
 a daily climatology divided by their standard deviation, with explicit conventions for leap days, constant series,
 masked points and static fields. Precipitation becomes two features (wet day or not, and the amount on wet days as a
 normal score), shortwave radiation is 0 at night, and the top-of-atmosphere solar radiation is computed and added. Training reads that store with [TensorStore](https://google.github.io/tensorstore/)
@@ -98,9 +99,10 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 
 | Command | What it does |
 |---|---|
-| `moby-dick download DATASET STATISTICS OUTPUT --config configs/download/zarr_v3_lexi.toml` | standardize the raw dataset into a local Zarr store (inputs: ARCO-OCEAN's Icechunk repositories, local or on S3, at a branch, tag or snapshot) |
-| `moby-dick download-mask DATASET OUTPUT --config configs/download/mask.toml` | write the ocean mask of the grid, for the mesh commands |
-| `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/download/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
+| `moby-dick download DATASET OUTPUT --config configs/data/dataset.toml` | copy the dataset, as published, into a local Zarr store (input: ARCO-OCEAN's Icechunk repository, local or on S3, at a branch, tag or snapshot) |
+| `moby-dick compute-mask DATASET OUTPUT --config configs/data/mask.toml` | write the ocean mask of the grid, for the mesh commands, from the local copy |
+| `moby-dick standardize DATASET STATISTICS OUTPUT --config configs/data/standardize.toml` | standardize the raw dataset into a local Zarr store (inputs: Icechunk repositories) |
+| `moby-dick compute-tendency-std STANDARDIZED OUTPUT --config configs/data/tendency_std.toml` | standard deviation of the daily changes, used to scale the residuals |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.zarr` | the same for the icosahedral multi-mesh (experimental) |
 | `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
@@ -117,12 +119,15 @@ parameter of each Haiku module) and, as JSON attributes of the root group (`sett
 task at the depth levels it was trained on, its description and license
 (`mobydick.training.saved_model.load_model`). Running it also needs its graph store and tendency_std.
 
+Every command takes `--set KEY=VALUE` (repeatable), which overrides one setting of its TOML file, e.g.
+`--set model.gnn_msg_steps=8`: an ablation needs no copy of the file.
+
 Every command prints a banner to standard error first; set `MOBYDICK_NO_BANNER=1` to turn it off. The Grain loader
 reads its settings from `MOBYDICK_GRAIN_*` environment variables (`mobydick.data.grain_runtime.GrainRuntimeConfig`).
 
 ## Running on a cluster
 
-`scripts/train.sh` and `scripts/download.sh` run the commands in the image with the inherited environment, binding the
+`scripts/train.sh` and `scripts/data.sh` run the commands in the image with the inherited environment, binding the
 data under `/data` in the container (the data directory of the training configs); they work on any cluster. Cluster-specific settings live under `clusters/<name>/`.
 `clusters/jupiter` has the environment, Slurm jobs, a mesh study and JUBE benchmarks for the JUPITER booster (GH200
 GPUs, Jülich Supercomputing Centre):
@@ -136,7 +141,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | Path | Contents |
 |---|---|
 | `src/mobydick/` | the package, one subpackage per area (see "Code layout") |
-| `configs/` | download, mesh and training settings |
+| `configs/` | data, mesh and training settings |
 | `scripts/` | portable launchers for Apptainer |
 | `clusters/` | cluster-specific environments, jobs and benchmarks |
 | `tests/` | pytest suite (synthetic data, CPU only) |
@@ -153,7 +158,7 @@ sbatch --nodes=8 clusters/jupiter/slurm/train.slurm production_run model train_d
 | `mobydick.graphs` | meshes, the icosahedral multi-mesh, the graphs of a model and their graph stores |
 | `mobydick.meshing` | ocean meshes with seamsh and gmsh (the `mesh` extra, GPL) |
 | `mobydick.graph_statistics` | statistics of the graphs of a model |
-| `mobydick.data` | the standardized anomaly stores (download) and the training samples (Grain pipeline) |
+| `mobydick.data` | the local copy of the dataset, the mask, the standardized anomaly stores and the training samples (Grain pipeline) |
 | `mobydick.gnn` | typed graph networks (from GraphCast) |
 | `mobydick.predictors` | predictor interface, losses, normalization, masks, autoregressive rollouts |
 | `mobydick.leviathan`, `mobydick.models` | the Leviathan model; the registry of models |

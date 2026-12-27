@@ -95,7 +95,7 @@ path = "geometry/uniform_120km.zarr"
 [mask]
 fill_value = 0.0
 
-# Standardized anomaly store written by moby-dick download, read with TensorStore; task.levels are selected here and
+# Standardized anomaly store written by moby-dick standardize, read with TensorStore; task.levels are selected here and
 # in tendency_std.
 [dataset]
 path = "dataset"

@@ -119,12 +119,9 @@ def get_points_to_mesh_edges(
   # [num_mesh_vertices, num_points_per_mesh_vertex (variable)], each list sorted (several query points).
   # noinspection PyTypeChecker
   query_indices = kd_tree.query_ball_point(x=receivers_mesh.vertices, r=radius, workers=workers)
-  counts = np.fromiter(
-    map(len, query_indices),  # ty: ignore[invalid-argument-type]  # an array of lists
-    dtype=int,
-    count=len(query_indices),
-  )
-  senders = np.concatenate([np.asarray(indices, dtype=int) for indices in query_indices])
+  neighbours = [np.asarray(indices, dtype=int) for indices in query_indices]
+  counts = np.array([len(indices) for indices in neighbours], dtype=int)
+  senders = np.concatenate(neighbours)
   receivers = np.repeat(np.arange(len(query_indices), dtype=int), counts)
   return senders, receivers
 

@@ -25,18 +25,19 @@ from mobydick.config import read_configs
 from mobydick.data.config import (
   DownloadConfig,
   GrainDatasetConfig,
-  MaskDownloadConfig,
+  MaskConfig,
+  StandardizeConfig,
   TendencyStdConfig,
   ToaConfig,
 )
 
-CONFIG_DIR = pathlib.Path(__file__).parents[1] / "configs" / "download"
+CONFIG_DIR = pathlib.Path(__file__).parents[1] / "configs" / "data"
 
 
 def test_defaults():
   """Defaults: every variable, shards of 256 and 8 timesteps, Blosc lz4 level 1 with byte shuffle, no encodings
   besides the z-scores and no TOA radiation (whose settings default to the reference daily sum as the scale)."""
-  configs = DownloadConfig()
+  configs = StandardizeConfig()
   assert configs.variables is None and configs.unnormalized == []
   assert configs.hurdle == {} and configs.zero_below_climatology == {} and configs.toa is None
   assert (configs.probability_group, configs.wet_day_probability) == ("probability", "wet_day")
@@ -66,14 +67,13 @@ def test_invalid_settings(settings):
   """Out-of-range or unknown settings are rejected, those of the removed Zarr v2 and colexicographic layouts, of
   static_variables and of the cap outside the reference period included."""
   with pytest.raises(pydantic.ValidationError):
-    DownloadConfig.model_validate(settings)
+    StandardizeConfig.model_validate(settings)
 
 
 def test_shipped_config_is_valid():
   """The shipped store config (one layout) validates: the ocean variables masked by the sea fraction, no sea ice,
   the geometry written as it is."""
-  assert [path.stem for path in sorted(CONFIG_DIR.glob("zarr_*.toml"))] == ["zarr_v3_lexi"]
-  configs = read_configs(CONFIG_DIR / "zarr_v3_lexi.toml", schema=DownloadConfig)
+  configs = read_configs(CONFIG_DIR / "standardize.toml", schema=StandardizeConfig)
   assert configs.variables is not None
   assert not {"siconc", "sivol", "usic", "vsic"} & set(configs.variables)
   assert configs.masks == {"seafrac": ["thetao", "so", "uo", "vo", "zos", "deptho"]}
@@ -104,7 +104,7 @@ def test_invalid_mask_and_tolerance_settings(settings, message):
   """Overlapping masks, an inverted period, a zero tolerance, variables of the masks or encodings left out of `variables`, more than one
   hurdle variable (there is one wet-day probability) and a hurdle variable with another rule are rejected."""
   with pytest.raises(pydantic.ValidationError, match=message):
-    DownloadConfig.model_validate(settings)
+    StandardizeConfig.model_validate(settings)
 
 
 def test_invalid_toml_is_a_click_error(tmp_path):
@@ -112,25 +112,42 @@ def test_invalid_toml_is_a_click_error(tmp_path):
   path = tmp_path / "invalid.toml"
   path.write_text("time_shard = 0\n")
   with pytest.raises(click.ClickException, match="time_shard"):
-    read_configs(path, schema=DownloadConfig)
+    read_configs(path, schema=StandardizeConfig)
+
+
+def test_download_settings():
+  """The local copy takes everything by default; an inverted period and unknown keys are rejected."""
+  configs = DownloadConfig()
+  assert configs.variables is None and configs.period is None
+  assert (configs.time_shard, configs.depth_time_shard) == (256, 8)
+  for settings in ({"period": ["2023-12-31", "1993-01-01"]}, {"masks": {}}, {"io_threads": 0}):
+    with pytest.raises(pydantic.ValidationError):
+      DownloadConfig.model_validate(settings)
+
+
+def test_shipped_download_config_is_valid():
+  """The shipped local copy has the variables of the standardized store, no sea ice, over the whole record."""
+  configs = read_configs(CONFIG_DIR / "dataset.toml", schema=DownloadConfig)
+  standardized = read_configs(CONFIG_DIR / "standardize.toml", schema=StandardizeConfig)
+  assert configs.variables == standardized.variables and configs.period is None
 
 
 def test_mask_defaults():
-  """Mask defaults: the sea fraction at the first level, Zarr v2."""
-  configs = MaskDownloadConfig()
-  assert (configs.name, configs.level, configs.zarr_format) == ("seafrac", 0, 2)
+  """Mask defaults: the sea fraction at the first level."""
+  configs = MaskConfig()
+  assert (configs.name, configs.level) == ("seafrac", 0)
 
 
-@pytest.mark.parametrize("settings", [{"level": -1}, {"zarr_format": 4}, {"levels": [0]}, {"compressor": {}}])
+@pytest.mark.parametrize("settings", [{"level": -1}, {"zarr_format": 2}, {"levels": [0]}, {"compressor": {}}])
 def test_invalid_mask_settings(settings):
   """Invalid mask settings are rejected."""
   with pytest.raises(pydantic.ValidationError):
-    MaskDownloadConfig.model_validate(settings)
+    MaskConfig.model_validate(settings)
 
 
 def test_shipped_mask_config_is_valid():
   """The shipped mask config validates."""
-  configs = read_configs(CONFIG_DIR / "mask.toml", schema=MaskDownloadConfig)
+  configs = read_configs(CONFIG_DIR / "mask.toml", schema=MaskConfig)
   assert (configs.name, configs.level) == ("seafrac", 0)
 
 

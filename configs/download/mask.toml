@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: 2026 Stefano Campanella
-# SPDX-License-Identifier: Apache-2.0
-
-# Mask of the surface ocean for training (moby-dick download-mask): where the sea fraction of the dataset is positive
-# at the first depth level, as a boolean (lat, lon) array. level is the zero-based position along depth, as in
-# task.levels.
-name = "seafrac"
-level = 0
-zarr_format = 2

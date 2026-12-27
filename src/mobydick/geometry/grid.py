@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """The model's grid: latitudes, longitudes and the mask of the points that are graph nodes, from the mask written by
-moby-dick download-mask (or a graph store, which stores it)."""
+moby-dick compute-mask (or a graph store, which stores it)."""
 
 import logging
 import os
@@ -41,12 +41,12 @@ def check_grid_coordinates(name: str, data: xr.Dataset, grid: Grid) -> None:
 
 
 def get_grid(path: str | os.PathLike) -> Grid:
-  """Load the grid from the boolean (lat, lon) mask written by moby-dick download-mask."""
+  """Load the grid from the boolean (lat, lon) mask written by moby-dick compute-mask."""
   logger.info(f"Loading the grid mask from {path}")
   mask = xr.open_dataarray(path, engine="zarr", chunks=None).load()
   if mask.dtype != bool or set(mask.dims) != {"lat", "lon"}:
     raise ValueError(
       f"Expected a boolean (lat, lon) mask in {path}, found {mask.dtype} {mask.dims}: "
-      "write it with moby-dick download-mask"
+      "write it with moby-dick compute-mask"
     )
   return Grid(lat=mask["lat"].to_numpy(), lon=mask["lon"].to_numpy(), mask=mask.transpose("lat", "lon").to_numpy())

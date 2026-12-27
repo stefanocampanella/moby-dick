@@ -30,13 +30,14 @@ from mobydick.config import DATA_DIR_ENVVAR, DATA_DIR_KEY
 
 # Every command: name -> (module, attribute, extra that provides its dependencies or None).
 COMMANDS = {
+  "compute-mask": ("mobydick.data.commands", "compute_mask", None),
   "compute-tendency-std": ("mobydick.data.commands", "compute_tendency_std", None),
   "download": ("mobydick.data.commands", "download", None),
-  "download-mask": ("mobydick.data.commands", "download_mask", None),
   "graph-statistics": ("mobydick.graph_statistics.commands", "graph_statistics_command", None),
   "make-icosahedral-mesh": ("mobydick.graphs.commands", "make_icosahedral_mesh", None),
   # gmsh and seamsh (GPL) only in the `mesh` extra: see mobydick.meshing.
   "make-ocean-mesh": ("mobydick.meshing.commands", "make_ocean_mesh", "mesh"),
+  "standardize": ("mobydick.data.commands", "standardize", None),
   "train": ("mobydick.training.commands", "train", None),
 }
 

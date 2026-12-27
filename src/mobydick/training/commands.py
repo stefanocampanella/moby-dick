@@ -72,6 +72,7 @@ logger = logging.getLogger(__name__)
   default=pathlib.Path.cwd() / "tb_logdir",
   type=click.Path(path_type=pathlib.Path, resolve_path=True),
 )
+@options.SET_OPTION
 @options.LOG_LEVEL_OPTION
 def train(
   config_path: pathlib.Path,
@@ -80,6 +81,7 @@ def train(
   restart_from_previous_checkpoint: bool = False,
   overwrite: bool = False,
   tensorboard_logdir: pathlib.Path | None = None,
+  overrides: tuple[str, ...] = (),
   log_level: str = "info",
 ):
   """Train the model of CONFIG_PATH, writing checkpoints to TRAIN_PATH and the final model to the directory OUTPUT_PATH.
@@ -89,7 +91,7 @@ def train(
   start_time = time.perf_counter()
   options.configure_logging(log_level)
 
-  configs = read_configs(config_path, schema=TrainingConfig)
+  configs = read_configs(config_path, schema=TrainingConfig, overrides=overrides)
   try:
     grain_runtime = GrainRuntimeConfig()
   except ValidationError as error:

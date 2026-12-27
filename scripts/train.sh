@@ -18,13 +18,14 @@ Options override environment defaults; relative host paths use PROJECT_DIR.
   --train-dir DIR       Checkpoints (TRAIN_DIR or DATA_ROOT/training)
   --tb-dir DIR          TensorBoard logs (TB_DIR or DATA_ROOT/tensorboard)
   --bind SRC[:DST[:OPTS]]  Additional bind, repeatable; DST must be absolute
+  --set KEY=VALUE      Override a setting of the config, repeatable (moby-dick train --set)
   --continue           Continue training
   --overwrite          Overwrite destination model
   --log-level LEVEL    debug, info, warning, error, critical (default: info)
   --help               Show help without checking dependencies
 
 DATA_ROOT defaults to PROJECT_DIR/data.
-Required readable SquashFS files or directories: DATASET (standardized anomalies, moby-dick download),
+Required readable SquashFS files or directories: DATASET (standardized anomalies, moby-dick standardize),
 TENDENCY_STD.
 Required paths: GEOMETRY_DIR (graph stores; the grid mask is in them).
 Bind paths cannot contain ':' or ',' (Apptainer separators).
@@ -90,6 +91,7 @@ add_data_bind() {
 # Parse execution options. GNU getopt handles quoting, --option=value and
 # options interspersed with positional names, as in the original batch script.
 EXTRA_BINDS=()
+OVERRIDES=()
 CONTINUE=false
 OVERWRITE=false
 LOG_LEVEL=${LOG_LEVEL:-info}
@@ -101,7 +103,7 @@ if [[ $# == 1 && $1 == --help ]]; then
 fi
 
 ARGS=$(getopt --shell bash --options '' \
-    --longoptions 'project-dir:,image:,bind-data-dir:,config-dir:,output-dir:,train-dir:,tb-dir:,bind:,continue,overwrite,log-level:,help' \
+    --longoptions 'project-dir:,image:,bind-data-dir:,config-dir:,output-dir:,train-dir:,tb-dir:,bind:,set:,continue,overwrite,log-level:,help' \
     --name train.sh -- "$@") || fail 'unknown option or missing value (see --help); GNU getopt is required'
 eval "set -- $ARGS"
 
@@ -145,6 +147,10 @@ while true; do
             ;;
         --bind)
             EXTRA_BINDS+=("$2")
+            shift 2
+            ;;
+        --set)
+            OVERRIDES+=(--set "$2")
             shift 2
             ;;
         --log-level)
@@ -203,7 +209,8 @@ readable_file 'training config' "$CONFIG_PATH"
 check_bind_path "$DATA_DIR"
 
 # Data destinations used by the training configs; extra inputs use --bind.
-APPTAINER_ARGS=(run --nv --pwd "$PROJECT_DIR")
+# --no-eval: without it the start script evaluates the arguments, and lists of names given to --set lose their quotes.
+APPTAINER_ARGS=(run --no-eval --nv --pwd "$PROJECT_DIR")
 add_data_bind DATASET "${DATASET:-}" dataset
 add_data_bind TENDENCY_STD "${TENDENCY_STD:-}" tendency_std
 add_directory_bind GEOMETRY_DIR "${GEOMETRY_DIR:-}" geometry
@@ -242,6 +249,7 @@ done
 TRAIN_ARGS=(
     "--log-level=$LOG_LEVEL"
     "--tensorboard-logdir=$TB_DIR"
+    ${OVERRIDES[@]+"${OVERRIDES[@]}"}
 )
 if $OVERWRITE; then
     TRAIN_ARGS+=(--overwrite)

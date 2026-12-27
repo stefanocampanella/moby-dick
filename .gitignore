@@ -15,8 +15,9 @@
 **/__pycache__
 venv
 data
-# The data subpackage, not data.
+# The data subpackage and its settings, not data.
 !src/mobydick/data
+!configs/data
 notebooks/data
 notebooks/outputs
 scratch

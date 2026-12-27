@@ -166,6 +166,7 @@ def run(
     start_fresh=not restart_from_previous_checkpoint,
     overwrite=overwrite,
   )
+  checkpoints.record_settings(train_path, configs)
 
   graphs = get_graphs(configs)
   grid = graphs.grid
