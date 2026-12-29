@@ -850,8 +850,9 @@ only, too large to run.
   | interpolation | none | 44.0 GiB, 2.57 s | | 55.1 GiB, 12.5 s |
   | interpolation | offloading | 18.1 GiB, 4.74 s | | 27.1 GiB, 21.2 s |
 
-- **`production_run.toml` should fit on a GH200 of 96 GB, its last phase of 4 steps included:** about 76 GiB in a training (65 in
-  the phase of one step), against a limit of about 85. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
+- **`production_run.toml` should fit on a GH200 of 96 GB, narrowly in its last phase:** about 76 GiB in a training with 4 steps (65 in
+  the phase of one step), against a limit of about 85. With 6 steps (since 29 Dec 2026, not measured) about 80, at the rate from 2 to 4
+  steps: measure it first, and offload the step inputs if it does not fit. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
   GiB; edge chunks alone, 62.3, are enough for one step only); the interpolating one needs neither.
 - The interpolating decoder saves 19 GiB without other settings and 8 with offloading.
 - **Sums in float32** (26 Dec 2026, #52; the gradient of the interpolation and the messages of the processor) take 5–10 % off
