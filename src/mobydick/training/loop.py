@@ -205,12 +205,6 @@ def run(
     loss, diagnostics = make_predictor(static_data).loss_per_step(inputs=inputs, targets=targets, forcings=forcings)
     return xarray_jax.jax_data(loss), xarray_jax.jax_vars(diagnostics)
 
-  chosen_by_one_step = configs.validation is not None and configs.checkpoints.best_metric == checkpoints.VALID_LOSS
-  if configs.autoregressive_steps > 1 and chosen_by_one_step:
-    logger.warning(
-      "Training on several steps with the final model chosen by its loss on one step: it may be one from before this "
-      "training, if continued. Set checkpoints.best_metric = 'rollout_loss' to choose it by the rollouts."
-    )
   optimizer, schedule = get_optimizer(configs)
 
   # Validation windows are read in this process (no Grain workers), only when the validation loss is computed.
@@ -232,9 +226,27 @@ def run(
       f"Rollouts of {rollout.steps} steps on {len(rollout_dataset)} batches per process every {rollout.interval_steps} "
       "steps."
     )
-  train_stream = pipeline.get_dataset_stream(
-    **sections, seed=configs.seed, steps=configs.autoregressive_steps, grain_runtime=grain_runtime
-  )
+
+  ckpt_mngr = checkpoints.get_checkpoint_manager(train_path, configs.checkpoints, scored=configs.validation is not None)
+  restored_step = None
+  if restart_from_previous_checkpoint:
+    restored_step = ckpt_mngr.latest_step()
+    if restored_step is None:
+      raise ValueError("Found no checkpoint to restore while restarting training.")
+  start_step = first_step(restored_step)
+
+  def open_train_stream(steps: int) -> pipeline.DatasetStream:
+    """The training windows of this many autoregressive steps, shuffled in an order of their own."""
+    logger.info(f"Training on {steps} autoregressive steps.")
+    return pipeline.get_dataset_stream(
+      **sections, seed=configs.seed + steps - 1, steps=steps, grain_runtime=grain_runtime
+    )
+
+  # The longest windows, only built: settings that do not allow them fail here and not when the curriculum gets there.
+  longest = configs.autoregressive_steps_at(configs.training_steps - 1)
+  pipeline.get_map_dataset(**sections, seed=configs.seed, steps=longest)
+  steps = configs.autoregressive_steps_at(start_step)
+  train_stream = open_train_stream(steps)
   # Saved with checkpoints and checked on restore, since Grain's iterator state depends on num_workers.
   grain_num_workers = checkpoints.gather_grain_num_workers(train_stream)
   train_iterator = iter(train_stream.dataset)
@@ -250,28 +262,21 @@ def run(
     opt_state = optimizer.init(params)
     opt_state = jax.device_put(opt_state, device=NamedSharding(mesh=device_mesh, spec=P()))
 
-    ckpt_mngr = checkpoints.get_checkpoint_manager(
-      train_path, configs.checkpoints, scored=configs.validation is not None
-    )
-    restored_step = None
-    if restart_from_previous_checkpoint:
-      restored_step = ckpt_mngr.latest_step()
-      if restored_step is None:
-        raise ValueError("Found no checkpoint to restore while restarting training.")
+    if restored_step is not None:
       restored = checkpoints.restore_checkpoint(
         ckpt_mngr=ckpt_mngr,
         step=restored_step,
-        train_iterator=train_iterator,
+        # The iterator of other windows, if the number of autoregressive steps changes after the checkpoint, is not restored.
+        train_iterator=train_iterator if configs.autoregressive_steps_at(restored_step) == steps else None,
         params=params,
         opt_state=opt_state,
         grain_num_workers=grain_num_workers,
       )
-      train_iterator: pipeline.InputsTargetsForcingsIterator = restored["train_iterator"]
+      train_iterator: pipeline.InputsTargetsForcingsIterator = restored.get("train_iterator", train_iterator)
       params: Params = restored["params"]
       opt_state: Params = restored["opt_state"]
 
     training_steps = configs.training_steps
-    start_step = first_step(restored_step)
     logger.info(f"Training for {training_steps=} starting at step {start_step}.")
     assert tensorboard_logdir is not None  # the option has a default
     tb_logger = TensorboardLogger(tensorboard_logdir)
@@ -331,14 +336,21 @@ def run(
     def due(step: int, interval: int) -> bool:
       return (step + 1) % interval == 0 or step + 1 == training_steps
 
-    mp_prefetch = train_stream.options.multiprocessing_options is not None
     compiled_train_step = None
     for current_step in range(start_step, training_steps):
       step_start = time.perf_counter()
+      if configs.autoregressive_steps_at(current_step) != steps:
+        # Longer windows, and a step compiled for them; parameters and optimizer state do not depend on their length.
+        steps = configs.autoregressive_steps_at(current_step)
+        train_iterator.close()
+        train_stream = open_train_stream(steps)
+        grain_num_workers = checkpoints.gather_grain_num_workers(train_stream)
+        train_iterator = iter(train_stream.dataset)
+        compiled_train_step = None
       batch = next_batch_on_device(
         train_iterator,
         device_mesh=device_mesh,
-        mp_prefetch=mp_prefetch,
+        mp_prefetch=train_stream.options.multiprocessing_options is not None,
       )
       data_end = time.perf_counter()
       with jax.sharding.set_mesh(device_mesh):

@@ -159,6 +159,9 @@
             <sub source="(?m)^save_interval_steps = [\d_]+" dest="save_interval_steps = $ckpt_interval" mode="regex"/>
             <sub source="(?m)^io_threads = \d+" dest="io_threads = $io_threads" mode="regex"/>
             <sub source="(?m)^offload_step_inputs = \w+" dest="offload_step_inputs = true" mode="regex" tag="offload"/>
+            <!-- One autoregressive step throughout, instead of the curriculum. -->
+            <sub source="(?m)^autoregressive_steps = .*$" dest="autoregressive_steps = 1" mode="regex"/>
+            <sub source="(?m)^best_metric = .*$" dest='best_metric = "valid_loss"' mode="regex"/>
             <!-- No rollouts: they follow the last step, and their windows of 11 days would set the peak of host memory. -->
             <sub source="(?ms)^\[validation\.rollout\]\n.*?(?=^\[|\Z)" dest="" mode="regex"/>
             <sub source="(?m)^edge_chunk_size = \d+" dest="edge_chunk_size = 262144" mode="regex" tag="edge_chunks"/>

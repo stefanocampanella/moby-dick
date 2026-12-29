@@ -20,7 +20,7 @@ import pathlib
 import pytest
 
 from mobydick.config import read_configs
-from mobydick.training.config import CheckpointConfig, TrainingConfig
+from mobydick.training.config import CheckpointConfig, CurriculumConfig, TrainingConfig
 
 PRODUCTION_CONFIG = pathlib.Path(__file__).parents[1] / "configs" / "training" / "production_run.toml"
 
@@ -47,6 +47,8 @@ def test_save_interval_must_be_a_multiple_of_the_validation_interval():
   """Checkpoints are ranked by validation loss, so with [validation] every regular save must fall on a validation step;
   without it any interval is fine."""
   configs = read_configs(PRODUCTION_CONFIG)
+  configs["autoregressive_steps"] = 1
+  configs["checkpoints"]["best_metric"] = "valid_loss"
   configs["checkpoints"]["save_interval_steps"] = 300
   configs["validation"]["interval_steps"] = 250
   with pytest.raises(ValueError, match="multiple of"):
@@ -59,6 +61,7 @@ def test_ranking_by_rollouts_needs_them_at_every_save():
   """With best_metric = "rollout_loss" every regular checkpoint needs the loss of the rollouts: without them, or saved at
   other steps, the final model would be chosen among the few that have it, or none."""
   configs = read_configs(PRODUCTION_CONFIG)
+  configs["autoregressive_steps"] = 1
   configs["checkpoints"]["best_metric"] = "rollout_loss"
   TrainingConfig.model_validate(configs)
   configs["validation"]["rollout"]["interval_steps"] = 1000
@@ -67,6 +70,28 @@ def test_ranking_by_rollouts_needs_them_at_every_save():
   del configs["validation"]["rollout"]
   with pytest.raises(ValueError, match="needs a"):
     TrainingConfig.model_validate(configs)
+
+
+def test_the_curriculum_counts_from_its_first_step():
+  """One autoregressive step before first_step, then `every` training steps on 2, on 3, … and the rest on up_to."""
+  curriculum = CurriculumConfig(first_step=3, every=2, up_to=4)
+  assert [curriculum.steps_at(step) for step in range(11)] == [1, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4]
+
+
+def test_a_curriculum_must_be_completed_and_scored_by_the_rollouts():
+  """A run that ends before its last phase, or whose final model is the best on one step (likely one from before the
+  curriculum), would throw the curriculum away without an error; so would a fixed number of steps ranked on one."""
+  configs = read_configs(PRODUCTION_CONFIG)
+  configs["training_steps"] = 4000
+  configs["autoregressive_steps"] = {"first_step": 1000, "every": 1000, "up_to": 4}
+  configs["checkpoints"]["best_metric"] = "rollout_loss"
+  TrainingConfig.model_validate(configs)
+  with pytest.raises(ValueError, match="ends before the last phase"):
+    TrainingConfig.model_validate({**configs, "training_steps": 3999})
+  configs["checkpoints"]["best_metric"] = "valid_loss"
+  for steps in (configs["autoregressive_steps"], 2):
+    with pytest.raises(ValueError, match="rollout_loss"):
+      TrainingConfig.model_validate({**configs, "autoregressive_steps": steps})
 
 
 def test_unknown_checkpoint_settings_are_rejected():

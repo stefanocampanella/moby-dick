@@ -1,8 +1,16 @@
-# A training curriculum in one run: a sketch
+# The training curriculum
 
-Not implemented. What it builds on is: training on a fixed number of autoregressive steps (`autoregressive_steps`), 10-day
-rollouts during validation (`[validation.rollout]`) and the choice of the final model by them (`best_metric`). The changes
-to the settings and the loop below were tried in a prototype (24 Dec 2026), on a tiny model on CPU; the launcher was not.
+One run trains on a single step first, then on more and more autoregressive steps, as GraphCast's. `production_run.toml` has:
+
+```toml
+training_steps = 45_000
+# 1 until first_step, then 2, and one more every `every` training steps, up to up_to.
+autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 6 }
+```
+
+The learning rate has its own schedule, which reaches its final value at `first_step` (`decay_steps = 40_000`). The final model
+is the checkpoint with the lowest loss over the 10-day rollouts (`checkpoints.best_metric = "rollout_loss"`, required: the best one
+on one step is likely one from before the curriculum).
 
 ## GraphCast's schedule
 
@@ -14,79 +22,77 @@ to the settings and the loop below were tried in a prototype (24 Dec 2026), on a
 | 2 | 299,000 | 1 | down to 0, half cosine |
 | 3 | 11,000 | 2 to 12, one more every 1,000 updates | 3e-7 |
 
-The gradient goes through all the steps, each of them recomputed in the backward pass, as `autoregressive_steps` does.
+The authors give [two weeks out of four](https://github.com/google-deepmind/weathernext/issues/77#issuecomment-2232876898), later
+[11 days](https://github.com/google-deepmind/weathernext/issues/99#issuecomment-2427266247), for the last phase. That is 77,000
+autoregressive steps against 300,000 updates on one: each took 2.5 to 4 times as long, on devices of 32 GB with heavy gradient
+checkpointing. Ours take 1.2 times, so their time does not carry over; the share of steps (26 %) does better.
 
-## Settings
+## Why 6 steps, 1,000 updates each
 
-The number of steps becomes a function of the training step, written as a rule instead of a list of phases:
+- **Steps:** decided with the maintainer on 29 Dec 2026, from the measurements below: more steps still gain, but beyond 6 mostly by
+  smoothing. GraphCast trains on 3 days for forecasts of 10; the first choice, 4 steps, was the upper end of that ratio, which has no
+  physical basis.
+- **Updates:** GraphCast's share of steps gives about 1,100 for each number of steps. With a batch of 32, 1,000 updates are 3.3
+  passes over the training days, against 0.6 in GraphCast.
+- **Cost:** 1.2 × (2 + 3 + 4 + 5 + 6) × 1,000 = 24,000 updates on one step, +60 % of the 40,000 (+27 % with 4 steps).
+- **Choice of the model:** the 10-day error alone. It rewards smooth forecasts: see "How much is smoothing".
 
-```toml
-training_steps = 40_250
-# One step until first_step, then 2, and one more every `every` training steps, up to `up_to`.
-autoregressive_steps = { first_step = 39_000, every = 125, up_to = 11 }
+## Measured at 1°
 
-[checkpoints]
-best_metric = "rollout_loss"
-```
+27 Dec 2026: 120 km × 8 with the interpolating decoder, continued from a model trained on one step for 5,000 updates of 32 windows. 500
+updates for each number of steps, one seed. The loss over the 10-day rollouts (32 windows), and that of their first and last day:
 
-A number stays valid. The learning rate needs nothing new: `warmup_cosine_decay_schedule` stays at `end_value` (3e-7 in
-our settings) after `decay_steps`, so `first_step = decay_steps` gives GraphCast's three phases.
+| Run | Learning rate | 10 days | First day | Last day |
+|---|---|---|---|---|
+| The model before | | 0.7051 | 0.0477 | 1.505 |
+| 500 more updates on 1 step | 3e-5 | 0.7058 | 0.0476 | 1.506 |
+| 2 steps | 3e-7 | 0.6967 | 0.0478 | 1.482 |
+| 2 steps | 3e-6 | 0.6893 | 0.0479 | 1.464 |
+| 2 steps | 3e-5 | 0.6848 (−2.9 %) | 0.0480 | 1.454 |
+| then 3 steps | 3e-5 | 0.6689 (−5.1 %) | 0.0485 | 1.413 |
+| then 4 steps | 3e-5 | 0.6583 (−6.6 %) | 0.0489 | 1.384 |
+| then 5 steps | 3e-5 | 0.6498 (−7.8 %) | 0.0494 | 1.360 |
+| then 6 steps | 3e-5 | 0.6454 (−8.5 %) | 0.0498 | 1.346 |
 
-## The loop
+- **The gain comes from the autoregressive steps:** as many updates on one step change nothing.
+- **Learning rate:** 3e-5, in `production_run.toml`. It is the highest tested, so a higher one may do better.
+- **Updates:** at 3e-5 the loss on 2 steps is as low after 250 updates as after 500. With more steps the second 250 still gain 0.2 to 0.4 %.
+- **Number of steps:** each one gains less (−2.9, −2.3, −1.6, −1.3 and −0.7 %) and costs more, and the first day gets worse: +2.6 % with 4
+  steps, +4.4 % with 6.
 
-The phase is computed from the training step, never stored, so that a resumed run cannot disagree with its checkpoint:
+### How much is smoothing
 
-```python
-for current_step in range(start_step, training_steps):
-  if configs.autoregressive_steps_at(current_step) != steps:
-    steps = configs.autoregressive_steps_at(current_step)
-    train_iterator.close()  # stops the Grain workers
-    train_stream = open_stream(steps)  # windows of steps + 1 days, another seed
-    train_iterator = iter(train_stream.dataset)
-    compiled_train_step = None  # compiled again for the new shapes
-  ...
-```
+A forecast that loses small scales has a lower squared error without knowing more. To tell the two apart, the forecasts were split into 5
+bands of wavelength (limits at 400, 800, 1,600 and 3,200 km), and each band multiplied by the factor that minimizes its error, fitted on
+other windows. The gain left after this filter is not smoothing. Changes against the model before the curriculum, 28 Dec 2026, 64 windows:
 
-- **Parameters and optimizer state** carry over: the parameters do not depend on the number of steps.
-- **Data:** each phase reads windows of its own length. Always reading the longest would keep one iterator, but read 6 times
-  the data during the phase that is 97 % of the training.
-- **Resuming:** the iterator is restored only if the checkpoint and the next step are in the same phase; after the last step
-  of a phase the next one starts its own.
-- **Prototype:** 5 training steps with 1, 1, 2, 3 and 3 autoregressive steps, whole, or stopped and resumed after step 2, 3 or 4
-  (before a change, between two, within a phase): the same validation losses at every step.
-
-## Without supervision
-
-What would otherwise need somebody watching, in order of importance:
-
-1. **The final model must be chosen by its rollouts.** With `best_metric = "valid_loss"` it is the checkpoint with the best
-   one-step loss, likely one from before the last phase: the curriculum would run, and be thrown away without an error. The
-   settings should refuse a curriculum with `valid_loss`.
-2. **Running out of memory at the last phase**, after hours. Before the first step, the longest phase is compiled too (from
-   shapes alone) and its memory logged, so that XLA's plan is known at the start. On an A100 at 1° 12 steps take 2 GiB more than one;
-   the windows in host memory, 13 days instead of 2 for each one buffered, are the larger risk at 0.25°.
-3. **Time limits.** At the limit a run saves and exits with status 75. The launcher would then put its own job back in the
-   queue (`scontrol requeue`), and add `--continue` when `SLURM_RESTART_COUNT` is above 0. It must stop if the latest
-   checkpoint has not advanced since the last start, and after a set number of restarts. To check on each cluster: whether
-   jobs may requeue themselves. Otherwise the launcher submits its successor.
-4. **Divergence.** Stop at a loss that is not finite. Rollouts that diverge rank last (done), so a bad phase costs time, not
-   the model.
-
-## Cost
-
-A training step on k steps takes about 1.2 k times one on a single step (measured for k = 2, 4 and 12). In one-step updates,
-with `every` = 1,000:
-
-| `up_to` | Cost of the last phase | Beside GraphCast's 300,000 updates | Beside our 40,000 |
+| Steps, updates in all | 10 days | 10 days after the filter | First day |
 |---|---|---|---|
-| 12 | 92,000 | +31 % | +231 % |
+| 4, 7,500 | −7.3 % | −4.9 % | +2.9 % |
+| 6, 7,500 | −8.5 % | −5.5 % | +4.5 % |
+| 6, 8,500 | −8.7 % | −5.8 % | +5.0 % |
+| 8, 8,500 | −9.4 % | −6.0 % | +6.4 % |
 
-GraphCast's numbers cannot be copied: the last phase would cost twice the rest of the training. Keeping its share of the
-updates (3.5 %) means `every` = 125: with `up_to` = 11 about 9,800 one-step updates, +24 %.
+- **About a third of the gain is smoothing;** the rest is skill: the forecasts also correlate better with the truth at every scale.
+- **8 steps add little to 6:** at equal updates 0.7 % on the loss, but 0.2 % after the filter, for a worse first day.
+- **Learning rate of the last phase:** lowering it from 3e-5 to 3e-7 over 1,000 updates changes nothing (−7.3 and −4.9 % both).
+- **Limits:** one seed, and a grid that does not resolve eddies: at 0.25° the smoothing may cost more.
 
-## To decide
+## How it runs
 
-- **How far:** GraphCast's 12 steps are 3 days, ours 12. The longer the horizon, the smoother the forecasts trained on the mean
-  squared error; 4 to 6 steps may do better for the first days. The rollouts, by step and variable, show it.
-- **The learning rate of the last phase:** 3e-7 was chosen for 11,000 updates; with 1,250 it may be too low to change
-  anything. The cheapest first experiment is at 1°: from one trained model, a few hundred updates at 3e-7, 3e-6 and 3e-5.
+- The number of steps is computed from the training step, never stored: a resumed run cannot disagree with its checkpoint.
+- Where it changes, the loop opens windows of the new length, in an order of their own, and compiles the step again. Parameters
+  and optimizer state carry over.
+- Resuming restores the position in the data only within a phase; after the last step of a phase the next one starts its own.
+- A run too short for its curriculum is refused at the start.
+- Rollouts that diverge rank last: a bad phase costs time, not the model.
+- The training loss is the mean over the steps, so it jumps at each change; compare the validation losses.
+
+## Left to the user
+
+- **Memory:** plan for the last phase. From 1 step to 4 it grows by 1 GiB on the device at 1°, but by 9–12 GiB at 0.25° (50 km × 16;
+  63 to 74 GiB with the settings of `production_run.toml`). 6 steps were not measured there: at the rate from 2 to 4 steps, about 78 GiB,
+  close to what a device of 96 GB leaves. The windows in host memory grow from 2 days to 7. If a phase runs out of
+  memory, the checkpoint before it is kept: continue with `policy.offload_step_inputs=true`.
+- **Time limits:** at the limit a run saves and exits with status 75, to be continued with `--continue`. The launchers do not
+  queue it again by themselves.

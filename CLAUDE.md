@@ -654,10 +654,16 @@ loss their mean and the gradient through all of them. Every step is recomputed i
 decoder; GiB planned, seconds per step), 120 km x 8: k = 1 15.1, 0.50; 2 15.6, 1.18; 4 16.2, 2.39; 12 17.0, 7.13; 50 km x 16: 1
 45.3, 2.29; 4 46.5, 11.1 (21.5, 19.0 with the step inputs offloaded); 12 47.5, 33.3: memory hardly grows, a step costs 1.2 times
 its share. `[validation.rollout]` computes 10-day forecasts every 500 steps on windows of the validation period (TensorBoard:
-`rollout/<name>` the mean, `rollout_<name>/step_<k>` by step). `checkpoints.best_metric = "rollout_loss"` chooses the final model by them;
-with the default, `valid_loss` (one step), a model trained further on several steps may lose to one from before.
+`rollout/<name>` the mean, `rollout_<name>/step_<k>` by step). `checkpoints.best_metric = "rollout_loss"` chooses the final model by them,
+and is required above one step (with `valid_loss` a model from before that training may win).
 Masks must carry no coordinates that the inputs lack: predictions take them, and the state fed back then differs from the first.
-A curriculum in one run is sketched in `docs/training-curriculum.md`.
+**Curriculum** (25 Dec 2026, `docs/training-curriculum.md`): `autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 6 }`,
+in `production_run.toml` (45,000 steps, +60 % of compute; 4 steps, 43,000 until 29 Dec): one run on 1, then 2 to 6 steps, the number computed from the training
+step. The loop opens new windows and compiles again at each change; `demo_5000.toml` and the JUBE benchmarks stay on one step.
+At 1° (27 Dec 2026, one seed, 500 updates for each number of steps) the 10-day loss falls by 6.6 % with up to 4 steps and 8.5 % with up to
+6, the first day's rises by 2.6 and 4.4 %; as many updates on one step gain nothing. Learning rate of that phase: 3e-5, the highest tested
+(3e-7, GraphCast's, gains 1.2 % on 2 steps against 2.9 %). About a third of the gain is smoothing (28 Dec 2026, by bands of wavelength): after
+the best filter 4 steps gain 4.9 %, 6 5.8 %, 8 6.0 %, so 6 is the choice.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
 (`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;

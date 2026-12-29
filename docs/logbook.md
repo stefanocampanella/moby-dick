@@ -2617,6 +2617,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   that windows do not pile up on the GPU; steps longer than the spacing of several input times are refused; a warning when a
   model trained on several steps is chosen by one; no rollouts in the JUBE benchmark, whose memory peak they would set.
 
+## 2026-12-25: the training curriculum
+
+- **Request** (maintainer): 125 updates per number of autoregressive steps are too few; discuss how to size the last phase.
+- **Decision** (maintainer): up to 4 steps, 1,000 updates each; the final model by its 10-day error alone; the curriculum in a PR of
+  its own, then two experiments at 1° (about 650 h of the GPU budget on Leonardo): the learning rate of the phase, and 2 to 6 steps.
+- **Change** (`feature/training-curriculum`): `autoregressive_steps` takes a curriculum, `production_run.toml` uses it. Training on
+  several steps now requires `best_metric = "rollout_loss"` (a warning before).
+- **Fix** (review of the PR): the windows of the last phase are built before the first step, so that settings without them fail at
+  the start; the number of Grain workers recorded in the checkpoints follows the phase, as Grain may choose another one.
+
 ## 2026-12-25: `prevent_cse` (revision of the offloading PR)
 
 - **Request** (maintainer, notes on #48): XLA undoes the remat of the blocks outside the scan; the encoder and the decoder are
@@ -2629,3 +2639,21 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   the scan loops, where it would take 0.6–1.3 GiB more, but not in a processor of one step, whose loop XLA inlines.
 - **Choice** (as the notes suggest): the encoder's and decoder's inputs stay among those offloaded. At 0.25° they are
   2–5 GiB, which save 2 GiB on the device for 3–8 % more time.
+
+## 2026-12-27: the curriculum measured at 1°
+
+- **Experiment** (Leonardo, 8 nodes, about 710 h of the GPU budget against the 650 estimated; in pieces of 30 minutes in the debug queue): the
+  learning rate of the last phase on 2 autoregressive steps, a control on one step, then 2 to 6 steps. Table in `docs/training-curriculum.md`.
+- **Result:** 3e-5 is the best of three rates, a hundred times GraphCast's. Loss over 10 days −6.6 % with up to 4 steps, −8.5 % with up to 6, for
+  +2.6 and +4.4 % on the first day; the control gains nothing.
+- **Change** (`feature/training-curriculum`): `end_value = 3.0e-5` in `production_run.toml`. The curriculum stays at 4 steps, as decided.
+- **Limits:** one seed; 500 updates for each number of steps against 1,000 in production; the first 5,000 updates ended at 3e-7, not at 3e-5;
+  smoothing not measured.
+
+## 2026-12-29: six autoregressive steps
+
+- **Question** (maintainer): does the gain over 10 days come at the expense of blurred forecasts? Should there be more steps?
+- **Experiment** (1°, 64 windows; about 1,050 h of the GPU budget): the error by bands of wavelength, before and after the best filter of each
+  band; the last phase's learning rate annealed or constant; 8 steps against 6 at equal updates. Tables in `docs/training-curriculum.md`.
+- **Result:** about a third of the gain is smoothing. After the filter 4 steps gain 4.9 %, 6 steps 5.8 % and 8 steps 6.0 %.
+- **Change** (maintainer's OK): `up_to = 6` and 45,000 training steps in `production_run.toml`, for +60 % of compute instead of +27 %.

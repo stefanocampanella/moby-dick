@@ -38,8 +38,9 @@ starting with the date it was finished, followed by what was done and, when know
 * Update the four notebooks on the meshes (`check_mesh`, `mesh_comparison`, `multiscale_meshgraph`, `spilhaus`): they
   import the module paths from before the subpackages refactoring (16 Dec 2026, #23) and read `.msh` files;
   `mesh_comparison` goes OOM. Integrate and revise those that explain mesh generation. (Medium priority)
-* Training curriculum as GraphCast's, with the number of autoregressive steps growing in the last phase of one unattended
-  run: sketch, prototype results and open decisions in `docs/training-curriculum.md`. **HIGH PRIORITY**
+* Curriculum (`docs/training-curriculum.md`, measured at 1° on 27 and 28 Dec 2026): at 0.25°, how much small-scale variance the forecasts lose
+  with 4 and 6 autoregressive steps, and the memory of 6; a learning rate above 3e-5 in the last phase, the highest tested. **HIGH PRIORITY**
+* Launchers that queue a run again when it stops at the time limit (status 75). (Medium priority)
 * On JUPITER at 0.25°: host memory and time of the 10-day rollouts of the validation (windows of 11 days) and of
   `autoregressive_steps` above 1. **HIGH PRIORITY**
 * Rollouts in `moby-dick evaluate`: errors by lead time in the units of the fields, beside persistence. (Medium priority)
