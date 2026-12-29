@@ -2713,3 +2713,11 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/training-curriculum`): `end_value = 3.0e-5` in `production_run.toml`. The curriculum stays at 4 steps, as decided.
 - **Limits:** one seed; 500 updates for each number of steps against 1,000 in production; the first 5,000 updates ended at 3e-7, not at 3e-5;
   smoothing not measured.
+
+## 2026-12-29: six autoregressive steps
+
+- **Question** (maintainer): does the gain over 10 days come at the expense of blurred forecasts? Should there be more steps?
+- **Experiment** (1°, 64 windows; about 1,050 h of the GPU budget): the error by bands of wavelength, before and after the best filter of each
+  band; the last phase's learning rate annealed or constant; 8 steps against 6 at equal updates. Tables in `docs/training-curriculum.md`.
+- **Result:** about a third of the gain is smoothing. After the filter 4 steps gain 4.9 %, 6 steps 5.8 % and 8 steps 6.0 %.
+- **Change** (maintainer's OK): `up_to = 6` and 45,000 training steps in `production_run.toml`, for +60 % of compute instead of +27 %.
