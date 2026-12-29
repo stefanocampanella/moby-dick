@@ -432,11 +432,13 @@ def stacked_to_dataset(
   return type(template_dataset)(data_vars)  # pytype:disable=not-callable,wrong-arg-count
 
 
-def fixed_position_features(coordinates: jnp.ndarray) -> jnp.ndarray:
-  """Fixed sin/cos features of longitude and colatitude in turns, on the last axis."""
-  # Convert NumPy inputs first: NumPy would promote bfloat16 coordinates when multiplying by a Python float.
-  angles = 2 * jnp.pi * jnp.asarray(coordinates)
-  return jnp.concatenate([jnp.cos(angles), jnp.sin(angles)], axis=-1)
+def fixed_position_features(coordinates: jax.typing.ArrayLike, dtype: jax.typing.DTypeLike) -> jnp.ndarray:
+  """Fixed sin/cos features of longitude and colatitude in turns, on the last axis, as dtype.
+
+  They are computed in float32 and only then rounded to dtype: in bfloat16 the coordinates themselves would move by up to
+  0.7 degrees of longitude, and most neighbouring points of a fine grid would share a position."""
+  angles = 2 * jnp.pi * jnp.asarray(coordinates, jnp.float32)
+  return jnp.concatenate([jnp.cos(angles), jnp.sin(angles)], axis=-1).astype(dtype)
 
 
 @dataclasses.dataclass

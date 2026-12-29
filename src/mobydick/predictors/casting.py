@@ -168,9 +168,10 @@ def bfloat16_variable_view(enabled: bool = True):
   * Every time a variable is requested as bfloat16, it will check the
     variable is of float32 type, and cast the variable to bfloat16.
 
-  Note the gradients are still computed and accumulated as float32, because
-  the params returned by init are float32, so the gradient function with
-  respect to the params will already include an implicit casting to float32.
+  The gradients are float32, as the parameters, but not computed in float32:
+  the backward pass goes through the cast of each variable, so the gradient of
+  each of its uses (each `get_parameter` call) is computed in bfloat16, then
+  cast to float32, where the contributions of several uses are added up.
 
   Args:
     enabled: Only enables bfloat16 behavior if True.

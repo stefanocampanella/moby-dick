@@ -693,7 +693,17 @@ the learned encoder to the next one (it updates the coarser nodes only), its par
 `decoder` says, more steps with parameters of their own. Interpolation adds the coarser mesh's interpolated change; `gnn`
 (26 Dec 2026) runs a message passing step on the same edges, as MultiScale MeshGraphNets (Fortunato et al. 2022), which
 updates the finer nodes only. Feature construction is in `leviathan/features.py`;
-geodesic edge features use `geometry/gis.py`.
+geodesic edge features use `geometry/gis.py`. **Positions** (sine and cosine of the coordinates of grid and mesh
+nodes) are computed in float32 and then rounded to bfloat16 since 26 Dec 2026 (#58). From 21 Oct 2026 the coordinates were
+rounded first: up to 0.7° of longitude, 111,592 distinct positions for the 693,310 sea points at 0.25°. Models trained in that
+time get other inputs from the code after it: evaluate them with the code they were trained with.
+
+**Data types** (26 Dec 2026, traced in the jaxpr and in the program compiled for an A100): parameters, optimizer state and the
+average over GPUs are float32; activations and the states kept for the backward pass bfloat16; messages, the interpolation and the
+loss are summed in float32, the GNN decoder's three messages per point in bfloat16. The gradients of each layer are
+computed in bfloat16 and then cast to float32. Reductions requested in bfloat16 (the gradients of biases and LayerNorms) are
+float32 in the compiled program; only scatter-adds really add in bfloat16. Against float32, the gradient of trained 1° models (one
+training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with the positions fixed, by 3.8 % and 5.8 %.
 
 **Memory controls** (`[policy]`):
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent

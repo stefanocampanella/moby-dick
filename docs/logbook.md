@@ -2704,6 +2704,17 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Experiment** (review of #57; Leonardo, one A100, 0.25°, 50 km × 16): 4 autoregressive steps take 9–12 GiB more than one, not 1 as at 1°: 73.8 GiB
   against 62.9 with the defaults. The curriculum of `production_run.toml` should fit on 96 GB; table in CLAUDE.md, "0.25° on one A100".
 
+## 2026-12-26: data types at run time, positions in float32
+
+- **Request** (maintainer): trace at run time whether weights, activations and sums have the documented types, and whether lower
+  precision could save memory.
+- **Experiment** (Leonardo, one A100, about 11 h of budget; four trained 1° models and synthetic fields at 0.25°): the types are as documented,
+  except that the gradients are computed in bfloat16 and only then cast to float32 (docstring corrected). Details in CLAUDE.md,
+  "Data types".
+- **Bug found:** the coordinates of the nodes were rounded to bfloat16 before their sine and cosine (since 21 Oct 2026). It was the largest
+  single source of gradient error found.
+- **Change** (`fix/position-precision`, maintainer's OK): computed in float32, then rounded. The effect on skill is being measured.
+
 ## 2026-12-27: the curriculum measured at 1°
 
 - **Experiment** (Leonardo, 8 nodes, about 710 h of the GPU budget against the 650 estimated; in pieces of 30 minutes in the debug queue): the

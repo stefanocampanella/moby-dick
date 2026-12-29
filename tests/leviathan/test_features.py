@@ -16,6 +16,7 @@
 
 import haiku as hk
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -130,3 +131,18 @@ def test_embedding_in_chunks_equals_embedding_at_once():
   ]
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-5), *results)
   np.testing.assert_allclose(chunked.apply(params, None, features), whole.apply(params, None, features), rtol=1e-5)
+
+
+def test_positions_are_rounded_after_the_sine_and_cosine():
+  """The features of a bfloat16 model are those of float32 to the rounding of the result. Coordinates rounded to bfloat16
+  first gave errors of up to 0.026, and the same features to most neighbouring points of a 0.25 degree grid."""
+  longitudes = np.arange(0, 360, 0.25, dtype=np.float32) / 360
+  coordinates = np.stack([longitudes, np.full_like(longitudes, 0.25)], axis=-1)
+
+  positions = model_utils.fixed_position_features(coordinates, jnp.bfloat16)
+
+  assert positions.dtype == jnp.bfloat16
+  angles = 2 * np.pi * coordinates.astype(np.float64)
+  exact = np.concatenate([np.cos(angles), np.sin(angles)], axis=-1)
+  np.testing.assert_allclose(np.asarray(positions, np.float32), exact, rtol=0, atol=2**-9 + 1e-6)
+  assert len(np.unique(np.asarray(positions, np.float32), axis=0)) > 0.99 * len(longitudes)
