@@ -51,8 +51,12 @@ def get_optimizer(
       parameters = inspect.signature(gradient_transformation_init).parameters
       if "learning_rate" in parameters:
         kwargs["learning_rate"] = scheduler
-      if {"weight_decay", "mask"} <= set(parameters):
-        kwargs["mask"] = get_weight_decay_mask
+      if any(name.startswith("weight_decay") for name in parameters):
+        mask = next((name for name in ("weight_decay_mask", "mask") if name in parameters), None)
+        if mask is not None:
+          kwargs[mask] = get_weight_decay_mask
+        elif "weight_decay" in kwargs:
+          raise ValueError("its weight decay cannot be limited to the weight matrices")
       gradient_transformation = gradient_transformation_init(**kwargs)
     except (AttributeError, TypeError, ValueError) as error:
       raise ValueError(f"optimizer.gradient_transformation.{index} ({config.name}): {error}") from error

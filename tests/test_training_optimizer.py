@@ -18,8 +18,18 @@ import haiku as hk
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
+from mobydick.training.config import NamedOptaxConfig
 from mobydick.training.optimizer import get_optimizer
+
+
+def _params() -> hk.Params:
+  def network(x):
+    return hk.LayerNorm(axis=-1, create_scale=True, create_offset=True)(hk.nets.MLP([4, 4])(x))
+
+  params = hk.transform(network).init(jax.random.key(0), jnp.ones((2, 3)))
+  return jax.tree.map(lambda p: p + 1.0, params)  # Biases and offsets start at 0, where decay does nothing.
 
 
 def test_only_the_weight_matrices_decay(training_configs):
@@ -27,11 +37,7 @@ def test_only_the_weight_matrices_decay(training_configs):
   towards 0. Biases and the scales and offsets of layer normalizations stay: decay would pull the scales, which start at 1,
   to 0."""
 
-  def network(x):
-    return hk.LayerNorm(axis=-1, create_scale=True, create_offset=True)(hk.nets.MLP([4, 4])(x))
-
-  params = hk.transform(network).init(jax.random.key(0), jnp.ones((2, 3)))
-  params = jax.tree.map(lambda p: p + 1.0, params)  # Biases and offsets start at 0, where decay does nothing.
+  params = _params()
   optimizer, schedule = get_optimizer(training_configs)
   # The learning rate starts at 0: the second update is the first with one.
   state = optimizer.init(params)
@@ -46,3 +52,31 @@ def test_only_the_weight_matrices_decay(training_configs):
     names.add(name)
     np.testing.assert_allclose(update, -rate * param if name == "w" else np.zeros_like(param), rtol=1e-6)
   assert names == {"w", "b", "scale", "offset"}
+
+
+@pytest.mark.parametrize(
+  "name, setting", [("lars", "weight_decay"), ("adabelief", "weight_decay"), ("adafactor", "weight_decay_rate")]
+)
+def test_other_optimizers_decay_the_weight_matrices_only(training_configs, name, setting):
+  """Optax does not always call the mask of the weight decay `mask`: with these optimizers too, the decay changes the
+  updates of the weight matrices and of nothing else."""
+  params = _params()
+
+  def second_update(**settings):
+    training_configs.optimizer.gradient_transformation = [NamedOptaxConfig(name=name, **settings)]
+    optimizer, _ = get_optimizer(training_configs)
+    state = optimizer.init(params)
+    for _ in range(2):  # The learning rate starts at 0.
+      updates, state = optimizer.update(jax.tree.map(jnp.ones_like, params), state, params)
+    return updates
+
+  with_decay, without = second_update(**{setting: 0.5}), second_update()
+  for (path, update), reference in zip(jax.tree.leaves_with_path(with_decay), jax.tree.leaves(without), strict=True):
+    assert np.array_equal(update, reference) == (path[-1].key != "w"), path
+
+
+def test_a_weight_decay_without_a_mask_is_refused(training_configs):
+  """An optimizer whose decay would act on every parameter fails at the start, not silently."""
+  training_configs.optimizer.gradient_transformation = [NamedOptaxConfig(name="novograd", weight_decay=0.1)]
+  with pytest.raises(ValueError, match="novograd.*weight matrices"):
+    get_optimizer(training_configs)
