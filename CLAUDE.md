@@ -349,7 +349,10 @@ predicts the daily change / diff_std.
   goes from 2e11 (z-scores) to 228.
 - **`asinh`** (none by default) lists inputs and forcings compressed by asinh after the normalization, for ablations: at 1°
   the kurtosis of the levels of `so` goes from 22 (median) to 4 and the largest value from 228 to 6. The targets, the
-  residuals and the loss stay linear, so losses with and without it can be compared.
+  residuals and the loss stay linear, so losses with and without it can be compared. **No gain at 1°** (27 Dec 2026, 120 km × 8,
+  interpolating decoder, 1,000 steps, two seeds each): validation loss 0.0738, 0.0745 with the five ocean inputs and 0.0741, 0.0743 with
+  the eight long-tailed forcings too, against 0.0737–0.0739 in four runs without. The error of `thetao` grows by 0.5 % (every run
+  worse than every baseline, mostly at depth), `so`, `uo`, `vo` and `zos` tie. Longer training and 0.25° were not tested.
 - **`skip_names`** lists the variables passed as they are (static fields, year progress); any other without scales is an error.
 - **`residual_scales`** takes the daily changes from other scales: a model of raw fields with those of the anomalies has the
   same loss as a model of anomalies (an error of the anomaly is the same error of the field).
@@ -704,6 +707,9 @@ loss are summed in float32, the GNN decoder's three messages per point in bfloat
 computed in bfloat16 and then cast to float32. Reductions requested in bfloat16 (the gradients of biases and LayerNorms) are
 float32 in the compiled program; only scatter-adds really add in bfloat16. Against float32, the gradient of trained 1° models (one
 training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with the positions fixed, by 3.8 % and 5.8 %.
+Neither shows in the skill at 1° (120 km × 8, interpolating decoder, 1,000 steps, two seeds; validation loss): 0.0738, 0.0737 before the fix,
+0.0737, 0.0739 with it, 0.0737, 0.0737 with it and `compress_step_inputs`; RMSE over persistence within 0.6 % for every variable, as
+between seeds. Not tested at 0.25°, where most neighbouring points shared a position.
 
 **Memory controls** (`[policy]`):
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
@@ -714,6 +720,12 @@ training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with th
   2026 the names marked the outputs of the blocks, which a block never keeps: offloading did nothing by default, and
   with `remat_loss = true` (a checkpoint around the whole loss, removed) the backward pass rebuilt the stack of states
   on the device.
+- `compress_step_inputs = true` (26 Dec 2026, off by default) keeps the same inputs as 8-bit integers scaled by the largest value of
+  each node or edge, on the device or, with offloading, on the host. The forward pass uses the exact ones, so predictions and loss are the
+  same; the backward pass recomputes the steps from the copies (`deep_typed_graph_net._recomputed_from_compressed_input`).
+  Gradients with respect to the input fields pass through too, as approximate (27 Dec 2026; not measured on trained models). **Second derivatives
+  are wrong without an error** (the copy counts as a constant), and forward mode (`jax.jvp`) fails: turn it off for sensitivities and
+  adjoints. Saved models do not depend on it.
 - `prevent_cse = true` (default since 25 Dec 2026) keeps XLA from merging the recomputation of the blocks outside the scan
   (embedders, encoder, decoder, output) with their forward pass, which kept their activations on the device: with the GNN
   decoder at 0.25° and 50 km x 16, 81.7 → 62.6 GiB planned. The scan of the processor does not need it, unless it has one
@@ -880,6 +892,26 @@ only, too large to run.
   19.9 and 4.82 (interpolation), 24.4 GiB on the host. Without `prevent_cse` XLA kept the others on the device whatever
   the setting.
 
+**Step inputs in 8 bits** (`compress_step_inputs`, 26 Dec 2026; 50 km x 16, as the table above):
+
+| Decoder | off | on | on, offloaded | off, offloaded |
+|---|---|---|---|---|
+| interpolation | 44.0 GiB, 2.57 s | 31.4 GiB, 2.60 s | 18.1 GiB, host 13.2, 3.69 s | 18.1 GiB, host 26.3, 4.74 s |
+| GNN | 62.9 GiB | 38.9 GiB, 3.00 s | 25.9 GiB, host 14.6, 4.21 s | 25.9 GiB, host 29.2, 5.30 s |
+
+- Use it with `prevent_cse`: without its barrier XLA recomputes the encoder and decoder early and holds their activations (7–8 GiB more).
+- 20 km x 8 (a prototype without that barrier; interpolation, offloading and edge chunks): 51.1 GiB, host 29.1, 8.27 s against 43.6 GiB, host 60.3, 12.2 s without.
+- It changes the gradient of trained 1° models by 1.0–1.2 % (bfloat16 itself: see "Data types"). Tried and dropped: 8-bit floats, same memory
+  and 2.2–2.7 %; 4-bit integers, 27.7 GiB and 18–20 %. No effect on the skill at 1° ("Data types").
+- **An asinh spacing was tried** (27 Dec 2026, `asinh(k v / largest) / asinh(k)`; four trained 1° models, one training day): the best, k = 3,
+  changes the gradient by 0.87–1.01 % instead of 1.05–1.19 % (k = 1: 0.97–1.12, 10: 0.89–1.07, 30: 1.00–1.20). Not used: the gain is far
+  below the error of bfloat16. A few lines to add if trainings at 0.25° lose skill with 8 bits.
+- **Distribution of the step inputs** (same models): close to normal at most steps, the largest value of a node or edge 3.3–4 times its RMS;
+  more peaked in the first steps, and most on the encoder's edges (9 times, five channels hold all the largest values). No
+  spacing of 8 bits can cut the error of the stored values by more than about 30 % at a typical step. One scale per channel instead of
+  per row: 6 times less error on the encoder's edges, no gain at a typical step.
+- Matrix products in 8 bits need a GPU of the Hopper generation or later, and would save little: these states are over half of the memory.
+
 **20 km meshes at 0.25°** (26 Dec 2026; as the table above, `prevent_cse` on; device memory, host memory and seconds per
 step): 8 steps on the 20 km level of `hierarchy_20km_coast_20km` (1.09 M vertices, 6.47 M edges) as the only mesh, or the
 whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were planned before the sums in float32.
@@ -896,6 +928,22 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were
 - **Host memory is the next limit:** each step on the 20 km mesh keeps about 7 GiB there, so 16 steps would take about 118
   GiB per GPU (estimated). On JUPITER even 8 may not fit: four GPUs offload 259 GB (the hierarchy 316), and trainings
   took 605–680 of a node's 858 GB with 1 Grain worker, 580–630 with none (29 Oct 2026, other variables: measure again).
+- **Several autoregressive steps on the hierarchy** (27 Dec 2026; [4, 4, 8, 4, 4], interpolation, offloading and edge chunks; plans on an
+  A100, the time where it ran):
+
+  | Autoregressive steps | 16 bits | `compress_step_inputs` |
+  |---|---|---|
+  | 1 | 51.0 GiB, host 73.6, 14.7 s | 54.5 GiB, host 36.9, 10.4 s |
+  | 2 | 60.1 GiB, host 73.6 | 64.6 GiB, host 36.9 |
+  | 4 | 64.4 GiB, host 73.6 | 67.9 GiB, host 36.9 |
+
+  An A100 of 64 GB (60.25 GiB usable) holds one step only. 20 km x 8 alone with 8 bits and 4 steps: 55.3 GiB, host 30.3, 40.4 s.
+- **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading and
+  edge chunks. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
+  with 0 workers (memfit of 29 Oct; the 858 GB of a node seem to include the GPUs' memory, about 370 GB in use). The windows
+  of 11 days of the rollouts, about 9.5 GB each, are the main risk. At 4.5–7 s per update on one step, the 45,000 updates of `production_run.toml`
+  (64,000 of one step with its 6 autoregressive steps, and 3 % for validation) take 82–128 h, 660–1,030 node-h on 8 nodes; most likely about
+  5 s, 730 node-h. Up to 4 steps it was 520–810.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of

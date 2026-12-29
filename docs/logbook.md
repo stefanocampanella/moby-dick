@@ -2713,6 +2713,50 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   "Data types".
 - **Bug found:** the coordinates of the nodes were rounded to bfloat16 before their sine and cosine (since 21 Oct 2026). It was the largest
   single source of gradient error found.
+- **Change** (`fix/position-precision`, maintainer's OK): computed in float32, then rounded.
+
+## 2026-12-26: step inputs in 8 bits
+
+- **Request** (maintainer): memory optimizations from lower precision; go-ahead for the option and six trainings of 1,000 steps at 1° (about 110 h).
+- **Experiment** (prototype, Leonardo, one A100, 0.25°, 50 km × 16): the inputs of the message passing steps are 24 of the 44 GiB of a step with the
+  interpolating decoder. In 8 bits the step takes 32.1 GiB for 2 % more time (31.4 with the final code); with the GNN decoder 41.1 (38.9) instead of 62.9. Table in CLAUDE.md, "Step
+  inputs in 8 bits".
+- **Change** (`feature/compressed-step-inputs`): `policy.compress_step_inputs`, off by default. The copy has the name that the remat policies already
+  use, so `offload_step_inputs` sends it to the host.
+- **Fix** (review of #59, and the same measurement with its code): the steps outside the scan need the barrier of `prevent_cse`, or XLA recomputes them early
+  and holds their activations: 38.3 GiB instead of 31.4, and on CPU three times the memory with the option off if the processor is unrolled.
+- **Experiment** (120 km × 8, 1,000 steps, two seeds, about 85 h): validation loss 0.0738, 0.0737 before the position fix, 0.0737, 0.0739 with it,
+  0.0737, 0.0737 with it and 8 bits; 0.51 s per step in all.
+- **Insight:** the errors of the gradient, 11 % with the rounded positions, do not show in the skill at 1° after 1,000 steps. Longer runs and
+  0.25° are not tested.
+
+## 2026-12-27: other 8-bit encodings, the 20 km hierarchy with several steps
+
+- **Request** (maintainer): would an asinh encoding help the 8-bit step inputs, and how are their values distributed; would the 20 km
+  hierarchy fit with autoregressive steps, on Leonardo and on JUPITER, and how many node-hours would its training take.
+- **Experiment** (Leonardo, one A100 per case, about 21 h of budget in six jobs, some repeated after errors in the scripts): the best asinh
+  makes the error of the gradient about 15 % smaller, 0.87–1.01 % instead of 1.05–1.19 %. The values are close to normal but on the encoder's
+  edges and in the first steps. Numbers in CLAUDE.md, "Step inputs in 8 bits".
+- **Decision:** the encoding stays linear: the error of bfloat16 is larger, and 8 bits showed no effect on the skill at 1°.
+- **Experiment** (same jobs): the hierarchy takes 67.9 GiB with 4 steps and 8 bits, 36.9 on the host. It does not fit on an A100 beyond one
+  step, and should on a GH200. Table in CLAUDE.md, "20 km meshes at 0.25°".
+- **Estimate:** 520–810 node-h on JUPITER for a full training on 8 nodes, to confirm with a test on one node (TODO.md).
+- **Question** (maintainer): can the model be differentiated with respect to its input fields with 8-bit step inputs? Yes, approximately (error of 1 to
+  13 % in the tiny untrained model of the tests); second derivatives are wrong without an error. A warning in the option's description and a
+  test of the input gradients added, with the maintainer's OK.
+
+## 2026-12-27: asinh of the inputs, and the curriculum's queue
+
+- **Request** (maintainer): does asinh of the input features improve the skill; why does the curriculum's run wait so long.
+- **Experiment** (Leonardo, 120 km × 8, 1,000 steps, two seeds of two variants, about 54 h; baselines: the four runs of 26 Dec without 8 bits):
+  asinh lowers the kurtosis of `so` from 41 to 4.6 (median of the levels) and of `thetao`, `uo`, `vo` and `zos` from 13–15 to 3.6–4.8, but
+  the validation loss does not improve and `thetao` loses 0.5 %. Numbers in CLAUDE.md, "Normalization".
+- **Decision:** `asinh = []` stays the default; the item is closed in TODO.md.
+- **Insight** (queue): the run had an average priority, with some 1,700 jobs ahead. Of what differs between jobs of the normal queue, the fair share
+  counts most, and the 2,400 h used since 24 Dec had lowered it. The experiment now runs in pieces of 30 minutes in the debug queue.
+- **Bug found and fixed** (on `feature/local-copy`, carried up): lists of names given with `--set` through `scripts/train.sh` (such as
+  `normalization.asinh=["so"]`) lost their quotes in the container's start script and were refused. A 20-step training with such a list now runs.
+
 - **Change** (`fix/position-precision`, maintainer's OK): computed in float32, then rounded. The effect on skill is being measured.
 
 ## 2026-12-27: the curriculum measured at 1°

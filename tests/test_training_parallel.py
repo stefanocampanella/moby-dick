@@ -24,7 +24,9 @@ from jax.sharding import AxisType, Mesh, NamedSharding
 from jax.sharding import PartitionSpec as P
 
 from mobydick.predictors.mask import Mask
+from mobydick.training.config import PolicyConfig
 from mobydick.training.parallel import data_parallel
+from mobydick.training.predictor import get_policy
 from mobydick.xarray_utils import xarray_jax
 
 
@@ -77,17 +79,21 @@ def test_each_device_gets_its_own_rng_key(mesh, check_vma):
   assert abs(float(other) - float(loss)) > 1e-3
 
 
+@pytest.mark.parametrize("compress", [False, True], ids=["exact", "compressed"])
 @pytest.mark.parametrize("scan", [False, True], ids=["unrolled", "scan"])
-def test_leviathan_loss_with_check_vma(mesh, tiny_model, scan):
+def test_leviathan_loss_with_check_vma(mesh, tiny_model, scan, compress):
   """The training loss (Leviathan behind Mask, loss masks as unmapped static data) gives the same loss and gradients
   with and without shard_map's check of varying axes. With it, the scanned processor failed: its carry starts with
-  mesh edge features that are the same on every device and comes back varying along the batch axis."""
+  mesh edge features that are the same on every device and comes back varying along the batch axis. The custom gradient of
+  the compressed step inputs must add up the gradients of the parameters, the same on every device, over the devices."""
+  options = {"_remat": True, "_compress_step_inputs": compress}
+  options["_policy"] = get_policy(PolicyConfig(compress_step_inputs=compress))
   data = tiny_model.batch
   static = xarray_jax.wrap_data(tiny_model.mask, to_jax=True, np_contiguous=False)
 
   @hk.transform
   def loss_fn(data, static):
-    (loss, diagnostics), _ = Mask(tiny_model.leviathan(scan), mask=static).loss_and_predictions(*data)
+    (loss, diagnostics), _ = Mask(tiny_model.leviathan(scan, **options), mask=static).loss_and_predictions(*data)
     return xarray_jax.unwrap_data(loss, require_jax=True), xarray_jax.jax_vars(diagnostics)
 
   params = loss_fn.init(jax.random.key(0), data, static)

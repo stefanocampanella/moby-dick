@@ -15,7 +15,7 @@ starting with the date it was finished, followed by what was done and, when know
 * Anomalies against raw fields: `clusters/jupiter/slurm/representation_study.sh`, at 1° with both precisions, then at 0.25°
   on the 50 km mesh × 16 (65–80 node-h; check the memory: the mesh has 29 % more vertices than before 16 Dec 2026).
   **HIGH PRIORITY**
-* Ablations, once the baselines exist: `asinh` of `so` and `thetao`, the climatology without a trend, K.
+* Ablations, once the baselines exist: the climatology without a trend, K.
 * Deferred until the baselines' errors by year exist:
   * the bias that a linear trend leaves near the bottom (about one interannual standard deviation after 2019);
   * the rivers of ARCO-OCEAN v2.1;
@@ -23,9 +23,12 @@ starting with the date it was finished, followed by what was done and, when know
 * GPU memory and decoder at 0.25°, on JUPITER (code and 1° numbers: #47–#54, CLAUDE.md, "Measurements of the memory
   controls"). **HIGH PRIORITY**
   * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack; about 65 GiB expected with the
-    defaults on one autoregressive step, 76 on 4, and 80 on the 6 of `production_run.toml`): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
+    defaults on one autoregressive step, 76 on 4, and 80 on the 6 of `production_run.toml`): each decoder, `compress_step_inputs`, then with `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
+  * `hierarchy_20km_coast_20km` with [4, 4, 8, 4, 4], the interpolating decoder, offloading, edge chunks and `compress_step_inputs`, before
+    any long training: on one node with 0 workers, a few updates on 1, 4 and 6 autoregressive steps and one 10-day rollout. Time per
+    update (4.5–7 s expected on one step) and host memory left (estimate in CLAUDE.md, "20 km meshes at 0.25°").
   * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins (at 1° they
     tie on one mesh in the long run, and it wins by 3 % in a hierarchy),
     and remove the GNN decoder. If it loses, update the GNN decoder's edges in chunks of receivers.
@@ -145,6 +148,7 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 27 Dec 2026: `asinh` of the inputs compared at 1°: no gain (CLAUDE.md, "Normalization").
 * 25 Dec 2026: gated activations tried (SwiGLU, bilinear, QRes) at 1°: no gain over swish with equal parameters, which
   stays (CLAUDE.md, "Activations").
 * 24 Dec 2026: GPU memory of Leviathan and hierarchies (#47–#54), measured at 1° on Leonardo: step inputs offloaded to

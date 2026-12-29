@@ -16,6 +16,7 @@
 
 import itertools
 import re
+from typing import Any
 
 import haiku as hk
 import jax
@@ -174,6 +175,67 @@ def test_offloading_keeps_the_step_inputs_on_the_host(offload):
   expected = jax.value_and_grad(_loss)(params)
   actual = jax.jit(jax.value_and_grad(lambda p: _loss(p, policy=policy)))(params)
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-5), actual, expected)
+
+
+def _stacked_bytes(params, policy: PolicyConfig, memory: str) -> int:
+  """The bytes per step that the forward scan of a processor of 3 steps stacks for the backward pass, in this memory."""
+  options = {"policy": get_policy(policy), "compress_step_inputs": policy.compress_step_inputs}
+  jaxpr = jax.make_jaxpr(jax.grad(lambda p: _loss(p, **options)))(params)
+  forward = next(e for e in jaxpr.eqns if e.primitive.name == "scan" and not e.params["reverse"])
+  stacked: list[Any] = [v.aval for v in forward.outvars]
+  return (
+    sum(a.size * a.dtype.itemsize for a in stacked if a.shape[:1] == (3,) and memory in str(a.memory_space).lower())
+    // 3
+  )
+
+
+@pytest.mark.parametrize("offload", [False, True])
+def test_compressed_step_inputs_take_a_byte_per_value(offload):
+  """With compression the scan keeps the node and edge features that enter each step in 8 bits, plus one scale per row,
+  and no exact copy of them: the custom gradient must not keep its arguments. Offloading moves them to the host."""
+  _, params = _run(num_message_passing_steps=3)
+  settings = PolicyConfig(compress_step_inputs=True, offload_step_inputs=offload)
+  rows, scale_bytes = NUM_NODES + len(SENDERS), 4
+  assert _stacked_bytes(params, settings, "host" if offload else "device") == rows * (8 + scale_bytes)
+
+
+@pytest.mark.parametrize("options", [{}, {"scan": False}, {"num_message_passing_steps": 1}, {"edge_chunk_size": 2}])
+def test_compression_changes_only_the_gradients_and_only_slightly(options):
+  """The forward pass uses the exact step inputs, the backward pass their copies in 8 bits: the loss is the same and the
+  gradient within 2 %, but not the same."""
+  _, params = _run(num_message_passing_steps=options.get("num_message_passing_steps", 3))
+  policy = get_policy(PolicyConfig(compress_step_inputs=True))
+  exact, compressed = (
+    jax.jit(jax.value_and_grad(lambda p, extra=extra: _loss(p, **options, **extra)))(params)
+    for extra in ({}, {"compress_step_inputs": True, "policy": policy})
+  )
+  np.testing.assert_allclose(compressed[0], exact[0], rtol=1e-6)
+  a, b = (np.concatenate([np.ravel(x) for x in jax.tree.leaves(gradient)]) for _, gradient in (exact, compressed))
+  assert 0 < np.linalg.norm(a - b) < 0.02 * np.linalg.norm(a)
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_prevent_cse_applies_to_compressed_steps(scan):
+  """Outside a loop, prevent_cse ties the recomputation of a compressed step to its cotangents, as that of the others:
+  without the barrier XLA ran it early and held the activations, 7 GiB in a large model. A scan does not need it."""
+  _, params = _run(num_message_passing_steps=3)
+  options = {"scan": scan, "compress_step_inputs": True, "policy": get_policy(PolicyConfig(compress_step_inputs=True))}
+
+  def barriers(prevent_cse: bool) -> int:
+    gradient = jax.grad(lambda p: _loss(p, prevent_cse=prevent_cse, **options))
+    return jax.jit(gradient).lower(params).as_text().count("optimization_barrier")
+
+  # The embedders and the output network have one each; unrolled, each of the 3 steps has another.
+  assert barriers(True) - barriers(False) == (2 if scan else 5)
+
+
+def test_compression_rounds_to_8_bits_of_each_row():
+  """A row comes back within half a step of 1 / 127 of its largest magnitude, in its own type, and a row of zeros exactly."""
+  x = jnp.array([[1.0, -4.0, 0.3], [0.0, 0.0, 0.0], [1e-20, 3e-21, 0.0]], jnp.bfloat16)
+  y = deep_typed_graph_net._decompress(deep_typed_graph_net._compress(x))
+  assert y.dtype == x.dtype
+  tolerance = np.abs(np.asarray(x, np.float32)).max(-1, keepdims=True) * (0.5 / 127 + 2**-8)
+  assert (np.abs(np.asarray(y, np.float32) - np.asarray(x, np.float32)) <= tolerance).all()
 
 
 @pytest.mark.parametrize("edge_chunk_size", [0, 2])
