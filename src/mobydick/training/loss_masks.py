@@ -24,9 +24,8 @@ from mobydick.geometry.grid import Grid, check_grid_coordinates
 
 def get_sea_masks(sea_area: xr.Dataset) -> xr.Dataset:
   """The points of the sea, as booleans: `surface` for variables without levels, `volume` for the others, from
-  `get_sea_area`. Without its `thickness` coordinate, which the predictions would take from their mask: fed back as inputs,
-  they would differ from those of the first step."""
-  return (sea_area > 0).drop_vars("thickness", errors="ignore")
+  `get_sea_area`."""
+  return sea_area > 0
 
 
 def get_loss_masks(sea_masks: xr.Dataset, targets: xr.Dataset, grid: Grid, decoded: np.ndarray) -> xr.Dataset:
@@ -57,10 +56,9 @@ def get_sea_area(dataset: xr.Dataset, levels: Iterable[int]) -> xr.Dataset:
   store (written as they are by moby-dick make-training-store), scaled to a mean of 1 over the sea surface (only ratios matter).
 
   `dataset` is the store opened with all its levels (`level` = depth positions). The result has `surface`, (lat, lon)
-  at the first level, for the variables without levels, and `volume`, (level, lat, lon) at `levels`, with the layer
-  thickness (from `depth_bnds`) as the coordinate `thickness` along level (for thickness level weights).
+  at the first level, for the variables without levels, and `volume`, (level, lat, lon) at `levels`.
   """
-  missing = [name for name in ("areacello", "seafrac", "depth_bnds") if name not in dataset.variables]
+  missing = [name for name in ("areacello", "seafrac") if name not in dataset.variables]
   if missing:
     raise ValueError(
       f"The store has no {missing}: the loss weights need the cell geometry of moby-dick make-training-store"
@@ -68,13 +66,8 @@ def get_sea_area(dataset: xr.Dataset, levels: Iterable[int]) -> xr.Dataset:
   levels = list(levels)
   areacello = dataset["areacello"].astype(np.float64).load()
   seafrac = dataset["seafrac"].astype(np.float64).isel(level=[0, *levels]).load()
-  bounds = dataset["depth_bnds"].sel(level=levels).astype(np.float64).load()
   surface = areacello * seafrac.isel(level=0, drop=True)
   scale = float(surface.where(surface > 0).mean())
-  volume = (
-    (areacello * seafrac.isel(level=slice(1, None)))
-    .transpose("level", "lat", "lon")
-    .assign_coords(thickness=bounds.isel({bounds.dims[-1]: 1}) - bounds.isel({bounds.dims[-1]: 0}))
-  )
+  volume = (areacello * seafrac.isel(level=slice(1, None))).transpose("level", "lat", "lon")
   result = xr.Dataset({"surface": surface / scale, "volume": volume / scale})
-  return result.drop_vars([name for name in result.coords if name not in ("lat", "lon", "level", "thickness")])
+  return result.drop_vars([name for name in result.coords if name not in ("lat", "lon", "level")])

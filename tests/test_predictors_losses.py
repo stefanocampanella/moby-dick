@@ -12,8 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests of the masked, area- and level-weighted losses: masked points do not count, per-variable masks, empty
-levels, sea-area weights within a level, thickness level weights, and bfloat16 inputs (as inside the model).
+"""Tests of the masked, area-weighted losses: masked points do not count, per-variable masks, empty levels, sea-area
+weights within a level, equal weights of the levels, and bfloat16 inputs (as inside the model).
 """
 
 import numpy as np
@@ -78,13 +78,12 @@ def test_per_variable_masks():
 
 
 def test_a_level_without_points_contributes_zero():
-  """A level without points adds 0 to the level-weighted mean."""
+  """A level without points adds 0 to the mean over the levels."""
   predictions, targets = _data()
   mask = xr.DataArray(np.ones((2, LAT.size, 2), dtype=bool), dims=("level", "lat", "lon"))
   mask[1] = False
   only_first, _ = _loss(predictions, targets, mask)
-  level_weights = losses.normalized_level_weights(targets["x"]).values
-  assert only_first == pytest.approx(level_weights[0] * 1.0 / 2)
+  assert only_first == pytest.approx((1.0 + 0.0) / 2 / 2)
 
 
 def test_bfloat16_losses():
@@ -99,30 +98,22 @@ def test_bfloat16_losses():
   assert float(loss.values[0]) == pytest.approx(_loss(predictions, targets)[0], rel=1e-2)
 
 
-def test_level_weights_follow_depth():
-  """Level weights are linear in the depth of the levels, not in their positions."""
-  _, targets = _data(levels=3)
-  weights = losses.normalized_level_weights(targets["x"], decreasing=True).values
-  depth = targets["depth"].values
-  assert weights.sum() == pytest.approx(1.0)
-  assert weights.min() == pytest.approx(1e-2)
-  # Equal steps in depth give equal steps in weight: depths 1, 10, 100 are 9 and 90 apart.
-  assert (weights[0] - weights[1]) / (weights[1] - weights[2]) == pytest.approx(
-    (depth[1] - depth[0]) / (depth[2] - depth[1])
-  )
+def test_levels_weigh_the_same():
+  """Every level has the same weight, whatever its depth, and the mean over the levels is divided by their number: squared
+  errors of 1, 4 and 9 at the depths 1, 10 and 100 give (1 + 4 + 9) / 3 / 3."""
+  assert _loss(*_data(levels=3))[0] == pytest.approx(14 / 9)
 
 
-def _area(levels: int = 2, thickness=None) -> xr.Dataset:
-  """Sea areas of 1 everywhere but 3 at longitude 180, for the surface and every level, with layer thicknesses."""
+def _area(levels: int = 2) -> xr.Dataset:
+  """Sea areas of 1 everywhere but 3 at longitude 180, for the surface and every level."""
   surface = np.ones((LAT.size, 2))
   surface[:, 1] = 3.0
-  thickness = np.ones(levels) if thickness is None else np.asarray(thickness, float)
   return xr.Dataset(
     {
       "surface": (("lat", "lon"), surface),
       "volume": (("level", "lat", "lon"), np.broadcast_to(surface, (levels, *surface.shape))),
     },
-    coords={"lat": LAT, "lon": [0.0, 180.0], "level": np.arange(levels), "thickness": ("level", thickness)},
+    coords={"lat": LAT, "lon": [0.0, 180.0], "level": np.arange(levels)},
   )
 
 
@@ -141,15 +132,3 @@ def test_points_weigh_by_their_sea_area():
   # Area and mask together: the mask still excludes its points.
   mask = xr.DataArray(np.array([[True, False]] * LAT.size), dims=("lat", "lon"))
   assert _loss(predictions, targets, mask, area=area)[0] == pytest.approx(1.0)
-
-
-def test_thickness_level_weights():
-  """With levels_normalization_coord = "thickness", levels weigh in proportion to their thickness (from the area's
-  coordinate): squared errors 1 and 4 on layers 1 and 3 thick give (1 · 1 + 3 · 4) / 4, divided by the 2 levels as
-  for the linear weights."""
-  predictions, targets = _data()
-  loss, _ = _loss(predictions, targets, area=_area(thickness=[1.0, 3.0]), levels_normalization_coord="thickness")
-  assert loss == pytest.approx((1.0 * 1.0 + 3.0 * 4.0) / 4.0 / 2)
-  np.testing.assert_allclose(losses.thickness_level_weights(_area(thickness=[1.0, 3.0])).values, [0.25, 0.75])
-  with pytest.raises(ValueError, match="thickness"):
-    _loss(predictions, targets, levels_normalization_coord="thickness")

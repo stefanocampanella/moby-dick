@@ -2776,3 +2776,12 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   band; the last phase's learning rate annealed or constant; 8 steps against 6 at equal updates. Tables in `docs/training-curriculum.md`.
 - **Result:** about a third of the gain is smoothing. After the filter 4 steps gain 4.9 %, 6 steps 5.8 % and 8 steps 6.0 %.
 - **Change** (maintainer's OK): `up_to = 6` and 45,000 training steps in `production_run.toml`, for +60 % of compute instead of +27 %.
+
+## 2026-12-29: optimizer settings and depth weights
+
+- **Request** (maintainer): are the learning rate, its schedule, clipping and the depth weights optimal? Check the literature and the numbers.
+- **Experiment** (Leonardo, 1°, 5,000 steps; 26 runs, about 5,800 h of the GPU budget): tables in `docs/optimizer.md`.
+- **Result:** 2e-3, stronger decay and tighter clipping add up. Equal depth weights tie with the linear ones. Decay on the weights only wins
+  over decay on everything, once its strength is chosen again (0.6 instead of 0.3).
+- **Decisions** (maintainer): equal depth weights, one choice less to justify; decay on the weights only, as GraphCast. The values in
+  `production_run.toml` wait for runs of 20,000 steps.

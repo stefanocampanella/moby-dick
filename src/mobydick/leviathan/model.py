@@ -348,8 +348,6 @@ class Leviathan(hk.Module, base.Predictor):
       predictions,
       targets,
       per_variable_weights=self._per_variable_weights,
-      levels_normalization_coord=self._settings.level_weights_coord,
-      weights_decreasing_with_level=self._settings.level_weights_decreasing,
       **kwargs,
     )
     return loss, predictions  # pytype: disable=bad-return-type  # jax-ndarray
