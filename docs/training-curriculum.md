@@ -3,9 +3,9 @@
 One run trains on a single step first, then on more and more autoregressive steps, as GraphCast's. `production_run.toml` has:
 
 ```toml
-training_steps = 43_000
+training_steps = 45_000
 # 1 until first_step, then 2, and one more every `every` training steps, up to up_to.
-autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 4 }
+autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 6 }
 ```
 
 The learning rate has its own schedule, which reaches its final value at `first_step` (`decay_steps = 40_000`). The final model
@@ -27,17 +27,15 @@ The authors give [two weeks out of four](https://github.com/google-deepmind/weat
 autoregressive steps against 300,000 updates on one: each took 2.5 to 4 times as long, on devices of 32 GB with heavy gradient
 checkpointing. Ours take 1.2 times, so their time does not carry over; the share of steps (26 %) does better.
 
-## Why 4 steps, 1,000 updates each
+## Why 6 steps, 1,000 updates each
 
-Decided with the maintainer on 25 Dec 2026, before any measurement of skill:
-
-- **Steps:** GraphCast trains on 3 days for forecasts of 10; the same ratio gives 3 steps of a day, and 4 are its upper end. The
-  ratio has no physical basis: more steps teach the model its own errors, more days smooth the forecasts, less in the ocean than
-  in the atmosphere, as eddies live for weeks and the atmosphere is given.
+- **Steps:** decided with the maintainer on 29 Dec 2026, from the measurements below: more steps still gain, but beyond 6 mostly by
+  smoothing. GraphCast trains on 3 days for forecasts of 10; the first choice, 4 steps, was the upper end of that ratio, which has no
+  physical basis.
 - **Updates:** GraphCast's share of steps gives about 1,100 for each number of steps. With a batch of 32, 1,000 updates are 3.3
   passes over the training days, against 0.6 in GraphCast.
-- **Cost:** 1.2 × (2 + 3 + 4) × 1,000 = 10,800 updates on one step, +27 % of the 40,000.
-- **Choice of the model:** the 10-day error alone. It rewards smooth forecasts; the variance they lose is not checked.
+- **Cost:** 1.2 × (2 + 3 + 4 + 5 + 6) × 1,000 = 24,000 updates on one step, +60 % of the 40,000 (+27 % with 4 steps).
+- **Choice of the model:** the 10-day error alone. It rewards smooth forecasts: see "How much is smoothing".
 
 ## Measured at 1°
 
@@ -60,8 +58,25 @@ updates for each number of steps, one seed. The loss over the 10-day rollouts (3
 - **Learning rate:** 3e-5, in `production_run.toml`. It is the highest tested, so a higher one may do better.
 - **Updates:** at 3e-5 the loss on 2 steps is as low after 250 updates as after 500. With more steps the second 250 still gain 0.2 to 0.4 %.
 - **Number of steps:** each one gains less (−2.9, −2.3, −1.6, −1.3 and −0.7 %) and costs more, and the first day gets worse: +2.6 % with 4
-  steps, +4.4 % with 6. No saturation yet, but 4 stay the choice: the 10-day loss rewards smooth forecasts, and what they lose was not
-  measured. This grid does not resolve eddies, so that needs 0.25°.
+  steps, +4.4 % with 6.
+
+### How much is smoothing
+
+A forecast that loses small scales has a lower squared error without knowing more. To tell the two apart, the forecasts were split into 5
+bands of wavelength (limits at 400, 800, 1,600 and 3,200 km), and each band multiplied by the factor that minimizes its error, fitted on
+other windows. The gain left after this filter is not smoothing. Changes against the model before the curriculum, 28 Dec 2026, 64 windows:
+
+| Steps, updates in all | 10 days | 10 days after the filter | First day |
+|---|---|---|---|
+| 4, 7,500 | −7.3 % | −4.9 % | +2.9 % |
+| 6, 7,500 | −8.5 % | −5.5 % | +4.5 % |
+| 6, 8,500 | −8.7 % | −5.8 % | +5.0 % |
+| 8, 8,500 | −9.4 % | −6.0 % | +6.4 % |
+
+- **About a third of the gain is smoothing;** the rest is skill: the forecasts also correlate better with the truth at every scale.
+- **8 steps add little to 6:** at equal updates 0.7 % on the loss, but 0.2 % after the filter, for a worse first day.
+- **Learning rate of the last phase:** lowering it from 3e-5 to 3e-7 over 1,000 updates changes nothing (−7.3 and −4.9 % both).
+- **Limits:** one seed, and a grid that does not resolve eddies: at 0.25° the smoothing may cost more.
 
 ## How it runs
 
@@ -76,6 +91,8 @@ updates for each number of steps, one seed. The loss over the 10-day rollouts (3
 ## Left to the user
 
 - **Memory:** plan for the last phase. From 1 step to 4 it grows by 1 GiB on the device at 1°, but by 9–12 GiB at 0.25° (50 km × 16;
-  63 to 74 GiB with the settings of `production_run.toml`). The windows in host memory grow from 2 days to 5. If a phase runs out of memory, the checkpoint before it is kept: continue with `policy.offload_step_inputs=true`.
+  63 to 74 GiB with the settings of `production_run.toml`). 6 steps were not measured there: at the rate from 2 to 4 steps, about 78 GiB,
+  close to what a device of 96 GB leaves. The windows in host memory grow from 2 days to 7. If a phase runs out of
+  memory, the checkpoint before it is kept: continue with `policy.offload_step_inputs=true`.
 - **Time limits:** at the limit a run saves and exits with status 75, to be continued with `--continue`. The launchers do not
   queue it again by themselves.

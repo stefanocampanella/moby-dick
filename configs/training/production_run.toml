@@ -21,10 +21,10 @@ license = """
   see the README at https://github.com/stefanocampanella/arco-ocean \
   for the attribution statement. \
   """
-training_steps = 43_000
+training_steps = 45_000
 # Steps predicted from the model's own predictions in each training step, all in the loss (time and data grow with them): a
 # number, or as here 1 until first_step, then 2, and one more every `every` training steps, up to up_to.
-autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 4 }
+autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 6 }
 seed = 42
 
 [task]

@@ -23,7 +23,7 @@ starting with the date it was finished, followed by what was done and, when know
 * GPU memory and decoder at 0.25°, on JUPITER (code and 1° numbers: #47–#54, CLAUDE.md, "Measurements of the memory
   controls"). **HIGH PRIORITY**
   * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack; about 65 GiB expected with the
-    defaults on one autoregressive step, 76 on 4): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
+    defaults on one autoregressive step, 76 on 4, and 80 on the 6 of `production_run.toml`): each decoder, `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
   * Skill of `decoder = "interpolation"` against `gnn` at 50 km × 16, 2 seeds: make it the default if it wins (at 1° they
@@ -40,8 +40,8 @@ starting with the date it was finished, followed by what was done and, when know
 * Update the four notebooks on the meshes (`check_mesh`, `mesh_comparison`, `multiscale_meshgraph`, `spilhaus`): they
   import the module paths from before the subpackages refactoring (16 Dec 2026, #23) and read `.msh` files;
   `mesh_comparison` goes OOM. Integrate and revise those that explain mesh generation. (Medium priority)
-* Curriculum (`docs/training-curriculum.md`, measured at 1° on 27 Dec 2026): at 0.25°, how much small-scale variance the forecasts lose
-  with 4 and 6 autoregressive steps; a learning rate above 3e-5 in the last phase, the highest tested. **HIGH PRIORITY**
+* Curriculum (`docs/training-curriculum.md`, measured at 1° on 27 and 28 Dec 2026): at 0.25°, how much small-scale variance the forecasts lose
+  with 4 and 6 autoregressive steps, and the memory of 6; a learning rate above 3e-5 in the last phase, the highest tested. **HIGH PRIORITY**
 * Launchers that queue a run again when it stops at the time limit (status 75). (Medium priority)
 * On JUPITER at 0.25°: host memory and time of the 10-day rollouts of the validation (windows of 11 days) and of
   `autoregressive_steps` above 1. **HIGH PRIORITY**
