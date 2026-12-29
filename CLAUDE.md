@@ -660,12 +660,13 @@ its share. `[validation.rollout]` computes 10-day forecasts every 500 steps on w
 `rollout/<name>` the mean, `rollout_<name>/step_<k>` by step). `checkpoints.best_metric = "rollout_loss"` chooses the final model by them,
 and is required above one step (with `valid_loss` a model from before that training may win).
 Masks must carry no coordinates that the inputs lack: predictions take them, and the state fed back then differs from the first.
-**Curriculum** (25 Dec 2026, `docs/training-curriculum.md`): `autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 4 }`,
-in `production_run.toml` (43,000 steps, +27 % of compute): one run on 1, then 2, 3 and 4 steps, the number computed from the training
+**Curriculum** (25 Dec 2026, `docs/training-curriculum.md`): `autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 6 }`,
+in `production_run.toml` (45,000 steps, +60 % of compute; 4 steps, 43,000 until 29 Dec): one run on 1, then 2 to 6 steps, the number computed from the training
 step. The loop opens new windows and compiles again at each change; `demo_5000.toml` and the JUBE benchmarks stay on one step.
 At 1° (27 Dec 2026, one seed, 500 updates for each number of steps) the 10-day loss falls by 6.6 % with up to 4 steps and 8.5 % with up to
 6, the first day's rises by 2.6 and 4.4 %; as many updates on one step gain nothing. Learning rate of that phase: 3e-5, the highest tested
-(3e-7, GraphCast's, gains 1.2 % on 2 steps against 2.9 %).
+(3e-7, GraphCast's, gains 1.2 % on 2 steps against 2.9 %). About a third of the gain is smoothing (28 Dec 2026, by bands of wavelength): after
+the best filter 4 steps gain 4.9 %, 6 5.8 %, 8 6.0 %, so 6 is the choice.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
 (`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;
@@ -871,8 +872,9 @@ only, too large to run.
   | interpolation | none | 44.0 GiB, 2.57 s | | 55.1 GiB, 12.5 s |
   | interpolation | offloading | 18.1 GiB, 4.74 s | | 27.1 GiB, 21.2 s |
 
-- **`production_run.toml` should fit on a GH200 of 96 GB, its last phase of 4 steps included:** about 76 GiB in a training (65 in
-  the phase of one step), against a limit of about 85. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
+- **`production_run.toml` should fit on a GH200 of 96 GB, narrowly in its last phase:** about 76 GiB in a training with 4 steps (65 in
+  the phase of one step), against a limit of about 85. With 6 steps (since 29 Dec 2026, not measured) about 80, at the rate from 2 to 4
+  steps: measure it first, and offload the step inputs if it does not fit. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
   GiB; edge chunks alone, 62.3, are enough for one step only); the interpolating one needs neither.
 - The interpolating decoder saves 19 GiB without other settings and 8 with offloading.
 - **Sums in float32** (26 Dec 2026, #52; the gradient of the interpolation and the messages of the processor) take 5–10 % off
@@ -939,8 +941,9 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were
 - **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading and
   edge chunks. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
   with 0 workers (memfit of 29 Oct; the 858 GB of a node seem to include the GPUs' memory, about 370 GB in use). The windows
-  of 11 days of the rollouts, about 9.5 GB each, are the main risk. At 4.5–7 s per update on one step, the 43,000 updates of `production_run.toml`
-  (50,800 of one step, and 3 % for validation) take 65–102 h, 520–810 node-h on 8 nodes; most likely about 5 s, 580 node-h.
+  of 11 days of the rollouts, about 9.5 GB each, are the main risk. At 4.5–7 s per update on one step, the 45,000 updates of `production_run.toml`
+  (64,000 of one step with its 6 autoregressive steps, and 3 % for validation) take 82–128 h, 660–1,030 node-h on 8 nodes; most likely about
+  5 s, 730 node-h. Up to 4 steps it was 520–810.
 
 **Data** (`data/`: `source.py`, `stores.py`, `pipeline.py`, `grain_runtime.py`, `windows.py`;
 `xarray_utils/xarray_jax.py`): windows of
