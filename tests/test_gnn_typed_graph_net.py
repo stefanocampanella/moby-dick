@@ -20,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from mobydick.gnn import typed_graph, typed_graph_net
+from mobydick.gnn import edge_sums, typed_graph, typed_graph_net
 
 # Three nodes a, b, c (features 1, 2, 4) and edges a->b, b->c, c->a, a->c (features 10, 20, 30, 40).
 NODES = np.array([[1.0], [2.0], [4.0]])
@@ -100,17 +100,19 @@ def test_graph_map_features():
   np.testing.assert_allclose(updated.context.features, [[-100.0]])
 
 
-@pytest.mark.parametrize("chunk_size", [1, 3, 4, 100])
-def test_edge_chunks_equal_the_whole_update(chunk_size):
-  """Updating the edges in chunks (the last one repeating edges of the one before, dropped afterwards) gives
-  the same edges, nodes and gradients as updating them at once, also with a learned edge function."""
+@pytest.mark.parametrize("tables", [False, True])
+@pytest.mark.parametrize("chunk_size", [0, 1, 3, 4, 100])
+def test_edge_chunks_and_tables_equal_the_whole_update(chunk_size, tables):
+  """Updating the edges in chunks (the last one repeating edges of the one before, dropped afterwards), or summing over
+  tables of the edges of each node, or both, gives the same edges, nodes and gradients as updating them at once with
+  scatters, also with a learned edge function."""
   rng = np.random.default_rng(0)
   num_nodes, num_edges = 5, 11
   nodes = rng.normal(size=(num_nodes, 3)).astype(np.float32)
   edges = rng.normal(size=(num_edges, 2)).astype(np.float32)
   senders, receivers = rng.integers(num_nodes, size=num_edges), rng.integers(num_nodes, size=num_edges)
 
-  def run(chunk_size, nodes):
+  def run(chunk_size, tables, nodes):
     def edge_fn(e, s, r, g):
       del g
       return hk.Linear(4, name="edge")(jnp.concatenate([e, s, r], axis=-1))
@@ -121,11 +123,17 @@ def test_edge_chunks_equal_the_whole_update(chunk_size):
 
     network = typed_graph_net.GraphNetwork({"e": edge_fn}, {"n": node_fn}, edge_chunk_size=chunk_size)
     # Node features are JAX arrays in the model (chunks index them with traced indices).
-    graph = network(_graph(jnp.asarray(nodes), edges, senders, receivers, context=np.zeros((1, 0), np.float32)))
+    graph = _graph(jnp.asarray(nodes), edges, senders, receivers, context=np.zeros((1, 0), np.float32))
+    if tables:
+      sent, received = (edge_sums.make_edge_table(ends, num_nodes) for ends in (senders, receivers))
+      assert sent is not None and received is not None
+      indices = typed_graph.EdgesIndices(senders, receivers, sent, received)
+      graph = graph._replace(edges={KEY: graph.edges[KEY]._replace(indices=indices)})
+    graph = network(graph)
     return graph.edges[KEY].features, graph.nodes["n"].features
 
-  whole = hk.transform(lambda nodes: run(0, nodes))
-  chunked = hk.transform(lambda nodes: run(chunk_size, nodes))
+  whole = hk.transform(lambda nodes: run(0, False, nodes))
+  chunked = hk.transform(lambda nodes: run(chunk_size, tables, nodes))
   params = whole.init(jax.random.key(0), nodes)
 
   expected, actual = whole.apply(params, None, nodes), chunked.apply(params, None, nodes)

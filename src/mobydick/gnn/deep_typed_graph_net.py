@@ -49,7 +49,7 @@ import jax.tree_util as tree
 import jraph
 from jax.ad_checkpoint import checkpoint_name
 
-from mobydick.gnn import typed_graph, typed_graph_net
+from mobydick.gnn import edge_sums, typed_graph, typed_graph_net
 
 # The name, for the remat policies, of the latent features that enter a message passing step.
 STEP_INPUT = "message_passing_input"
@@ -543,8 +543,11 @@ def _get_activation_fn(name):
 
 def _get_aggregate_edges_for_nodes_fn(name):
   """Return aggregate_edges_for_nodes_fn corresponding to function_name."""
+  if name == "segment_sum":
+    return edge_sums.sum_edges
   if hasattr(jraph, name):
-    return getattr(jraph, name)
+    aggregate = getattr(jraph, name)
+    return lambda data, nodes, num_nodes, table: aggregate(data, nodes, num_nodes)
   raise ValueError(f"Unknown aggregate_edges_for_nodes_fn function {name} specified.")
 
 

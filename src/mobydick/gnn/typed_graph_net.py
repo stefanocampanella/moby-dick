@@ -26,7 +26,7 @@ import jax.tree_util as tree
 import jraph
 import numpy as np
 
-from mobydick.gnn import typed_graph
+from mobydick.gnn import edge_sums, typed_graph
 
 # All features will be an ArrayTree.
 NodeFeatures = EdgeFeatures = SenderFeatures = ReceiverFeatures = Globals = jraph.ArrayTree
@@ -41,6 +41,10 @@ GNUpdateNodeFn = Callable[
 
 # Signature: (features of the sender nodes, of the receiver nodes) -> what the edge function gets of each, still per node.
 ProjectNodesFn = Callable[[NodeFeatures, NodeFeatures], tuple[SenderFeatures, ReceiverFeatures]]
+
+# Signature: (features of the edges, node of each edge, number of nodes, table of the edges of each node or None) -> the
+# features aggregated on the nodes. Applied to each array of the features.
+AggregateEdgesToNodesFn = Callable[[jax.Array, jax.Array | np.ndarray, int, np.ndarray | None], jax.Array]
 
 GNUpdateGlobalFn = Callable[[Mapping[str, NodeFeatures], Mapping[str, EdgeFeatures], Globals], Globals]
 
@@ -76,7 +80,7 @@ def GraphNetwork(  # pylint: disable=invalid-name
   update_edge_fn: Mapping[str, jraph.GNUpdateEdgeFn],
   update_node_fn: Mapping[str, GNUpdateNodeFn],
   update_global_fn: GNUpdateGlobalFn | None = None,
-  aggregate_edges_for_nodes_fn: jraph.AggregateEdgesToNodesFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
+  aggregate_edges_for_nodes_fn: AggregateEdgesToNodesFn = edge_sums.sum_edges,
   aggregate_nodes_for_globals_fn: jraph.AggregateNodesToGlobalsFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   aggregate_edges_for_globals_fn: jraph.AggregateEdgesToGlobalsFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
   edge_chunk_size: int = 0,
@@ -178,16 +182,21 @@ def _edge_update(graph, edge_fn, edge_set_key, chunk_size=0, project_nodes_fn=No
   senders = edge_set.indices.senders  # pytype: disable=attribute-error
   receivers = edge_set.indices.receivers  # pytype: disable=attribute-error
 
+  sent_table, received_table = edge_set.indices.sent_table, edge_set.indices.received_table
   n_edge = edge_set.n_edge
   sum_n_edge = senders.shape[0]
+  if 0 < chunk_size < sum_n_edge:
+    sent_table = received_table = None  # They are of all the edges, not of those of a chunk.
   global_features = tree.tree_map(
     lambda g: jnp.repeat(g, n_edge, axis=0, total_repeat_length=sum_n_edge),
     graph.context.features,
   )
 
   def update(edge_features, chunk_senders, chunk_receivers, chunk_global_features):
-    sent_attributes = tree.tree_map(lambda n: n[chunk_senders], sender_features)
-    received_attributes = tree.tree_map(lambda n: n[chunk_receivers], receiver_features)
+    sent_attributes = tree.tree_map(lambda n: edge_sums.gather(n, chunk_senders, sent_table), sender_features)
+    received_attributes = tree.tree_map(
+      lambda n: edge_sums.gather(n, chunk_receivers, received_table), receiver_features
+    )
     return edge_fn(edge_features, sent_attributes, received_attributes, chunk_global_features)
 
   new_features = map_in_chunks(update, chunk_size, edge_set.features, senders, receivers, global_features)
@@ -204,9 +213,9 @@ def _node_update(graph, node_fn, node_set_key, aggregation_fn):
     sender_node_set_key = edge_set_key.node_sets[0]
     if sender_node_set_key == node_set_key:
       assert isinstance(edge_set.indices, typed_graph.EdgesIndices)
-      senders = edge_set.indices.senders
+      senders, table = edge_set.indices.senders, edge_set.indices.sent_table
       sent_features[edge_set_key.name] = tree.tree_map(
-        lambda e: aggregation_fn(e, senders, sum_n_node),  # noqa: B023
+        lambda e: aggregation_fn(e, senders, sum_n_node, table),  # noqa: B023
         edge_set.features,
       )
 
@@ -215,9 +224,9 @@ def _node_update(graph, node_fn, node_set_key, aggregation_fn):
     receiver_node_set_key = edge_set_key.node_sets[1]
     if receiver_node_set_key == node_set_key:
       assert isinstance(edge_set.indices, typed_graph.EdgesIndices)
-      receivers = edge_set.indices.receivers
+      receivers, table = edge_set.indices.receivers, edge_set.indices.received_table
       received_features[edge_set_key.name] = tree.tree_map(
-        lambda e: aggregation_fn(e, receivers, sum_n_node),  # noqa: B023
+        lambda e: aggregation_fn(e, receivers, sum_n_node, table),  # noqa: B023
         edge_set.features,
       )
 
@@ -270,7 +279,7 @@ InteractionUpdateNodeFnNoSentEdges = Callable[[jraph.NodeFeatures, Mapping[str, 
 def InteractionNetwork(  # pylint: disable=invalid-name
   update_edge_fn: Mapping[str, jraph.InteractionUpdateEdgeFn],
   update_node_fn: Mapping[str, InteractionUpdateNodeFn | InteractionUpdateNodeFnNoSentEdges],
-  aggregate_edges_for_nodes_fn: jraph.AggregateEdgesToNodesFn = jraph.segment_sum,  # ty: ignore[invalid-parameter-default]
+  aggregate_edges_for_nodes_fn: AggregateEdgesToNodesFn = edge_sums.sum_edges,
   include_sent_messages_in_node_update: bool = False,
   edge_chunk_size: int = 0,
   project_nodes_fn: Mapping[str, ProjectNodesFn] | None = None,
