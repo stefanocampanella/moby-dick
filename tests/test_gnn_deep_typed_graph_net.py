@@ -320,16 +320,15 @@ def test_the_edges_are_normalized_in_chunks():
   assert square_roots(2) == {2, NUM_NODES}
 
 
-def test_the_output_does_not_depend_on_the_size_of_the_state():
-  """The output MLP sees the normalized state: a state 8 times larger, as after more steps, gives the same output."""
-  options = {"embed_nodes": False, "embed_edges": False, "num_message_passing_steps": 0}
+def test_the_output_network_is_the_mlp_alone():
+  """The output MLP gets the state as it is, and nothing follows it, as in GraphCast: a layer normalization there was never
+  tested. Without steps the output is that MLP, with no other parameters."""
+  options = {"embed_nodes": False, "embed_edges": False, "num_message_passing_steps": 0, "activation": "swish"}
   graph = _graph()
-  _, params = _run(graph, **options)
-  larger = graph._replace(nodes={"n": graph.nodes["n"]._replace(features=8 * graph.nodes["n"].features)})
-  outputs = [
-    hk.transform(lambda g: _network(**options)(g)).apply(params, None, g).nodes["n"].features for g in (graph, larger)
-  ]
-  np.testing.assert_allclose(*outputs, rtol=1e-3, atol=1e-4)
+  output, params = _run(graph, **options)
+  first, last = (params[name] for name in sorted(params))
+  hidden = jax.nn.swish(graph.nodes["n"].features @ first["w"] + first["b"])
+  np.testing.assert_allclose(output.nodes["n"].features, hidden @ last["w"] + last["b"], rtol=1e-4, atol=1e-5)
 
 
 def test_a_node_set_without_latent_size_passes_as_it_is():

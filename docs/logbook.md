@@ -2817,3 +2817,6 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Cost** (one A100): 18 % more time per step at 50 km × 16 and 0.25° (1.99 → 2.35 s, 45.5 → 49.5 GiB), still less than the 2.58 s of before the
   tables.
 - **Tables for the interpolation** (question of the maintainer): four times faster backward pass, half a percent of a step: not used.
+- **Correction** (maintainer): the output MLP of the GNN decoder gets the state as it is again, as in GraphCast. Its normalization had been added by
+  analogy with the interpolating decoder and was never tested. Rule from now on: a choice of architecture is in the original GraphCast, or has
+  numbers of ours, or strong evidence in the literature; the experiments behind the choices will be repeated with JUBE once the refactoring is done.
