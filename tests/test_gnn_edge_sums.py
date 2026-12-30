@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from mobydick.gnn import edge_sums
+from mobydick.graphs import icosahedral
 
 # Edges in no order; node 3 has none, node 0 the most.
 NODES, NUM_NODES = np.array([2, 0, 1, 0, 4, 2, 0]), 5
@@ -65,6 +66,18 @@ def test_table_changes_no_result():
 
   for with_table, without in zip(results(table), results(None), strict=True):
     np.testing.assert_allclose(with_table, without, atol=1e-6)
+
+
+def test_multi_mesh_sums_over_a_table():
+  """In the icosahedral multi-mesh the nodes of the coarse levels have several times more edges than the others: they still
+  get a table, whose sums, made in several blocks of columns, are those of the scatter."""
+  mesh = icosahedral.get_multi_mesh_data(6).mesh_graph
+  receivers, num_nodes = np.asarray(mesh.edges[1]), len(mesh.vertices)
+  table = edge_sums.make_edge_table(receivers, num_nodes)
+  assert table is not None and table.shape[1] > 2 * edge_sums.COLUMNS_PER_SUM
+  edges = _features(len(receivers))
+  with_table, without = (edge_sums.sum_edges(edges, receivers, num_nodes, t) for t in (table, None))
+  np.testing.assert_allclose(with_table, without, atol=1e-5)
 
 
 @pytest.mark.parametrize("backward", [False, True])

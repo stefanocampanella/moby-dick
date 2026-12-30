@@ -14,8 +14,8 @@
 # limitations under the License.
 """Gathers from the nodes to the edges of a graph and sums from the edges to the nodes, each the backward pass of the other.
 
-A sum is usually a scatter, in which the threads of a GPU add to the same nodes with atomic operations. Where the nodes
-have about as many edges each, as on a mesh, reading the edges of each node from a table is several times faster."""
+A sum is usually a scatter, in which the threads of a GPU add to the same nodes with atomic operations. Unless a few nodes
+have far more edges than the others, reading the edges of each node from a table is several times faster."""
 
 import jax
 import jax.numpy as jnp
@@ -23,7 +23,11 @@ import numpy as np
 from jax.custom_derivatives import linear_call
 
 # A table is made with at most this many entries per edge: a few nodes with many edges would make it large.
-MAX_ENTRIES_PER_EDGE = 4
+MAX_ENTRIES_PER_EDGE = 16
+
+# The columns of a table summed at once: XLA has other code for sums of 32 or more values on GPUs, many times slower here
+# (`IsUnnestedReductionFasterThanElemental` in its reduction_utils.cc).
+COLUMNS_PER_SUM = 16
 
 
 def make_edge_table(nodes: np.ndarray, num_nodes: int) -> np.ndarray | None:
@@ -59,5 +63,9 @@ def sum_edges(
 
 def _sum_over_table(features: jax.Array, table: np.ndarray) -> jax.Array:
   # Summed in float32: bfloat16 loses the small terms.
-  rows = jnp.take(features, table, axis=0, mode="fill", fill_value=0)
-  return rows.sum(axis=1, dtype=jnp.promote_types(features.dtype, jnp.float32)).astype(features.dtype)
+  dtype = jnp.promote_types(features.dtype, jnp.float32)
+  total = jnp.zeros((len(table), *features.shape[1:]), dtype)
+  for start in range(0, table.shape[1], COLUMNS_PER_SUM):
+    edges = table[:, start : start + COLUMNS_PER_SUM]
+    total += jnp.take(features, edges, axis=0, mode="fill", fill_value=0).sum(axis=1, dtype=dtype)
+  return total.astype(features.dtype)
