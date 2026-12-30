@@ -689,7 +689,10 @@ may be a selection, "all" or a slice, and `Task.resolve(positions)` gives the ta
 models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 `DeepTypedGraphNet`s (`gnn/deep_typed_graph_net.py`,
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
-(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). With `decoder = "interpolation"` (24 Dec 2026) the
+(mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). **A step adds LN(MLP(LN(x))) to the state of its nodes and edges** (30 Dec
+2026, `docs/optimizer.md`; before, LN(MLP(x)) as GraphCast: models and checkpoints from before do not load), normalizes the summed
+messages, and the output MLPs of both decoders see the normalized state. `input_layer_norm` drops the batch dimension of size 1: with
+it, XLA's memory layout of the backward scatters made a step three times slower. With `decoder = "interpolation"` (24 Dec 2026) the
 decoder is a multigrid correction instead: grid state += interpolation of a linear map and LayerNorm of the mesh state's change over
 the steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. The encoder, the processor and the interpolation add up in float32
 (26 Dec 2026): sums in bfloat16 are slow on an A100 and stop growing at 256 times their terms. **Hierarchies** (24 Dec 2026) run as a
@@ -765,6 +768,12 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   | 0.25°, 20 / 80 / 320 km [4, 4, 8, 4, 4], offloaded, planned for 96 GB | not timed | 64.6 → 61.6 |
   | the same, offloaded and edge chunks of 262,144 | 14.5 → 13.9 (−4 %) | 51.0 → 50.9 |
 
+  With the layer normalizations before and after the MLPs (30 Dec 2026; the table above is from just before): 0.446 s and 12.0 GiB, 0.471 and
+  11.1 (GNN decoder), 0.520 and 12.0 (hierarchy, interpolating) at 1°; 2.35 s and 49.5 GiB at 50 km × 16, 4.45 and 25.4 with offloading:
+  9 % (offloading) to 20 % more time, and up to 4 GiB more at 50 km × 16.
+  **Tables for the interpolation and the encoder from the grid** were tried (30 Dec 2026), not used: with `linear_call` and tables of rows of at
+  most 16 edges (8 for the encoder), then of rows of rows, the backward pass of the interpolation takes 4.2 ms instead of 15.6 at 50 km (14.9 instead of 24.5 at
+  20 km), the sum of the encoder 4.0 instead of 6.9 (20 km: slower). That is about 0.5 % of a step.
   To measure on GH200. **Order of nodes and edges** (same day, reordered copies of the stores, with the tables): edges sorted by receiver
   make a step 3 % faster at 120 km and 50 km; nodes renumbered too (reverse Cuthill-McKee), 5 % and 3 %. Sorting does not
   replace the table: with scatters a step is 6 % slower on the sorted meshes. Not done: see TODO.md.

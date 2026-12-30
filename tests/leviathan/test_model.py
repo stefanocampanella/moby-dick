@@ -232,7 +232,7 @@ def test_the_gnn_decoder_brings_every_coarser_mesh_back_with_a_message_passing_s
   names = one_mesh.init(jax.random.key(0), *tiny_model.batch).keys()
   expected = _zos(one_mesh.apply({name: params[name] for name in names}, None, *tiny_model.batch))
   assert np.abs(_zos(hierarchy.apply(params, None, *tiny_model.batch)) - expected).max() > 1e-3
-  norms = [name for name in params if "mesh1_to_mesh0_gnn" in name and "nodes" in name and "layer_norm" in name]
+  norms = [name for name in params if "mesh1_to_mesh0_gnn" in name and name.endswith("nodes_layer_norm")]
   assert len(norms) == 1
   silent = {**params, norms[0]: jax.tree.map(np.zeros_like, params[norms[0]])}
   np.testing.assert_array_equal(_zos(hierarchy.apply(silent, None, *tiny_model.batch)), expected)

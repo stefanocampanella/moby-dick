@@ -105,7 +105,7 @@ def test_the_concat_trick_has_the_layers_of_the_mlp(hidden_layers):
   def output_layers(use_concat_trick):
     _, params = _run(use_concat_trick=use_concat_trick, mlp_num_hidden_layers=hidden_layers, mlp_hidden_size=6)
     # The output network has one argument, so its first layer is not split; the names sort in the order of the layers.
-    return [params[name]["w"].shape for name in sorted(params) if "decoder_nodes_n" in name]
+    return [p["w"].shape for name, p in sorted(params.items()) if "decoder_nodes_n" in name and "w" in p]
 
   sizes = [8] + [6] * hidden_layers + [5]
   assert output_layers(True) == output_layers(False) == list(itertools.pairwise(sizes))
@@ -239,9 +239,10 @@ def test_compression_rounds_to_8_bits_of_each_row():
 
 
 @pytest.mark.parametrize("edge_chunk_size", [0, 2])
-def test_projecting_the_nodes_first_equals_gathering_them_first(edge_chunk_size):
-  """The edge MLP applies the layers of the senders and receivers to the nodes and gathers their outputs. Values and
-  gradients are those of the MLP written out here, which gathers the nodes on the edges first, with the same parameters."""
+def test_a_step_equals_the_one_written_out_here(edge_chunk_size):
+  """A step adds LN(MLP(LN(x))) to its edges and nodes, whose MLP also gets the normalized sum of the messages. Values and
+  gradients are those of the step written out here with the same parameters, which gathers the nodes on the edges before
+  the first layer of the edge MLP: the network applies that layer to the nodes first, once per node."""
   graph = _graph()
   (key,) = graph.edges
   nodes, edges = graph.nodes["n"].features, graph.edges[key].features
@@ -258,19 +259,46 @@ def test_projecting_the_nodes_first_equals_gathering_them_first(edge_chunk_size)
 
   def network(params):
     chunked = hk.transform(lambda g: _network(edge_chunk_size=edge_chunk_size, **options)(g))
-    return chunked.apply(params, None, graph).edges[key].features
+    updated = chunked.apply(params, None, graph)
+    return updated.edges[key].features, updated.nodes["n"].features
 
-  def gathered_first(params):
-    step = {name.split("processor_edges_e_")[1]: p for name, p in params.items() if "processor_edges_e_" in name}
-    args = (edges, nodes[SENDERS], nodes[RECEIVERS])
-    layers = [step[f"linear_concat_trick_arg_{n}"] for n in range(3)]
-    x = jax.nn.swish(sum(arg @ layer["w"] + layer["b"] for arg, layer in zip(args, layers, strict=True)))
-    x = x @ step["mlp/~/linear_0"]["w"] + step["mlp/~/linear_0"]["b"]
-    x = (x - x.mean(-1, keepdims=True)) / jnp.sqrt(x.var(-1, keepdims=True) + 1e-5)
-    return edges + x * step["layer_norm"]["scale"] + step["layer_norm"]["offset"]
+  def written_out(params):
+    def get(name):
+      (found,) = [p for full, p in params.items() if full.endswith(f"processor_{name}")]
+      return found
 
-  results = [(f(params), jax.grad(lambda p, f=f: (f(p) ** 3).sum())(params)) for f in (network, gathered_first)]
-  jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=1e-4), *results)
+    def norm(name, x):
+      p = get(name)
+      return (x - x.mean(-1, keepdims=True)) / jnp.sqrt(x.var(-1, keepdims=True) + 1e-5) * p["scale"] + p["offset"]
+
+    def mlp(name, *args):
+      layers = [get(f"{name}_linear_concat_trick_arg_{n}") for n in range(len(args))]
+      x = jax.nn.swish(sum(arg @ layer["w"] + layer["b"] for arg, layer in zip(args, layers, strict=True)))
+      last = get(f"{name}_mlp/~/linear_0")
+      return norm(f"{name}_layer_norm", x @ last["w"] + last["b"])
+
+    e, n = norm("edges_e_input_layer_norm", edges), norm("nodes_n_input_layer_norm", nodes)
+    messages = mlp("edges_e", e, n[SENDERS], n[RECEIVERS])
+    summed = norm("nodes_n_messages_0_input_layer_norm", jnp.zeros((NUM_NODES, 2)).at[RECEIVERS].add(messages))
+    return edges + messages, nodes + mlp("nodes_n", n, summed)
+
+  def loss(params, f):
+    return sum((x**3).sum() for x in f(params))
+
+  results = [(f(params), jax.grad(loss)(params, f)) for f in (network, written_out)]
+  jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=2e-4), *results)
+
+
+def test_the_output_does_not_depend_on_the_size_of_the_state():
+  """The output MLP sees the normalized state: a state 8 times larger, as after more steps, gives the same output."""
+  options = {"embed_nodes": False, "embed_edges": False, "num_message_passing_steps": 0}
+  graph = _graph()
+  _, params = _run(graph, **options)
+  larger = graph._replace(nodes={"n": graph.nodes["n"]._replace(features=8 * graph.nodes["n"].features)})
+  outputs = [
+    hk.transform(lambda g: _network(**options)(g)).apply(params, None, g).nodes["n"].features for g in (graph, larger)
+  ]
+  np.testing.assert_allclose(*outputs, rtol=1e-3, atol=1e-4)
 
 
 def test_a_node_set_without_latent_size_passes_as_it_is():

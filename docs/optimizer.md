@@ -78,17 +78,22 @@ Against the reference its 10-day loss is 5.6 % (0.6) and 6.1 % (1.0) lower.
 
 ## Where the layers are normalized
 
-Every block of the model adds the normalized output of its MLP to its input, `x + LN(MLP(x))`, as GraphCast. Two other layouts were tried
-in a prototype, not in the code, with the settings of C (two seeds each, against the one of C):
+A message passing step adds `LN(MLP(LN(x)))` to the state `x` of its nodes and edges, and normalizes the summed messages too (called Peri-LN by
+[Kim et al. 2025](https://arxiv.org/abs/2502.02732), who compare the layouts in transformers); the output MLP sees the normalized state. Until 30 Dec 2026 only
+the output of the MLPs was normalized, `x + LN(MLP(x))`, as in GraphCast and in all the runs above. The two other layouts, with the
+settings of C (two seeds each, against the one of C):
 
 | Layout | Validation loss | 10 days | After the filter | First day | Time of a step |
 |---|---|---|---|---|---|
 | Before the MLP, `x + MLP(LN(x))` | −1.2, −1.4 % | −1.0, −0.9 % | −0.8, −0.8 % | −1.4, −1.5 % | +2 % |
-| Before and after, `x + LN(MLP(LN(x)))` | −2.0, −1.9 % | −1.3, −1.4 % | −1.2, −1.3 % | −2.1, −2.0 % | +13 % |
+| **Before and after**, `x + LN(MLP(LN(x)))` | −2.0, −1.9 % | −1.3, −1.4 % | −1.2, −1.3 % | −2.1, −2.0 % | +13 % |
 
 Neither gain is smoothing. The seeds of a layout differ by at most 0.2 % on either loss, and both runs that normalize before and after are
-better than both that normalize only before (by 0.35–0.5 % over 10 days, 95 % intervals above zero). An implementation must normalize the summed messages
-without their batch dimension of size 1: with it, XLA chooses a layout that makes a step three times slower.
+better than both that normalize only before (by 0.35–0.5 % over 10 days, 95 % intervals above zero). The times are
+those with the messages summed by scatters; see CLAUDE.md, "Memory controls", for those with tables. In the layout of before the state grows
+over the steps (its root mean square from 1.1 to 2.2 over 8 steps) and so do the inputs of the MLPs; normalized, they keep one size.
+That this is the cause of the gain was not tested. Not measured at 0.25°, nor with the GNN decoder, whose output MLP gets the normalized
+state as well.
 
 ## Longer runs
 

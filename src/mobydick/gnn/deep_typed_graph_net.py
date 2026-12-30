@@ -55,6 +55,13 @@ from mobydick.gnn import edge_sums, typed_graph, typed_graph_net
 STEP_INPUT = "message_passing_input"
 
 
+def input_layer_norm(name: str, features: jax.Array) -> jax.Array:
+  """The layer normalization of an input of an MLP, `name` that of the MLP or of the input. Without the batch dimension: with
+  one of size 1, XLA can choose memory layouts that make the backward pass of the sums of messages several times slower."""
+  layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{name}_input_layer_norm")
+  return layer_norm(features.reshape(-1, features.shape[-1])).reshape(features.shape)
+
+
 class DeepTypedGraphNet(hk.Module):
   """Deep Graph Neural Network.
 
@@ -133,7 +140,9 @@ class DeepTypedGraphNet(hk.Module):
          representation from the output of the processor will be returned.
       include_sent_messages_in_node_update: Whether to include pooled sent
           messages from each node in the node update.
-      use_layer_norm: Whether it uses layer norm or not.
+      use_layer_norm: Whether to normalize the output of the MLPs, and also the inputs of those of the message passing
+        steps and the output: a step adds LN(MLP(LN(x))) to the state x of its nodes and edges, so that how much the
+        state has grown over the steps does not change what the MLPs see. The summed messages are normalized too.
       activation: name of activation function.
       f32_aggregation: Use float32 in the edge aggregation.
       aggregate_edges_for_nodes_fn: function used to aggregate messages to each
@@ -262,6 +271,21 @@ class DeepTypedGraphNet(hk.Module):
         network = hk.Sequential([network, layer_norm])
       return network
 
+    def build_node_update(name, output_size):
+      network = build_mlp_with_maybe_layer_norm(name, output_size)
+      if not self._use_layer_norm:
+        return network
+
+      def update(nodes, *messages):  # The nodes are normalized with the other inputs of the step.
+        summed = tree.tree_flatten(messages)[0]
+        return network(nodes, *[input_layer_norm(f"{name}_messages_{n}", x) for n, x in enumerate(summed)])
+
+      return update
+
+    def build_output(name, output_size):
+      network = build_mlp(name, output_size)
+      return (lambda x: network(input_layer_norm(name, x))) if self._use_layer_norm else network
+
     # The embedder graph network independently embeds edge and node features.
     if self._embed_edges:
       embed_edge_fn = _build_update_fns_for_edge_types(
@@ -319,15 +343,16 @@ class DeepTypedGraphNet(hk.Module):
       # The backward pass of a step recomputes it from its input, which is all that is kept of it: named inside the
       # remat, a policy can move it to the host, also when the steps run in a scan. Only the features: the indices of
       # the edges are the same at every step. The encoder and the decoder are steps too, and their inputs move as well.
+      nodes, edges = {k: s.features for k, s in graph.nodes.items()}, {k: s.features for k, s in graph.edges.items()}
       if not self._compress_step_inputs:
-        nodes, edges = jax.tree.map(
-          lambda x: checkpoint_name(x, STEP_INPUT),
-          ({k: s.features for k, s in graph.nodes.items()}, {k: s.features for k, s in graph.edges.items()}),
-        )
-        graph = graph._replace(
-          nodes={k: s._replace(features=nodes[k]) for k, s in graph.nodes.items()},
-          edges={k: s._replace(features=edges[k]) for k, s in graph.edges.items()},
-        )
+        nodes, edges = jax.tree.map(lambda x: checkpoint_name(x, STEP_INPUT), (nodes, edges))
+      if self._use_layer_norm:  # The residual connections add to the features before this.
+        nodes = {k: input_layer_norm(f"processor_nodes_{k}", x) for k, x in nodes.items()}
+        edges = {k: input_layer_norm(f"processor_edges_{k.name}", x) for k, x in edges.items()}
+      graph = graph._replace(
+        nodes={k: s._replace(features=nodes[k]) for k, s in graph.nodes.items()},
+        edges={k: s._replace(features=edges[k]) for k, s in graph.edges.items()},
+      )
       build_edge_fns = partial(
         _build_update_fns_for_edge_types,
         graph_template=graph_template,
@@ -346,7 +371,7 @@ class DeepTypedGraphNet(hk.Module):
       return typed_graph_net.InteractionNetwork(
         **edge_fns,
         update_node_fn=_build_update_fns_for_node_types(
-          build_mlp_with_maybe_layer_norm,
+          build_node_update,
           graph_template,
           "processor_nodes_",
           output_sizes=self._node_latent_size,
@@ -367,12 +392,12 @@ class DeepTypedGraphNet(hk.Module):
     # The output MLPs converts edge/node latent features into the output sizes.
     output_kwargs = {
       "embed_edge_fn": _build_update_fns_for_edge_types(
-        build_mlp, graph_template, "decoder_edges_", self._edge_output_size
+        build_output, graph_template, "decoder_edges_", self._edge_output_size
       )
       if self._edge_output_size
       else None,
       "embed_node_fn": _build_update_fns_for_node_types(
-        build_mlp, graph_template, "decoder_nodes_", self._node_output_size
+        build_output, graph_template, "decoder_nodes_", self._node_output_size
       )
       if self._node_output_size
       else None,
