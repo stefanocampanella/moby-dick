@@ -2838,3 +2838,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   (120 km) and 3 % (50 km) less time per step were measured with scipy's order; the new one has the same share of nodes missing from a
   cache of 20,000 nodes (17–18 %), and was not timed itself.
 - **To do:** the stores for the 0.25° trainings must be made again; models saved with the present ones run only on those.
+
+## 2026-12-30: Transformer Engine on Arm processors
+
+- **Correction** (maintainer's request, a PR of its own): CLAUDE.md said that the library's installation page lists x86-64 only, which suggested that
+  JUPITER could not use it. The build record of the Arm version of the base image (`nvcr.io/nvidia/jax:26.09-py3`) installs Transformer Engine
+  2.19 like the x86-64 one, and PyPI has Arm wheels of its core. Its kernels are still to be run on a GH200.
