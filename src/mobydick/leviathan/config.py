@@ -34,7 +34,7 @@ class LeviathanConfig(BaseModel):
   hidden_layers: NonNegativeInt
   per_variable_weights: dict[str, float] = Field(default_factory=dict)
   decoder: Literal["gnn", "interpolation"] = Field(
-    default="gnn",
+    default="interpolation",
     description="How the grid takes the result of the mesh and, in a hierarchy, a mesh that of the coarser one. gnn: a "
     "message passing step from the 3 vertices around each node, as in GraphCast and, between meshes, MultiScale "
     "MeshGraphNets (https://arxiv.org/abs/2210.00612). interpolation: the change of the mesh's latent state over its steps, interpolated with "

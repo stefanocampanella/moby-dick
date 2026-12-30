@@ -836,8 +836,9 @@ value per seed; seeds differ by at most 0.6 %, except with the MLP):
 | 120 / 300 km [4, 8, 4], 20 km coastline | interpolation | 0.0741 | 0.88 |
 
 - **The interpolating decoder is 6 % better** than the GNN one after these 1,000 steps, on every target, at the same cost, but
-  only 0.7 % after 5,000 at batch 32 ("Decoders in longer runs" below). `gnn` stays the default until it is compared at
-  0.25°, where its memory matters too (last table).
+  only 0.7 % after 5,000 at batch 32 ("Decoders in longer runs" below). The interpolation is the default since 30 Dec 2026 (maintainer's
+  decision: 3 % better in a hierarchy, a tie on one mesh, 19 GiB less at 0.25°); not compared at 0.25°, nor with the layer normalizations of that day.
+  `gnn` stays as the reference, GraphCast's decoder.
 - **Meshes finer than the data do worse at 1°:** the best is about 120 km, against points 111 km apart. Only 30 % of the
   area of the 50 km mesh gets grid points directly, 88 % at 120 km. It says nothing against 50 km at 0.25° (28 km).
 - **Reach pays only in longer trainings.** At 1,000 steps neither a 300 km level nor 16 steps instead of 8 help; at
@@ -920,9 +921,9 @@ only, too large to run.
   | interpolation | none | 44.0 GiB, 2.57 s | | 55.1 GiB, 12.5 s |
   | interpolation | offloading | 18.1 GiB, 4.74 s | | 27.1 GiB, 21.2 s |
 
-- **`production_run.toml` should fit on a GH200 of 96 GB, narrowly in its last phase:** about 76 GiB in a training with 4 steps (65 in
+- **`production_run.toml` should fit on a GH200 of 96 GB, narrowly in its last phase:** with the GNN decoder, its default until 30 Dec 2026, about 76 GiB in a training with 4 steps (65 in
   the phase of one step), against a limit of about 85. With 6 steps (since 29 Dec 2026, not measured) about 80, at the rate from 2 to 4
-  steps: measure it first, and offload the step inputs if it does not fit. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
+  steps; with the interpolating decoder about 57 with 4 steps (46 with one), and 4 more with the layer normalizations of 30 Dec 2026: measure it first, and offload the step inputs if it does not fit. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
   GiB; edge chunks alone, 62.3, are enough for one step only); the interpolating one needs neither.
 - The interpolating decoder saves 19 GiB without other settings and 8 with offloading.
 - **Sums in float32** (26 Dec 2026, #52; the gradient of the interpolation and the messages of the processor) take 5–10 % off

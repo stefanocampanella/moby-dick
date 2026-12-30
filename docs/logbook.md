@@ -2847,3 +2847,10 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Correction** (maintainer's request, a PR of its own): CLAUDE.md said that the library's installation page lists x86-64 only, which suggested that
   JUPITER could not use it. The build record of the Arm version of the base image (`nvcr.io/nvidia/jax:26.09-py3`) installs Transformer Engine
   2.19 like the x86-64 one, and PyPI has Arm wheels of its core. Its kernels are still to be run on a GH200.
+
+## 2026-12-30: the interpolating decoder by default
+
+- **Decision** (maintainer): `decoder = "interpolation"` in the model's settings and in both training configs. At 1° it is 3.1 % better than the
+  GNN decoder in the 120 / 300 km hierarchy and ties with it on one mesh (validation loss, one seed each), and saves 19 GiB at 0.25°. `gnn` stays
+  as the reference.
+- **To do:** the comparison again with the present layer normalizations and at 0.25°, among the experiments to repeat with JUBE (TODO.md).
