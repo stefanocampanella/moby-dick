@@ -2860,4 +2860,8 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Request** (maintainer): whether `hierarchy_20km_coast_20km` with several autoregressive steps still fits (one node of Leonardo, 8 minutes).
 - **Result:** with offloading and 8 bits 52.7, 66.7 and 71.2 GiB are planned for 1, 4 and 6 autoregressive steps, under the 80–85 usable on a GH200. Table in
   CLAUDE.md, "20 km meshes at 0.25°".
-- **Insight:** edge chunks save 12.5 GiB on one autoregressive step, but under 1 GiB on 4 and 6, where the memory was thought to need them.
+- **Insight:** with this limit, edge chunks save 12.5 GiB on one autoregressive step and under 1 GiB on 4 and 6. The maintainer asked why; plans without
+  XLA's own recomputation (one node, 9 minutes) show the chunks always save 9–10 GiB, and that XLA makes up for them near the limit, by recomputing.
+- **Steps of a hierarchy** (maintainer's question): `[4, 4, 8, 4, 4]` was chosen for a memory test, not by an experiment. MultiScale MeshGraphNets (arXiv
+  2210.00612, appendix A.2) gives no rule; of its processors, 21 coarse steps instead of 11 brought nothing with one fine step before and after, and
+  more than two fine steps seemed to help ("not investigated in further detail").

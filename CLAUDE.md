@@ -996,8 +996,11 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were
   | 4 | 66.7 GiB | 67.4 GiB | |
   | 6 | 71.2 GiB | 71.8 GiB | 71.1 GiB |
 
-  From 4 steps on the chunks save under 1 GiB, and they cost time where it was measured (14 % at 50 km x 16 with offloading): on a GH200, where all of these should
-  fit, try without them first. In most cases XLA recomputes operations of its own to come near its limit, so plans for another GPU may differ.
+  The chunks save 9–10 GiB at any number of steps, but these plans hide it: near its memory limit XLA recomputes operations to save memory. With a limit
+  too high for that (`--xla_gpu_memory_limit_slop_factor=400`), the plans are 59.3 GiB with chunks and 68.3 without for 1 step, 70.9 and 80.9 for 4.
+  XLA's recomputation saves 13.5 GiB in the case without chunks at 4 steps, and costs time (not measured). It seems to count the offloaded states in
+  host memory against the GPU's limit (it started at 92 GiB, device and host together, where the device needed 59), so it may act where there is room. On a
+  GH200: time both, with and without chunks.
 - **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading, and by the
   plans above 6 steps too. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
   with 0 workers (memfit of 29 Oct; the 858 GB of a node seem to include the GPUs' memory, about 370 GB in use). The windows
