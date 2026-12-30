@@ -1022,8 +1022,10 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   - `/mesh<l>`, finest first: `vertices` (Earth-centred metres), `faces`, `edges` (the processor's, directed, sender
     first), `mesh_size`, `size_<field>`, attributes `description` and `license`. **Order** (30 Dec 2026, `write_graphs`): the
     nodes of every mesh are renumbered with reverse Cuthill-McKee (`graphs.mesh.nearby_node_order`), so that the two ends
-    of an edge are a median 440 positions apart instead of 34,127 at 50 km (766 instead of 136,717 at 20 km), and the
-    edges sorted by receiver: faster steps ("Memory controls") and 15–25 % smaller stores. The icosahedral multi-mesh in a
+    of an edge are a median 485 positions apart instead of 34,127 at 50 km (1,080 instead of 136,717 at 20 km), and the
+    edges sorted by receiver: faster steps ("Memory controls") and 15–25 % smaller stores. Nodes with as many neighbours keep
+    their order: scipy's `reverse_cuthill_mckee` numbers the same mesh differently on processors with other vector
+    instructions. The steps were timed with scipy's order, which has the same share of nodes missing from a cache of 20,000. The icosahedral multi-mesh in a
     store therefore no longer has its coarser levels' nodes first. The graphs are the same, but their digest is not: a
     model saved with a store from before runs only on that store;
   - `/grid_to_mesh0`, `/mesh<l-1>_to_mesh<l>`: encoders (`senders`, `receivers`), radius query from the lower level's

@@ -187,3 +187,16 @@ def test_the_order_covers_separate_pieces():
     edges=(np.array([0, 2, 4, 1]), np.array([2, 4, 0, 3])),
   )
   np.testing.assert_array_equal(np.sort(mesh_graph.nearby_node_order(graph)), np.arange(7))
+
+
+def test_the_order_does_not_depend_on_the_machine():
+  """Nodes with as many neighbours are taken in the order they have. On a ring all of them tie: the walk starts at node 0
+  and goes round both ways, the smaller index first. With an unstable sort of the ties the start would depend on the
+  processor, and the same mesh made on two machines would give stores with different digests, so that a model trained
+  on one would be refused on the other."""
+  nodes = np.arange(100)
+  graph = mesh_graph.MeshGraph(
+    vertices=np.zeros((100, 3)), faces=np.zeros((0, 3), int), edges=(nodes, np.roll(nodes, -1))
+  )
+  both_ways = np.stack([nodes[1:50], nodes[:50:-1]], axis=1).reshape(-1)
+  np.testing.assert_array_equal(mesh_graph.nearby_node_order(graph)[::-1], [0, *both_ways, 50])

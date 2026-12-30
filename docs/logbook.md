@@ -2832,6 +2832,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Request** (maintainer): sort the edges and renumber the nodes when the graph stores are written, before the trainings at 0.25°.
 - **Change:** `write_graphs` renumbers the nodes of every mesh (reverse Cuthill-McKee) and sorts the edges by receiver before it builds the
   encoders and decoders; the `--msh` file has the same numbers as the store.
-- **Check:** rebuilt from the present meshes, `uniform_120km` and `uniform_50km` equal the reordered copies timed on one A100 (5 % and 3 % less time
-  per step); the encoders and decoders connect the same places on every level, up to the 20 / 80 / 320 km hierarchy. The order takes 1.2 s there.
+- **Insight** (code review): scipy's order depends on the processor (NumPy sorts equal values differently with other vector instructions), so two
+  machines would give the same mesh different digests. The order is now our own, with ties taken in the order of the mesh.
+- **Check:** the encoders and decoders connect the same places on every level, up to the 20 / 80 / 320 km hierarchy (1.3 s for its order). The 5 %
+  (120 km) and 3 % (50 km) less time per step were measured with scipy's order; the new one has the same share of nodes missing from a
+  cache of 20,000 nodes (17–18 %), and was not timed itself.
 - **To do:** the stores for the 0.25° trainings must be made again; models saved with the present ones run only on those.
