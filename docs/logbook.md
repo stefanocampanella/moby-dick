@@ -2795,3 +2795,5 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Slow steps:** normalizing the summed messages made a step three times slower, from the layout XLA chose for the backward scatters; without
   the batch dimension of size 1 it costs 2 % (before) and 13 % (before and after).
 - **No change in the model:** a second seed comes first.
+- **Second seeds** (same day, about 470 h): they confirm both gains and their order: before and after the MLP −1.3 and −1.4 % on the 10-day
+  loss, only before −1.0 and −0.9 %.
