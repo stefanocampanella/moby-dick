@@ -23,6 +23,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.extend.core import subjaxprs
 
 from mobydick.gnn import deep_typed_graph_net, typed_graph
 from mobydick.training.config import PolicyConfig
@@ -287,6 +288,33 @@ def test_a_step_equals_the_one_written_out_here(edge_chunk_size):
 
   results = [(f(params), jax.grad(loss)(params, f)) for f in (network, written_out)]
   jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-3, atol=2e-4), *results)
+
+
+def test_the_edges_are_normalized_in_chunks():
+  """With edge chunks no array of the edge update has a row for every edge but its input and its output: normalizing all
+  edges first kept a copy of their states, several GiB on fine meshes, which the chunks are there to save."""
+  options = {
+    "embed_nodes": False,
+    "embed_edges": False,
+    "node_latent_size": {"n": 3},
+    "edge_latent_size": {"e": 2},
+    "num_message_passing_steps": 1,
+    "node_output_size": None,
+  }
+  graph = _graph()
+  _, params = _run(graph, **options)
+
+  def square_roots(edge_chunk_size: int) -> set[int]:  # The rows of the normalizations.
+    network = hk.transform(lambda g: _network(edge_chunk_size=edge_chunk_size, **options)(g))
+
+    def rows(jaxpr):
+      here = {e.outvars[0].aval.shape[0] for e in jaxpr.eqns if e.primitive.name in ("rsqrt", "sqrt")}
+      return here.union(*(rows(inner) for inner in subjaxprs(jaxpr)))
+
+    return rows(jax.make_jaxpr(lambda p: network.apply(p, None, graph).nodes["n"].features)(params).jaxpr)
+
+  assert square_roots(0) == {len(SENDERS), NUM_NODES}
+  assert square_roots(2) == {2, NUM_NODES}
 
 
 def test_the_output_does_not_depend_on_the_size_of_the_state():
