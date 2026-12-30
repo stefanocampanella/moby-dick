@@ -19,6 +19,7 @@ import re
 
 import haiku as hk
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 import xarray as xr
@@ -162,19 +163,23 @@ def test_the_steps_match_the_meshes_of_the_graph_store(tiny_model, steps):
 @pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
 def test_the_coarser_mesh_extends_the_reach(tiny_model, decoder):
   """With one step before and after, a change at one grid point reaches farther when the coarser mesh runs steps of its
-  own: information goes down to it and comes back up."""
+  own: information goes down to it and comes back up. The reach is where the derivative along the change is not zero: the
+  difference of two predictions would lose the smallest changes in the rounding."""
   graphs = _hierarchy(tiny_model)
   inputs, targets, forcings = tiny_model.batch
-  changed = inputs.copy(deep=True)
-  changed["zos"].values[..., 2, 3] += 10.0
+  zos = jnp.asarray(inputs["zos"].values)
+  change = jnp.zeros_like(zos).at[..., 2, 3].set(1.0)
 
   def reached(steps):
     model = _transformed(tiny_model, graphs, steps, decoder)
     params = model.init(jax.random.key(0), inputs, targets, forcings)
-    difference = _zos(model.apply(params, None, changed, targets, forcings)) - _zos(
-      model.apply(params, None, inputs, targets, forcings)
-    )
-    return np.abs(difference).max(axis=tuple(range(difference.ndim - 2))) > 1e-6
+
+    def predict(zos):
+      data = xarray_jax.Dataset({"zos": xarray_jax.DataArray(zos, dims=inputs.zos.dims, coords=inputs.zos.coords)})
+      return xarray_jax.unwrap_data(model.apply(params, None, data, targets, forcings)["zos"])
+
+    _, derivative = jax.jvp(predict, (zos,), (change,))
+    return (np.asarray(derivative) != 0).any(axis=tuple(range(derivative.ndim - 2)))
 
   without, through_coarse = reached((1, 0, 1)), reached((1, 2, 1))
   assert (through_coarse >= without).all()
