@@ -48,7 +48,7 @@ starting with the date it was finished, followed by what was done and, when know
 * Optimizer settings for a long run (`docs/optimizer.md`): learning rate, weight decay (0.2 to 0.6), clipping and warmup from runs of 20,000
   steps at 1°, then `production_run.toml`. **HIGH PRIORITY**
 * Normalizing before the MLPs, or before and after (`docs/optimizer.md`): 1.0 and 1.3 % better over 10 days at 1°, confirmed by a second
-  seed: choose the layout before the trainings at 0.25°, as it changes the parameters.
+  seed: choose the layout before the trainings at 0.25°, as it changes the parameters. (Medium priority)
 * Launchers that queue a run again when it stops at the time limit (status 75). (Medium priority)
 * On JUPITER at 0.25°: host memory and time of the 10-day rollouts of the validation (windows of 11 days) and of
   `autoregressive_steps` above 1. **HIGH PRIORITY**
