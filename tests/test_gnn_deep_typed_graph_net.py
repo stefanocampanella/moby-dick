@@ -313,6 +313,9 @@ def test_the_edges_are_normalized_in_chunks():
 
     return rows(jax.make_jaxpr(lambda p: network.apply(p, None, graph).nodes["n"].features)(params).jaxpr)
 
+  # Initialized with chunks, the network has the same parameters as without.
+  _, chunked_params = _run(graph, edge_chunk_size=2, **options)
+  jax.tree.map(np.testing.assert_array_equal, chunked_params, params)
   assert square_roots(0) == {len(SENDERS), NUM_NODES}
   assert square_roots(2) == {2, NUM_NODES}
 

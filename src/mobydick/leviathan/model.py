@@ -577,7 +577,7 @@ class Leviathan(hk.Module, base.Predictor):
       latent_grid_nodes = correct(
         latent_grid_nodes, before, after, self._graphs.decoders[0], name="mesh2grid_prolongation"
       )
-      latent_grid_nodes = deep_typed_graph_net.input_layer_norm("grid_node_output", latent_grid_nodes)
+      latent_grid_nodes = deep_typed_graph_net.input_layer_norm("grid_node_output")(latent_grid_nodes)
       sizes = [settings.latent_size] * settings.hidden_layers + [num_outputs]
       return hk.nets.MLP(sizes, activation=jax.nn.swish, name="grid_node_output")(latent_grid_nodes)
 

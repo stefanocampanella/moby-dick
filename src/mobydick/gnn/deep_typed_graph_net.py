@@ -38,7 +38,7 @@ Generalization to TypedGraphs of the deep Graph Neural Network from:
 }
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from typing import NamedTuple
 
@@ -55,11 +55,11 @@ from mobydick.gnn import edge_sums, typed_graph, typed_graph_net
 STEP_INPUT = "message_passing_input"
 
 
-def input_layer_norm(name: str, features: jax.Array) -> jax.Array:
+def input_layer_norm(name: str) -> Callable[[jax.Array], jax.Array]:
   """The layer normalization of an input of an MLP, `name` that of the MLP or of the input. Without the batch dimension: with
   one of size 1, XLA can choose memory layouts that make the backward pass of the sums of messages several times slower."""
   layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{name}_input_layer_norm")
-  return layer_norm(features.reshape(-1, features.shape[-1])).reshape(features.shape)
+  return lambda features: layer_norm(features.reshape(-1, features.shape[-1])).reshape(features.shape)
 
 
 class DeepTypedGraphNet(hk.Module):
@@ -275,8 +275,10 @@ class DeepTypedGraphNet(hk.Module):
       network = build_mlp_with_maybe_layer_norm(name, output_size, build_mlp)
       if not self._use_layer_norm:
         return network
-      # The edges are normalized here and not with the nodes, so that it is done in chunks where their update is.
-      return lambda edges, senders, receivers: network(input_layer_norm(name, edges), senders, receivers)
+      # The edges are normalized here and not with the nodes, so that it is done in chunks where their update is. One module
+      # for all chunks: Haiku would give one made at each call its own parameters.
+      layer_norm = input_layer_norm(name)
+      return lambda edges, senders, receivers: network(layer_norm(edges), senders, receivers)
 
     def build_node_update(name, output_size):
       network = build_mlp_with_maybe_layer_norm(name, output_size)
@@ -285,13 +287,13 @@ class DeepTypedGraphNet(hk.Module):
 
       def update(nodes, *messages):  # The nodes are normalized already, for the edges.
         summed = tree.tree_flatten(messages)[0]
-        return network(nodes, *[input_layer_norm(f"{name}_messages_{n}", x) for n, x in enumerate(summed)])
+        return network(nodes, *[input_layer_norm(f"{name}_messages_{n}")(x) for n, x in enumerate(summed)])
 
       return update
 
     def build_output(name, output_size):
       network = build_mlp(name, output_size)
-      return (lambda x: network(input_layer_norm(name, x))) if self._use_layer_norm else network
+      return (lambda x: network(input_layer_norm(name)(x))) if self._use_layer_norm else network
 
     # The embedder graph network independently embeds edge and node features.
     if self._embed_edges:
@@ -362,7 +364,7 @@ class DeepTypedGraphNet(hk.Module):
       if self._use_layer_norm:  # The residual connections add to the features before this.
         graph = graph._replace(
           nodes={
-            k: s._replace(features=input_layer_norm(f"processor_nodes_{k}", s.features)) for k, s in graph.nodes.items()
+            k: s._replace(features=input_layer_norm(f"processor_nodes_{k}")(s.features)) for k, s in graph.nodes.items()
           }
         )
       build_edge_fns = partial(
