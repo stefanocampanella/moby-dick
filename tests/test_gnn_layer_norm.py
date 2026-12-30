@@ -116,9 +116,10 @@ def test_without_a_gpu_xla_takes_over_with_one_warning(caplog):
   assert "needs an NVIDIA GPU, not a cpu" in record.message
 
 
-@pytest.mark.parametrize("error", [ImportError, OSError])
+@pytest.mark.parametrize("error", [ImportError, OSError, AssertionError])
 def test_a_library_that_does_not_load_is_replaced_by_xla(monkeypatch, caplog, error):
-  """On a GPU, a missing library, or one whose native part does not load there, must not stop a training."""
+  """On a GPU, a missing library, one whose native part does not load there or one whose own
+  checks fail (they are assertions) must not stop a training."""
 
   class Broken:
     def find_spec(self, name, path=None, target=None):
@@ -130,6 +131,32 @@ def test_a_library_that_does_not_load_is_replaced_by_xla(monkeypatch, caplog, er
   with caplog.at_level(logging.WARNING, layer_norm_module.__name__):
     assert available_kernel("transformer_engine") == "xla"
   assert "libtransformer_engine.so" in caplog.text
+
+
+def test_a_library_without_kernels_for_the_gpu_is_replaced_by_xla(monkeypatch, transformer_engine, caplog):
+  """A library made for other GPUs loads, and fails when it is called: the choice calls it once before relying on it."""
+
+  def fail(*arguments, **settings):
+    raise RuntimeError("no kernel image is available for execution on the device")
+
+  monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
+  monkeypatch.setattr(sys.modules["transformer_engine.jax.layernorm"], "layernorm", fail)
+  with caplog.at_level(logging.WARNING, layer_norm_module.__name__):
+    assert available_kernel("transformer_engine") == "xla"
+  assert "no kernel image" in caplog.text
+
+
+def test_the_choice_works_while_a_function_is_traced(monkeypatch, transformer_engine):
+  """The model is built inside jitted and mapped functions: the trial call must run there, not become part of them."""
+  monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
+  chosen = []
+
+  def build(x):
+    chosen.append(available_kernel("transformer_engine"))
+    return x
+
+  assert not jax.make_jaxpr(build)(1.0).jaxpr.eqns
+  assert chosen == ["transformer_engine"]
 
 
 def test_with_a_gpu_and_the_library_the_kernel_is_used(monkeypatch, transformer_engine, caplog):

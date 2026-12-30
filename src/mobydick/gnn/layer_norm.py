@@ -37,25 +37,28 @@ Kernel = Literal["xla", "transformer_engine"]
 EPSILON = 1e-5
 
 
+def _transformer_engine_layer_norm(features: jax.Array, scale: jax.Array, offset: jax.Array) -> jax.Array:
+  from transformer_engine.jax.layernorm import layernorm
+
+  return layernorm(features, scale, offset, norm_type="layernorm", zero_centered_gamma=False, epsilon=EPSILON)
+
+
 @functools.cache  # One warning, however many times the model is built.
 def available_kernel(kernel: Kernel) -> Kernel:
-  """`kernel`, or `xla` with a warning where Transformer Engine cannot run: no GPU, or the library missing or not made for
-  this GPU."""
+  """`kernel`, or `xla` with a warning where Transformer Engine does not run: no GPU, or the library missing, broken or
+  without kernels for this GPU, which only a call tells."""
   if kernel == "xla":
     return kernel
   if jax.default_backend() != "gpu":
     reason = f"it needs an NVIDIA GPU, not a {jax.default_backend()}"
   else:
     try:
-      import transformer_engine.jax.layernorm  # noqa: F401  # ty: ignore[unresolved-import]
-
+      with jax.ensure_compile_time_eval():  # A real call, also while the training step is traced.
+        ones = jnp.ones((2, 16), jnp.bfloat16)
+        jax.block_until_ready(_transformer_engine_layer_norm(ones, ones[0], ones[0]))
       return kernel
-    except (
-      ImportError,
-      OSError,
-      RuntimeError,
-    ) as error:  # It loads native libraries, which may be made for another GPU.
-      reason = f"it cannot be loaded ({error!r})"
+    except Exception as error:  # noqa: BLE001 (its checks are assertions, and its libraries fail in their own ways)
+      reason = f"it does not run here ({error!r})"
   logger.warning(f"Layer normalizations by XLA instead of Transformer Engine: {reason}")
   return "xla"
 
@@ -68,14 +71,12 @@ class TransformerEngineLayerNorm(hk.Module):
     self._create_offset = create_offset
 
   def __call__(self, features: jax.Array) -> jax.Array:
-    from transformer_engine.jax.layernorm import layernorm  # ty: ignore[unresolved-import]
-
     shape, dtype = features.shape[-1:], features.dtype
     scale = hk.get_parameter("scale", shape, dtype, init=jnp.ones)
-    offset = (
-      hk.get_parameter("offset", shape, dtype, init=jnp.zeros) if self._create_offset else jnp.zeros(shape, dtype)
-    )
-    return layernorm(features, scale, offset, norm_type="layernorm", zero_centered_gamma=False, epsilon=EPSILON)
+    offset = jnp.zeros(shape, dtype)
+    if self._create_offset:
+      offset = hk.get_parameter("offset", shape, dtype, init=jnp.zeros)
+    return _transformer_engine_layer_norm(features, scale, offset)
 
 
 def layer_norm(name: str, kernel: Kernel, create_offset: bool = True) -> Callable[[jax.Array], jax.Array]:
