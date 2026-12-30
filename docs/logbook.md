@@ -2817,3 +2817,10 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Cost** (one A100): 18 % more time per step at 50 km × 16 and 0.25° (1.99 → 2.35 s, 45.5 → 49.5 GiB), still less than the 2.58 s of before the
   tables.
 - **Tables for the interpolation** (question of the maintainer): four times faster backward pass, half a percent of a step: not used.
+
+## 2026-12-30: layer normalizations by Transformer Engine, optional
+
+- **Request** (maintainer): measure Transformer Engine's layer normalization at 0.25°, and make it optional where library and GPU support it.
+- **Result** (one A100): 8 % faster steps and 5 GiB less at 50 km × 16, 4–5 % faster with offloading or edge chunks. Table in CLAUDE.md, "Memory controls".
+- **Change:** `policy.layer_norm_kernel`, `"xla"` (default) or `"transformer_engine"`, which falls back to XLA with a warning. Explicit and not
+  automatic: the kernels round differently, and Transformer Engine has no forward mode nor second derivatives.

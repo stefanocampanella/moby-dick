@@ -34,6 +34,7 @@ from mobydick.geometry.gis import (
   get_components_transform,
 )
 from mobydick.gnn import typed_graph_net
+from mobydick.gnn.layer_norm import Kernel, layer_norm
 
 NumpyInterface = Any
 TransformInterface = Any
@@ -452,6 +453,7 @@ class Embedder(hk.Module):
   remat: bool = False
   prevent_cse: bool = False
   chunk_size: int = 0
+  layer_norm_kernel: Kernel = "xla"
   name: str | None = None
 
   def __post_init__(self):
@@ -464,8 +466,7 @@ class Embedder(hk.Module):
       activate_final=False,
       name=f"{self.name}_mlp",
     )
-    layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{self.name}_layer_norm")
-    network = hk.Sequential([network, layer_norm])
+    network = hk.Sequential([network, layer_norm(f"{self.name}_layer_norm", self.layer_norm_kernel)])
 
     def embed(features):
       return typed_graph_net.map_in_chunks(network, self.chunk_size, features)

@@ -138,6 +138,9 @@ prevent_cse = true
 scan = true
 # Embed and update edge sets with more edges in chunks of this many edges (0: off).
 edge_chunk_size = 0
+# What computes the layer normalizations: "xla", or "transformer_engine", faster and with less memory where the library and
+# an NVIDIA GPU are there (elsewhere xla, with a warning).
+layer_norm_kernel = "xla"
 # Run the model in bfloat16 (false: float32, twice the memory).
 bfloat16 = true
 

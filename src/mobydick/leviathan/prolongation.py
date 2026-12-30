@@ -26,6 +26,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from mobydick.gnn.layer_norm import Kernel, layer_norm
 from mobydick.graphs.model_graphs import Bipartite
 
 
@@ -48,13 +49,15 @@ def interpolate(decoder: Bipartite, values: jax.Array, num_receivers: int) -> ja
   return result.at[receivers].set(jnp.asarray(interpolated, values.dtype), unique_indices=True, indices_are_sorted=True)
 
 
-def correct(fine: jax.Array, before: jax.Array, after: jax.Array, decoder: Bipartite, name: str) -> jax.Array:
+def correct(
+  fine: jax.Array, before: jax.Array, after: jax.Array, decoder: Bipartite, name: str, kernel: Kernel = "xla"
+) -> jax.Array:
   """The latent state of the finer level's nodes [num_fine, batch, latent] plus the interpolated change of the coarser
   level's, from `before` to `after` its part of the cycle. A linear map (Haiku module `name`) takes the change from the
   latent space of one level to that of the other, and a layer normalization bounds it, as for every other update of a
   latent state: the change adds up over the steps, and without a bound it can grow until the activations of the next layer
   saturate and the training stops. Neither has a bias: no change, no correction. Nodes without decoder edges keep their
-  state."""
+  state. `kernel` computes the normalization (`mobydick.gnn.layer_norm`)."""
   change = hk.Linear(fine.shape[-1], with_bias=False, name=name)(after - before)
-  change = hk.LayerNorm(axis=-1, create_scale=True, create_offset=False, name=f"{name}_layer_norm")(change)
+  change = layer_norm(f"{name}_layer_norm", kernel, create_offset=False)(change)
   return fine + interpolate(decoder, change, fine.shape[0])

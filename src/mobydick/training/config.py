@@ -71,6 +71,12 @@ class PolicyConfig(BaseModel):
     description="If positive, embed and update edge sets with more edges in chunks of this many edges, one after the other, "
     "so that only one chunk of gathered features and MLP intermediates is alive at a time. 0: off.",
   )
+  layer_norm_kernel: Literal["xla", "transformer_engine"] = Field(
+    default="xla",
+    description="What computes the layer normalizations. transformer_engine: the kernels of NVIDIA's Transformer Engine, "
+    "faster and with less memory, where the library and an NVIDIA GPU are there (elsewhere xla, with a warning). The "
+    "parameters are the same, the values differ by rounding; forward mode and second derivatives need xla.",
+  )
   bfloat16: bool = Field(
     default=True,
     description="Run the model in bfloat16. False: in float32, with twice the memory, e.g. for inputs whose daily "

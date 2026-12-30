@@ -27,6 +27,7 @@ from jax import checkpoint_policies as cp
 
 from mobydick.data.source import InputsTargetsForcings
 from mobydick.gnn.deep_typed_graph_net import STEP_INPUT
+from mobydick.gnn.layer_norm import available_kernel
 from mobydick.graphs.graph_store import read_graph_store
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.models import MODELS
@@ -93,6 +94,7 @@ def get_predictor(
     _policy=get_policy(configs.policy),
     _prevent_cse=configs.policy.prevent_cse,
     _edge_chunk_size=configs.policy.edge_chunk_size,
+    _layer_norm_kernel=available_kernel(configs.policy.layer_norm_kernel),
   )
 
   # Modify inputs/outputs of the model to handle conversion to from/to float32 to/from BFloat16.
