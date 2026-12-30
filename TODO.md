@@ -48,8 +48,8 @@ starting with the date it was finished, followed by what was done and, when know
 * Optimizer settings for a long run (`docs/optimizer.md`): learning rate, weight decay (0.2 to 0.6), clipping and warmup from runs of 20,000
   steps at 1°, then `production_run.toml`. **HIGH PRIORITY**
 * Launchers that queue a run again when it stops at the time limit (status 75). (Medium priority)
-* On JUPITER: whether the image has Transformer Engine for its Arm processors, then time and memory with `layer_norm_kernel =
-  "transformer_engine"` (8 % faster and 5 GiB less at 50 km × 16 on an A100). (Medium priority)
+* On JUPITER: time and memory with `layer_norm_kernel = "transformer_engine"` (8 % faster and 5 GiB less at 50 km × 16 on an A100). The base
+  image has the library for Arm processors; the log warns if its kernels do not run. (Medium priority)
 * On JUPITER at 0.25°: host memory and time of the 10-day rollouts of the validation (windows of 11 days) and of
   `autoregressive_steps` above 1. **HIGH PRIORITY**
 * Rollouts in `moby-dick evaluate`: errors by lead time in the units of the fields, beside persistence. (Medium priority)

@@ -785,8 +785,9 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   kernels for the GPU), XLA takes over with a warning. Same parameters, so models and checkpoints move between the two; values differ by rounding. No forward mode nor second
   derivatives (`jax.jvp`, `jax.hessian`). One A100, XLA → Transformer Engine, seconds per step and GiB: 0.25°, 50 km × 16, 2.35 → 2.16 and
   49.5 → 44.4; offloaded 4.46 → 4.28 and 25.3 → 22.8; offloaded with edge chunks 5.08 → 4.84 and 21.0 → 21.0; 20 / 80 / 320 km, offloaded with edge
-  chunks 14.9 → 14.2 and 53.0 → 52.0; 1°, 120 km × 8, 0.447 → 0.415 and 12.0 → 10.4. Not tried on GH200: the library's installation page lists
-  x86_64 only.
+  chunks 14.9 → 14.2 and 53.0 → 52.0; 1°, 120 km × 8, 0.447 → 0.415 and 12.0 → 10.4. Not tried on GH200. The library exists for
+  Arm processors: the Arm build of the base image (`jax:26.09-py3`) installs version 2.19, as the x86-64 one does, and PyPI has Arm wheels of its core
+  (`transformer-engine-cu12`, `-cu13`), with the JAX extension as source only.
 
 **Measurements of the memory controls** (25 Dec 2026, Leonardo, 1° data, one A100 of 64 GB per process, GNN decoder;
 planned device memory in GiB and seconds per step; `mesh x steps`). At 1° the grid has 45,328 sea points, so the decoder
