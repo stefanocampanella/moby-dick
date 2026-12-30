@@ -2785,3 +2785,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   over decay on everything, once its strength is chosen again (0.6 instead of 0.3).
 - **Decisions** (maintainer): equal depth weights, one choice less to justify; decay on the weights only, as GraphCast. The values in
   `production_run.toml` wait for runs of 20,000 steps.
+
+## 2026-12-30: learning rate at the new decay, layouts of the layer normalization
+
+- **Request** (maintainer): check the learning rate again with decay on the weights only; try normalizing before the MLPs.
+- **Experiment** (Leonardo, 1°, 5,000 steps; 4 runs, about 1,200 h of the GPU budget): tables in `docs/optimizer.md`.
+- **Result:** 2e-3 stays the best learning rate (10-day loss +1.5 % with 1e-3, +5.0 % with 4e-3). Normalizing before the MLP lowers the
+  10-day loss by 1.0 %, before and after it by 1.3 %, without smoothing. One seed each.
+- **Slow steps:** normalizing the summed messages made a step three times slower, from the layout XLA chose for the backward scatters; without
+  the batch dimension of size 1 it costs 2 % (before) and 13 % (before and after).
+- **No change in the model:** a second seed comes first.

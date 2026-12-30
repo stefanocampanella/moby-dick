@@ -1,7 +1,7 @@
 # The optimizer's settings and the depth weights
 
 What the settings of `[optimizer]` and the weights of the depth levels in the loss are based on. Everything below was measured at 1°
-(27–29 Dec 2026), in runs of 5,000 steps. The values in `production_run.toml` are still those from before (GraphCast's): the best ones may
+(27–30 Dec 2026), in runs of 5,000 steps. The values in `production_run.toml` are still those from before (GraphCast's): the best ones may
 change with the length of the run, and longer runs are planned.
 
 ## What is fixed in the code
@@ -65,6 +65,29 @@ Linear and equal weights are within 0.2 % of each other, so the simpler ones sta
 
 With decay on the weights only, the best decay is higher (0.6 to 1.0), and the model better than with decay on everything at its best.
 Against the reference its 10-day loss is 5.6 % (0.6) and 6.1 % (1.0) lower.
+
+**Learning rate at that decay** (0.6 on the weights only: **C**, one seed, against C):
+
+| Peak learning rate | Validation loss | 10 days | After the filter | First day |
+|---|---|---|---|---|
+| 1e-3 | +2.2 % | +1.5 % | +1.5 % | +2.2 % |
+| **2e-3 (C)** | 0.04563 | | | |
+| 4e-3 | +9.1 % | +5.0 % | +4.9 % | +9.9 % |
+
+2e-3 stays the best of the three. 4e-3 costs far more than with a decay of 0.1.
+
+## Where the layers are normalized
+
+Every block of the model adds the normalized output of its MLP to its input, `x + LN(MLP(x))`, as GraphCast. Two other layouts were tried
+in a prototype, not in the code, with the settings of C (one seed, against C):
+
+| Layout | Validation loss | 10 days | After the filter | First day | Time of a step |
+|---|---|---|---|---|---|
+| Before the MLP, `x + MLP(LN(x))` | −1.2 % | −1.0 % | −0.8 % | −1.4 % | +2 % |
+| Before and after, `x + LN(MLP(LN(x)))` | −2.0 % | −1.3 % | −1.2 % | −2.1 % | +13 % |
+
+Neither gain is smoothing. With one seed each, the order of the two is not certain. An implementation must normalize the summed messages
+without their batch dimension of size 1: with it, XLA chooses a layout that makes a step three times slower.
 
 ## Longer runs
 
