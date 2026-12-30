@@ -79,14 +79,15 @@ Against the reference its 10-day loss is 5.6 % (0.6) and 6.1 % (1.0) lower.
 ## Where the layers are normalized
 
 Every block of the model adds the normalized output of its MLP to its input, `x + LN(MLP(x))`, as GraphCast. Two other layouts were tried
-in a prototype, not in the code, with the settings of C (one seed, against C):
+in a prototype, not in the code, with the settings of C (two seeds each, against the one of C):
 
 | Layout | Validation loss | 10 days | After the filter | First day | Time of a step |
 |---|---|---|---|---|---|
-| Before the MLP, `x + MLP(LN(x))` | −1.2 % | −1.0 % | −0.8 % | −1.4 % | +2 % |
-| Before and after, `x + LN(MLP(LN(x)))` | −2.0 % | −1.3 % | −1.2 % | −2.1 % | +13 % |
+| Before the MLP, `x + MLP(LN(x))` | −1.2, −1.4 % | −1.0, −0.9 % | −0.8, −0.8 % | −1.4, −1.5 % | +2 % |
+| Before and after, `x + LN(MLP(LN(x)))` | −2.0, −1.9 % | −1.3, −1.4 % | −1.2, −1.3 % | −2.1, −2.0 % | +13 % |
 
-Neither gain is smoothing. With one seed each, the order of the two is not certain. An implementation must normalize the summed messages
+Neither gain is smoothing. The seeds of a layout differ by at most 0.2 % on either loss, and both runs that normalize before and after are
+better than both that normalize only before (by 0.35–0.5 % over 10 days, 95 % intervals above zero). An implementation must normalize the summed messages
 without their batch dimension of size 1: with it, XLA chooses a layout that makes a step three times slower.
 
 ## Longer runs
