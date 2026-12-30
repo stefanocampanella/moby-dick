@@ -50,16 +50,17 @@ import jraph
 from jax.ad_checkpoint import checkpoint_name
 
 from mobydick.gnn import edge_sums, typed_graph, typed_graph_net
+from mobydick.gnn.layer_norm import Kernel, layer_norm
 
 # The name, for the remat policies, of the latent features that enter a message passing step.
 STEP_INPUT = "message_passing_input"
 
 
-def input_layer_norm(name: str) -> Callable[[jax.Array], jax.Array]:
+def input_layer_norm(name: str, kernel: Kernel) -> Callable[[jax.Array], jax.Array]:
   """The layer normalization of an input of an MLP, `name` that of the MLP or of the input. Without the batch dimension: with
   one of size 1, XLA can choose memory layouts that make the backward pass of the sums of messages several times slower."""
-  layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{name}_input_layer_norm")
-  return lambda features: layer_norm(features.reshape(-1, features.shape[-1])).reshape(features.shape)
+  normalize = layer_norm(f"{name}_input_layer_norm", kernel)
+  return lambda features: normalize(features.reshape(-1, features.shape[-1])).reshape(features.shape)
 
 
 class DeepTypedGraphNet(hk.Module):
@@ -117,6 +118,7 @@ class DeepTypedGraphNet(hk.Module):
     scan: bool = False,
     compress_step_inputs: bool = False,
     edge_chunk_size: int = 0,
+    layer_norm_kernel: Kernel = "xla",
     name: str = "DeepTypedGraphNet",
   ):
     """Inits the model.
@@ -163,6 +165,7 @@ class DeepTypedGraphNet(hk.Module):
         First derivatives only, in reverse mode: forward mode fails, and second derivatives are wrong without an error.
       edge_chunk_size: If positive, update edge sets with more edges in chunks of this many edges (see
         `typed_graph_net.GraphNetwork`).
+      layer_norm_kernel: What computes the layer normalizations (see `mobydick.gnn.layer_norm`).
       name: Name of the model.
     """
 
@@ -192,6 +195,7 @@ class DeepTypedGraphNet(hk.Module):
     self._scan = scan
     self._compress_step_inputs = remat and compress_step_inputs
     self._edge_chunk_size = edge_chunk_size
+    self._layer_norm_kernel: Kernel = layer_norm_kernel
 
     if aggregate_normalization:
       # using aggregate_normalization only makes sense with segment_sum.
@@ -268,8 +272,7 @@ class DeepTypedGraphNet(hk.Module):
     def build_mlp_with_maybe_layer_norm(name, output_size, build_mlp=build_mlp):
       network = build_mlp(name, output_size)
       if self._use_layer_norm:
-        layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=name + "_layer_norm")
-        network = hk.Sequential([network, layer_norm])
+        network = hk.Sequential([network, layer_norm(name + "_layer_norm", self._layer_norm_kernel)])
       return network
 
     def build_edge_update(name, output_size, build_mlp=build_mlp):
@@ -278,8 +281,8 @@ class DeepTypedGraphNet(hk.Module):
         return network
       # The edges are normalized here and not with the nodes, so that it is done in chunks where their update is. One module
       # for all chunks: Haiku would give one made at each call its own parameters.
-      layer_norm = input_layer_norm(name)
-      return lambda edges, senders, receivers: network(layer_norm(edges), senders, receivers)
+      normalize = input_layer_norm(name, self._layer_norm_kernel)
+      return lambda edges, senders, receivers: network(normalize(edges), senders, receivers)
 
     def build_node_update(name, output_size):
       network = build_mlp_with_maybe_layer_norm(name, output_size)
@@ -288,7 +291,8 @@ class DeepTypedGraphNet(hk.Module):
 
       def update(nodes, *messages):  # The nodes are normalized already, for the edges.
         summed = tree.tree_flatten(messages)[0]
-        return network(nodes, *[input_layer_norm(f"{name}_messages_{n}")(x) for n, x in enumerate(summed)])
+        summed = [input_layer_norm(f"{name}_messages_{n}", self._layer_norm_kernel)(x) for n, x in enumerate(summed)]
+        return network(nodes, *summed)
 
       return update
 
@@ -361,7 +365,8 @@ class DeepTypedGraphNet(hk.Module):
       if self._use_layer_norm:  # The residual connections add to the features before this.
         graph = graph._replace(
           nodes={
-            k: s._replace(features=input_layer_norm(f"processor_nodes_{k}")(s.features)) for k, s in graph.nodes.items()
+            k: s._replace(features=input_layer_norm(f"processor_nodes_{k}", self._layer_norm_kernel)(s.features))
+            for k, s in graph.nodes.items()
           }
         )
       build_edge_fns = partial(

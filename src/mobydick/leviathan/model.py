@@ -44,6 +44,7 @@ from mobydick.geometry.gis import (
   cartesian_to_lat_lon,
 )
 from mobydick.gnn import deep_typed_graph_net, edge_sums, typed_graph
+from mobydick.gnn.layer_norm import Kernel
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.leviathan import features as model_utils
 from mobydick.leviathan.config import LeviathanConfig
@@ -99,6 +100,7 @@ class Leviathan(hk.Module, base.Predictor):
   _scan: bool = False
   _compress_step_inputs: bool = False
   _edge_chunk_size: int = 0
+  _layer_norm_kernel: Kernel = "xla"
   _name: str | None = None
 
   def __post_init__(self):
@@ -126,6 +128,7 @@ class Leviathan(hk.Module, base.Predictor):
       "output_dim": self._settings.latent_size,
       "remat": self._remat,
       "prevent_cse": self._prevent_cse,
+      "layer_norm_kernel": self._layer_norm_kernel,
     }
 
     # Encoder, which moves data from the grid to the mesh with a single message
@@ -150,6 +153,7 @@ class Leviathan(hk.Module, base.Predictor):
       "scan": False,
       "compress_step_inputs": self._compress_step_inputs,
       "edge_chunk_size": self._edge_chunk_size,
+      "layer_norm_kernel": self._layer_norm_kernel,
       "name": "grid2mesh_gnn",
     }
 
@@ -171,6 +175,7 @@ class Leviathan(hk.Module, base.Predictor):
       "scan": self._scan,
       "compress_step_inputs": self._compress_step_inputs,
       "edge_chunk_size": self._edge_chunk_size,
+      "layer_norm_kernel": self._layer_norm_kernel,
     }
 
     # Decoder, which moves data from the mesh back into the grid with a single
@@ -196,6 +201,7 @@ class Leviathan(hk.Module, base.Predictor):
       "scan": False,
       "compress_step_inputs": self._compress_step_inputs,
       "edge_chunk_size": self._edge_chunk_size,
+      "layer_norm_kernel": self._layer_norm_kernel,
       "name": "mesh2grid_gnn",
     }
 
@@ -461,7 +467,9 @@ class Leviathan(hk.Module, base.Predictor):
 
         def prolongation(fine, before, after):
           name = f"mesh{level + 1}_to_mesh{level}_prolongation"
-          return correct(fine, before, after, self._graphs.decoders[level + 1], name=name)
+          return correct(
+            fine, before, after, self._graphs.decoders[level + 1], name=name, kernel=self._layer_norm_kernel
+          )
 
         if self._remat:
           prolongation = hk.remat(prolongation, prevent_cse=self._prevent_cse)
@@ -575,9 +583,15 @@ class Leviathan(hk.Module, base.Predictor):
 
     def decode(before, after, latent_grid_nodes):
       latent_grid_nodes = correct(
-        latent_grid_nodes, before, after, self._graphs.decoders[0], name="mesh2grid_prolongation"
+        latent_grid_nodes,
+        before,
+        after,
+        self._graphs.decoders[0],
+        name="mesh2grid_prolongation",
+        kernel=self._layer_norm_kernel,
       )
-      latent_grid_nodes = deep_typed_graph_net.input_layer_norm("grid_node_output")(latent_grid_nodes)
+      normalize = deep_typed_graph_net.input_layer_norm("grid_node_output", self._layer_norm_kernel)
+      latent_grid_nodes = normalize(latent_grid_nodes)
       sizes = [settings.latent_size] * settings.hidden_layers + [num_outputs]
       return hk.nets.MLP(sizes, activation=jax.nn.swish, name="grid_node_output")(latent_grid_nodes)
 

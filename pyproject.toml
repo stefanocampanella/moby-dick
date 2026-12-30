@@ -174,3 +174,8 @@ exclude = ["tests/bats/helpers"]
 [[tool.ty.overrides]]
 include = ["src/mobydick/meshing/**", "tests/test_meshing_ocean_mesh.py", "tests/test_meshing_size_fields.py"]
 rules = { unresolved-import = "ignore" }
+
+# Transformer Engine is optional too, and only in the training image.
+[[tool.ty.overrides]]
+include = ["src/mobydick/gnn/layer_norm.py"]
+rules = { unresolved-import = "ignore" }
