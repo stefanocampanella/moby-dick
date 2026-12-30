@@ -58,6 +58,9 @@ starting with the date it was finished, followed by what was done and, when know
   (Medium priority)
 
 ## Checks and improvements
+* Sort the edges of the graph stores by receiver and renumber the mesh nodes so that neighbours are close (reverse Cuthill-McKee): 3–5 %
+  less time per step on an A100 (CLAUDE.md, "Memory controls"). Before the long trainings at 0.25°: a saved model runs only on the
+  graph store it was trained with. Low priority.
 * On JUPITER, after the refactoring PRs (#9–#26). **HIGH PRIORITY**
   * Build the training image (once anyway after #23: the old console script fails on the new sources) and the mesh
     image (`containers/mesh.def`, no NVIDIA software, GPL-3.0-or-later); run the tests in both (done on Leonardo, x86-64,

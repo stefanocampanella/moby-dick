@@ -2797,3 +2797,13 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **No change in the model:** a second seed comes first.
 - **Second seeds** (same day, about 470 h): they confirm both gains and their order: before and after the MLP −1.3 and −1.4 % on the 10-day
   loss, only before −1.0 and −0.9 %.
+
+## 2026-12-30: messages summed over a table of the edges of each node
+
+- **Request** (maintainer): faster kernels for the model; then, whether sorting nodes or edges helps and whether the icosahedral mesh works.
+- **Change:** `gnn/edge_sums.py`: sums from edges to nodes, and the backward pass of the gathers, read a table of each node's edges.
+- **Result** (Leonardo, one A100): a step is 22–24 % faster without offloading at 1° and 0.25°, 12 % with it, 3 % with edge chunks; numbers in
+  CLAUDE.md, "Memory controls".
+- **Insight:** the first version was slower than the scatter for nodes with 32 or more edges (icosahedral M6, encoders between meshes), as
+  XLA compiles larger sums otherwise: adding 16 columns at a time makes the table 2–6 times faster than the scatter there too.
+- **Sorting** nodes and edges gives 3–5 % more: left for a change of its own.

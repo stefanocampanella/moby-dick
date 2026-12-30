@@ -20,6 +20,7 @@
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
+import numpy as np
 from jax.tree_util import register_pytree_node_class
 
 ArrayLike = Any  # np.ndarray, jnp.ndarray, tf.tensor
@@ -71,6 +72,9 @@ class EdgesIndices(NamedTuple):
 
   senders: ArrayLike  # [num_flat_edges]
   receivers: ArrayLike  # [num_flat_edges]
+  # The edges that each node sends and receives (`edge_sums.make_edge_table`), if gathers and sums are to use them.
+  sent_table: tuple[np.ndarray, ...] | None = None
+  received_table: tuple[np.ndarray, ...] | None = None
 
 
 @register_pytree_node_class

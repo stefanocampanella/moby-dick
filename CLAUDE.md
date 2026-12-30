@@ -705,7 +705,7 @@ time get other inputs from the code after it: evaluate them with the code they w
 
 **Data types** (26 Dec 2026, traced in the jaxpr and in the program compiled for an A100): parameters, optimizer state and the
 average over GPUs are float32; activations and the states kept for the backward pass bfloat16; messages, the interpolation and the
-loss are summed in float32, the GNN decoder's three messages per point in bfloat16. The gradients of each layer are
+loss are summed in float32 (the GNN decoder's three messages per point too since 30 Dec 2026). The gradients of each layer are
 computed in bfloat16 and then cast to float32. Reductions requested in bfloat16 (the gradients of biases and LayerNorms) are
 float32 in the compiled program; only scatter-adds really add in bfloat16. Against float32, the gradient of trained 1° models (one
 training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with the positions fixed, by 3.8 % and 5.8 %.
@@ -742,6 +742,32 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   memory but costs compute.
 - The edge MLPs of the steps project the senders and receivers on the nodes and gather the results (`project_nodes_fn`,
   since 24 Dec 2026): (x W)[idx] = x[idx] W, with some 6 edges per node.
+- **Sums over a table of the edges of each node** (30 Dec 2026, `gnn/edge_sums.py`): the messages of a node are gathered from a table [nodes,
+  most edges of a node] and added, instead of scattered; the backward pass of the gathers from nodes to edges is the same sum. No setting;
+  parameters and results are the same up to rounding. `Leviathan._typed_graph` makes the tables, only up to 16 entries per edge: 1.3–1.6 for
+  the processor on ocean meshes, 4.5 on the icosahedral M6, 3–13 between meshes; the encoder from the grid (hundreds of edges at a few mesh
+  nodes, over 150) and the gradients of the decoder's gathers from the mesh keep their scatters. With `edge_chunk_size` the gathers are
+  made by chunk and their gradients stay scatters. Columns are added 16 at a time: XLA compiles sums of 32 or more values otherwise, which
+  made the table slower than the scatter. **`jax.vmap`, `jacrev`, `jacfwd` and `hessian` of a model fail** over a table (JAX has no batching
+  rule for `linear_call`): set `edge_sums.MAX_ENTRIES_PER_EDGE = 0` before building it to get the scatters back. `grad`, `vjp` and `jvp` work.
+  Measured on one A100 (seconds per step, planned GiB; scatter → table):
+
+  | Case | Seconds | GiB |
+  |---|---|---|
+  | 1°, 120 km × 8, interpolating decoder | 0.489 → 0.376 (−23 %) | 12.4 → 12.4 |
+  | 1°, 120 km × 8, GNN decoder | 0.515 → 0.395 (−23 %) | 12.9 → 12.9 |
+  | 1°, 120 / 300 km [4, 8, 4], interpolating decoders | 0.577 → 0.437 (−24 %) | 11.9 → 13.6 |
+  | 1°, 120 / 300 km [4, 8, 4], GNN decoders | 0.630 → 0.486 (−23 %) | 12.7 → 13.4 |
+  | 1°, icosahedral M6 × 8, interpolating decoder | 0.302 → 0.235 (−22 %) | 7.0 → 7.0 |
+  | 0.25°, 50 km × 16, interpolating decoder | 2.58 → 2.01 (−22 %) | 46.2 → 45.5 |
+  | the same, step inputs offloaded | 4.65 → 4.07 (−12 %) | 22.3 → 21.1 |
+  | the same, offloaded and edge chunks of 262,144 | 4.86 → 4.72 (−3 %) | 20.3 → 20.3 |
+  | 0.25°, 20 / 80 / 320 km [4, 4, 8, 4, 4], offloaded, planned for 96 GB | not timed | 64.6 → 61.6 |
+  | the same, offloaded and edge chunks of 262,144 | 14.5 → 13.9 (−4 %) | 51.0 → 50.9 |
+
+  To measure on GH200. **Order of nodes and edges** (same day, reordered copies of the stores, with the tables): edges sorted by receiver
+  make a step 3 % faster at 120 km and 50 km; nodes renumbered too (reverse Cuthill-McKee), 5 % and 3 %. Sorting does not
+  replace the table: with scatters a step is 6 % slower on the sorted meshes. Not done: see TODO.md.
 
 **Measurements of the memory controls** (25 Dec 2026, Leonardo, 1° data, one A100 of 64 GB per process, GNN decoder;
 planned device memory in GiB and seconds per step; `mesh x steps`). At 1° the grid has 45,328 sea points, so the decoder

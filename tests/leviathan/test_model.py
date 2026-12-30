@@ -24,6 +24,7 @@ import pytest
 import xarray as xr
 from jax.extend.core import subjaxprs
 
+from mobydick.gnn import edge_sums
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.mesh import faces_to_edges
 from mobydick.leviathan.config import LeviathanConfig
@@ -93,6 +94,25 @@ def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
   for name, edges in expected.items():
     np.testing.assert_array_equal(built[name][0], edges.senders)
     np.testing.assert_array_equal(built[name][1], edges.receivers)
+
+
+def test_the_steps_on_a_mesh_sum_over_tables(tiny_model):
+  """The processor's messages are summed, and its gathers differentiated, over tables of the edges of each mesh node: with
+  scatters in their place the results would be the same, only the steps slower."""
+  graphs = tiny_model.graphs(tiny_model.mask.values)
+  built = []
+
+  def build():
+    model = tiny_model.leviathan(mask=tiny_model.mask.values)
+    built.extend(edges.indices for edges in model._mesh_graph_structures[0].edges.values())
+
+  hk.transform(build).init(None)
+  senders, receivers = graphs.meshes[0].mesh_graph.edges
+  num_nodes = len(graphs.meshes[0].mesh_graph.vertices)
+  for table, ends in ((built[0].sent_table, senders), (built[0].received_table, receivers)):
+    expected = edge_sums.make_edge_table(ends, num_nodes)
+    assert expected is not None
+    jax.tree.map(np.testing.assert_array_equal, table, expected)
 
 
 def _hierarchy(tiny_model, splits=(2, 1)) -> model_graphs.ModelGraphs:
@@ -421,9 +441,12 @@ def test_compressed_step_inputs_let_the_gradient_reach_the_input_fields(tiny_mod
   assert 0 < np.linalg.norm(compressed - exact) < 0.25 * np.linalg.norm(exact)
 
 
-def test_the_messages_are_summed_in_float32(tiny_model):
+@pytest.mark.parametrize("tables", [False, True])
+def test_the_messages_are_summed_in_float32(tiny_model, monkeypatch, tables):
   """In a model that runs in bfloat16, the encoder and the processor add up the messages of each node in float32, which
-  rounds less and is faster on some GPUs."""
+  rounds less and is faster on some GPUs: with scatters, and over tables of the edges of each node, which leave none."""
+  if not tables:
+    monkeypatch.setattr(edge_sums, "MAX_ENTRIES_PER_EDGE", 0)
   settings = tiny_model.settings.model_copy(update={"decoder": "interpolation"})
   model = dataclasses.replace(tiny_model, settings=settings)
   transformed = hk.transform(
@@ -431,11 +454,18 @@ def test_the_messages_are_summed_in_float32(tiny_model):
   )
   params = transformed.init(jax.random.key(0), *model.batch)
 
-  def sums(jaxpr) -> list[str]:
-    here = [str(e.outvars[0].aval.dtype) for e in jaxpr.eqns if e.primitive.name == "scatter-add"]
-    return here + [dtype for inner in subjaxprs(jaxpr) for dtype in sums(inner)]
+  def sums(jaxpr) -> list[tuple[str, str]]:
+    # A sum over a table reduces [nodes, edges of a node, batch, latent_size] along its second axis.
+    here = [
+      (e.primitive.name, str(e.outvars[0].aval.dtype))
+      for e in jaxpr.eqns
+      if e.primitive.name == "scatter-add"
+      or (e.primitive.name == "reduce_sum" and e.params["axes"] == (1,) and e.invars[0].aval.ndim == 4)
+    ]
+    return here + [found for inner in subjaxprs(jaxpr) for found in sums(inner)]
 
-  assert set(sums(jax.make_jaxpr(transformed.apply)(params, None, *model.batch).jaxpr)) == {"float32"}
+  found = set(sums(jax.make_jaxpr(transformed.apply)(params, None, *model.batch).jaxpr))
+  assert found == {("reduce_sum" if tables else "scatter-add", "float32")}
 
 
 def test_grid_nodes_are_the_unmasked_points(tiny_model):

@@ -43,7 +43,7 @@ import xarray
 from mobydick.geometry.gis import (
   cartesian_to_lat_lon,
 )
-from mobydick.gnn import deep_typed_graph_net, typed_graph
+from mobydick.gnn import deep_typed_graph_net, edge_sums, typed_graph
 from mobydick.graphs.model_graphs import ModelGraphs
 from mobydick.leviathan import features as model_utils
 from mobydick.leviathan.config import LeviathanConfig
@@ -288,7 +288,12 @@ class Leviathan(hk.Module, base.Predictor):
     logger.info(f"{edge_set} graph: {', '.join(f'{sizes[name]} {name}' for name in nodes)} and {len(senders)} edges.")
     edges = typed_graph.EdgeSet(
       n_edge=np.array([len(senders)]),
-      indices=typed_graph.EdgesIndices(senders=senders, receivers=receivers),
+      indices=typed_graph.EdgesIndices(
+        senders=senders,
+        receivers=receivers,
+        sent_table=edge_sums.make_edge_table(senders, sizes[sender_nodes]),
+        received_table=edge_sums.make_edge_table(receivers, sizes[receiver_nodes]),
+      ),
       features=edge_features,
     )
     return typed_graph.TypedGraph(

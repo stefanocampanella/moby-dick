@@ -128,12 +128,13 @@ def typed_to_latlon(graph: typed_graph.TypedGraph, edge_set_name: str) -> Equire
   if senders_nodes_name != receivers_nodes_name:
     vertices = np.concatenate((senders_nodes.features, receivers_nodes.features))
     edge_set = graph.edges[edge_set_key]
-    senders, receivers = edge_set.indices
+    senders, receivers = edge_set.indices.senders, edge_set.indices.receivers
     receivers = len(senders_nodes.features) + receivers
     edges = (senders, receivers)
   else:
     vertices = senders_nodes.features
-    edges = graph.edges[edge_set_key].indices
+    indices = graph.edges[edge_set_key].indices
+    edges = (indices.senders, indices.receivers)
   wgs_graph = graph_to_latlon(Graph(vertices=vertices, edges=edges))
 
   return wgs_graph
