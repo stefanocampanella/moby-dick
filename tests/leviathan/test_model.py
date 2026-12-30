@@ -110,8 +110,9 @@ def test_the_steps_on_a_mesh_sum_over_tables(tiny_model):
   senders, receivers = graphs.meshes[0].mesh_graph.edges
   num_nodes = len(graphs.meshes[0].mesh_graph.vertices)
   for table, ends in ((built[0].sent_table, senders), (built[0].received_table, receivers)):
-    np.testing.assert_array_equal(table, edge_sums.make_edge_table(ends, num_nodes))
-    assert table.shape[0] == num_nodes
+    expected = edge_sums.make_edge_table(ends, num_nodes)
+    assert expected is not None
+    jax.tree.map(np.testing.assert_array_equal, table, expected)
 
 
 def _hierarchy(tiny_model, splits=(2, 1)) -> model_graphs.ModelGraphs:

@@ -748,7 +748,9 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   the processor on ocean meshes, 4.5 on the icosahedral M6, 3–13 between meshes; the encoder from the grid (hundreds of edges at a few mesh
   nodes, over 150) and the gradients of the decoder's gathers from the mesh keep their scatters. With `edge_chunk_size` the gathers are
   made by chunk and their gradients stay scatters. Columns are added 16 at a time: XLA compiles sums of 32 or more values otherwise, which
-  made the table slower than the scatter. Measured on one A100 (seconds per step, planned GiB; scatter → table):
+  made the table slower than the scatter. **`jax.vmap`, `jacrev`, `jacfwd` and `hessian` of a model fail** over a table (JAX has no batching
+  rule for `linear_call`): set `edge_sums.MAX_ENTRIES_PER_EDGE = 0` before building it to get the scatters back. `grad`, `vjp` and `jvp` work.
+  Measured on one A100 (seconds per step, planned GiB; scatter → table):
 
   | Case | Seconds | GiB |
   |---|---|---|
@@ -760,7 +762,8 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   | 0.25°, 50 km × 16, interpolating decoder | 2.58 → 2.01 (−22 %) | 46.2 → 45.5 |
   | the same, step inputs offloaded | 4.65 → 4.07 (−12 %) | 22.3 → 21.1 |
   | the same, offloaded and edge chunks of 262,144 | 4.86 → 4.72 (−3 %) | 20.3 → 20.3 |
-  | 0.25°, 20 / 80 / 320 km [4, 4, 8, 4, 4], offloaded, 96 GB | not timed | 64.6 → 61.6 |
+  | 0.25°, 20 / 80 / 320 km [4, 4, 8, 4, 4], offloaded, planned for 96 GB | not timed | 64.6 → 61.6 |
+  | the same, offloaded and edge chunks of 262,144 | 14.5 → 13.9 (−4 %) | 51.0 → 50.9 |
 
   To measure on GH200. **Order of nodes and edges** (same day, reordered copies of the stores, with the tables): edges sorted by receiver
   make a step 3 % faster at 120 km and 50 km; nodes renumbered too (reverse Cuthill-McKee), 5 % and 3 %. Sorting does not

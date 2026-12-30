@@ -73,8 +73,8 @@ class EdgesIndices(NamedTuple):
   senders: ArrayLike  # [num_flat_edges]
   receivers: ArrayLike  # [num_flat_edges]
   # The edges that each node sends and receives (`edge_sums.make_edge_table`), if gathers and sums are to use them.
-  sent_table: np.ndarray | None = None  # [num_flat_nodes, largest number of edges sent by a node]
-  received_table: np.ndarray | None = None  # [num_flat_nodes, largest number of edges received by a node]
+  sent_table: tuple[np.ndarray, ...] | None = None
+  received_table: tuple[np.ndarray, ...] | None = None
 
 
 @register_pytree_node_class

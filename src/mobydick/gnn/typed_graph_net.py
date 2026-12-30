@@ -44,7 +44,7 @@ ProjectNodesFn = Callable[[NodeFeatures, NodeFeatures], tuple[SenderFeatures, Re
 
 # Signature: (features of the edges, node of each edge, number of nodes, table of the edges of each node or None) -> the
 # features aggregated on the nodes. Applied to each array of the features.
-AggregateEdgesToNodesFn = Callable[[jax.Array, jax.Array | np.ndarray, int, np.ndarray | None], jax.Array]
+AggregateEdgesToNodesFn = Callable[[jax.Array, jax.Array | np.ndarray, int, edge_sums.EdgeTable | None], jax.Array]
 
 GNUpdateGlobalFn = Callable[[Mapping[str, NodeFeatures], Mapping[str, EdgeFeatures], Globals], Globals]
 

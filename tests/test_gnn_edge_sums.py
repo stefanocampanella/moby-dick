@@ -33,7 +33,8 @@ def _features(num_rows, seed=0):
 def test_table_lists_the_edges_of_each_node():
   """Every edge appears once, in the row of its node; the rest of a row holds the number of edges, which is no edge."""
   table = edge_sums.make_edge_table(NODES, NUM_NODES)
-  np.testing.assert_array_equal(table, [[1, 3, 6], [2, 7, 7], [0, 5, 7], [7, 7, 7], [4, 7, 7]])
+  assert table is not None and len(table) == 1
+  np.testing.assert_array_equal(table[0], [[1, 3, 6], [2, 7, 7], [0, 5, 7], [7, 7, 7], [4, 7, 7]])
 
 
 def test_no_table_for_uneven_nodes():
@@ -74,10 +75,27 @@ def test_multi_mesh_sums_over_a_table():
   mesh = icosahedral.get_multi_mesh_data(6).mesh_graph
   receivers, num_nodes = np.asarray(mesh.edges[1]), len(mesh.vertices)
   table = edge_sums.make_edge_table(receivers, num_nodes)
-  assert table is not None and table.shape[1] > 2 * edge_sums.COLUMNS_PER_SUM
+  assert table is not None and [block.shape[1] for block in table] == [16, 16, 4]
   edges = _features(len(receivers))
   with_table, without = (edge_sums.sum_edges(edges, receivers, num_nodes, t) for t in (table, None))
   np.testing.assert_allclose(with_table, without, atol=1e-5)
+
+
+def test_sums_share_one_copy_of_the_table():
+  """A compiled program holds the table once, however many sums and backward passes of gathers read it: a copy for each
+  would take hundreds of MB of GPU memory on fine meshes."""
+  num_nodes, num_edges = 1000, 5000
+  nodes = np.random.default_rng(0).permutation(np.repeat(np.arange(num_nodes), num_edges // num_nodes))
+  table = edge_sums.make_edge_table(nodes, num_nodes)
+  assert table is not None
+
+  def loss(x):
+    for _ in range(4):
+      x = jnp.sin(edge_sums.sum_edges(jnp.sin(edge_sums.gather(x, nodes, table)), nodes, num_nodes, table))
+    return x.sum()
+
+  constants = jax.make_jaxpr(jax.grad(loss))(jnp.ones((num_nodes, 1))).consts
+  assert sum(np.shape(c) == table[0].shape for c in constants) == 1
 
 
 @pytest.mark.parametrize("backward", [False, True])
