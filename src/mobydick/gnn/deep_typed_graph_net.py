@@ -38,7 +38,7 @@ Generalization to TypedGraphs of the deep Graph Neural Network from:
 }
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from typing import NamedTuple
 
@@ -53,6 +53,13 @@ from mobydick.gnn import edge_sums, typed_graph, typed_graph_net
 
 # The name, for the remat policies, of the latent features that enter a message passing step.
 STEP_INPUT = "message_passing_input"
+
+
+def input_layer_norm(name: str) -> Callable[[jax.Array], jax.Array]:
+  """The layer normalization of an input of an MLP, `name` that of the MLP or of the input. Without the batch dimension: with
+  one of size 1, XLA can choose memory layouts that make the backward pass of the sums of messages several times slower."""
+  layer_norm = hk.LayerNorm(axis=-1, create_scale=True, create_offset=True, name=f"{name}_input_layer_norm")
+  return lambda features: layer_norm(features.reshape(-1, features.shape[-1])).reshape(features.shape)
 
 
 class DeepTypedGraphNet(hk.Module):
@@ -133,7 +140,10 @@ class DeepTypedGraphNet(hk.Module):
          representation from the output of the processor will be returned.
       include_sent_messages_in_node_update: Whether to include pooled sent
           messages from each node in the node update.
-      use_layer_norm: Whether it uses layer norm or not.
+      use_layer_norm: Whether to normalize the output of the MLPs, and also the inputs of those of the message passing
+        steps: a step adds LN(MLP(LN(x))) to the state x of its nodes and edges, so that how much the state has grown
+        over the steps does not change what the MLPs see. The summed messages are normalized too. The output MLPs get
+        the state as it is, as in GraphCast.
       activation: name of activation function.
       f32_aggregation: Use float32 in the edge aggregation.
       aggregate_edges_for_nodes_fn: function used to aggregate messages to each
@@ -262,6 +272,26 @@ class DeepTypedGraphNet(hk.Module):
         network = hk.Sequential([network, layer_norm])
       return network
 
+    def build_edge_update(name, output_size, build_mlp=build_mlp):
+      network = build_mlp_with_maybe_layer_norm(name, output_size, build_mlp)
+      if not self._use_layer_norm:
+        return network
+      # The edges are normalized here and not with the nodes, so that it is done in chunks where their update is. One module
+      # for all chunks: Haiku would give one made at each call its own parameters.
+      layer_norm = input_layer_norm(name)
+      return lambda edges, senders, receivers: network(layer_norm(edges), senders, receivers)
+
+    def build_node_update(name, output_size):
+      network = build_mlp_with_maybe_layer_norm(name, output_size)
+      if not self._use_layer_norm:
+        return network
+
+      def update(nodes, *messages):  # The nodes are normalized already, for the edges.
+        summed = tree.tree_flatten(messages)[0]
+        return network(nodes, *[input_layer_norm(f"{name}_messages_{n}")(x) for n, x in enumerate(summed)])
+
+      return update
+
     # The embedder graph network independently embeds edge and node features.
     if self._embed_edges:
       embed_edge_fn = _build_update_fns_for_edge_types(
@@ -328,6 +358,12 @@ class DeepTypedGraphNet(hk.Module):
           nodes={k: s._replace(features=nodes[k]) for k, s in graph.nodes.items()},
           edges={k: s._replace(features=edges[k]) for k, s in graph.edges.items()},
         )
+      if self._use_layer_norm:  # The residual connections add to the features before this.
+        graph = graph._replace(
+          nodes={
+            k: s._replace(features=input_layer_norm(f"processor_nodes_{k}")(s.features)) for k, s in graph.nodes.items()
+          }
+        )
       build_edge_fns = partial(
         _build_update_fns_for_edge_types,
         graph_template=graph_template,
@@ -337,16 +373,14 @@ class DeepTypedGraphNet(hk.Module):
       if self._use_concat_trick:
         edge_fns = {
           "project_nodes_fn": build_edge_fns(build_node_projections),
-          "update_edge_fn": build_edge_fns(
-            partial(build_mlp_with_maybe_layer_norm, build_mlp=build_mlp_of_projected_nodes)
-          ),
+          "update_edge_fn": build_edge_fns(partial(build_edge_update, build_mlp=build_mlp_of_projected_nodes)),
         }
       else:
-        edge_fns = {"update_edge_fn": build_edge_fns(build_mlp_with_maybe_layer_norm)}
+        edge_fns = {"update_edge_fn": build_edge_fns(build_edge_update)}
       return typed_graph_net.InteractionNetwork(
         **edge_fns,
         update_node_fn=_build_update_fns_for_node_types(
-          build_mlp_with_maybe_layer_norm,
+          build_node_update,
           graph_template,
           "processor_nodes_",
           output_sizes=self._node_latent_size,

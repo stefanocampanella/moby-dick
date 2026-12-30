@@ -19,6 +19,7 @@ import re
 
 import haiku as hk
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 import xarray as xr
@@ -147,19 +148,23 @@ def test_the_steps_match_the_meshes_of_the_graph_store(tiny_model, steps):
 @pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
 def test_the_coarser_mesh_extends_the_reach(tiny_model, decoder):
   """With one step before and after, a change at one grid point reaches farther when the coarser mesh runs steps of its
-  own: information goes down to it and comes back up."""
+  own: information goes down to it and comes back up. The reach is where the derivative along the change is not zero: the
+  difference of two predictions would lose the smallest changes in the rounding."""
   graphs = _hierarchy(tiny_model)
   inputs, targets, forcings = tiny_model.batch
-  changed = inputs.copy(deep=True)
-  changed["zos"].values[..., 2, 3] += 10.0
+  zos = jnp.asarray(inputs["zos"].values)
+  change = jnp.zeros_like(zos).at[..., 2, 3].set(1.0)
 
   def reached(steps):
     model = _transformed(tiny_model, graphs, steps, decoder)
     params = model.init(jax.random.key(0), inputs, targets, forcings)
-    difference = _zos(model.apply(params, None, changed, targets, forcings)) - _zos(
-      model.apply(params, None, inputs, targets, forcings)
-    )
-    return np.abs(difference).max(axis=tuple(range(difference.ndim - 2))) > 1e-6
+
+    def predict(zos):
+      data = xarray_jax.Dataset({"zos": xarray_jax.DataArray(zos, dims=inputs.zos.dims, coords=inputs.zos.coords)})
+      return xarray_jax.unwrap_data(model.apply(params, None, data, targets, forcings)["zos"])
+
+    _, derivative = jax.jvp(predict, (zos,), (change,))
+    return (np.asarray(derivative) != 0).any(axis=tuple(range(derivative.ndim - 2)))
 
   without, through_coarse = reached((1, 0, 1)), reached((1, 2, 1))
   assert (through_coarse >= without).all()
@@ -232,7 +237,7 @@ def test_the_gnn_decoder_brings_every_coarser_mesh_back_with_a_message_passing_s
   names = one_mesh.init(jax.random.key(0), *tiny_model.batch).keys()
   expected = _zos(one_mesh.apply({name: params[name] for name in names}, None, *tiny_model.batch))
   assert np.abs(_zos(hierarchy.apply(params, None, *tiny_model.batch)) - expected).max() > 1e-3
-  norms = [name for name in params if "mesh1_to_mesh0_gnn" in name and "nodes" in name and "layer_norm" in name]
+  norms = [name for name in params if "mesh1_to_mesh0_gnn" in name and name.endswith("nodes_layer_norm")]
   assert len(norms) == 1
   silent = {**params, norms[0]: jax.tree.map(np.zeros_like, params[norms[0]])}
   np.testing.assert_array_equal(_zos(hierarchy.apply(silent, None, *tiny_model.batch)), expected)

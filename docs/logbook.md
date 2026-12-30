@@ -2807,3 +2807,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Insight:** the first version was slower than the scatter for nodes with 32 or more edges (icosahedral M6, encoders between meshes), as
   XLA compiles larger sums otherwise: adding 16 columns at a time makes the table 2–6 times faster than the scatter there too.
 - **Sorting** nodes and edges gives 3–5 % more: left for a change of its own.
+
+## 2026-12-30: layer normalizations before and after the MLPs
+
+- **Decision** (maintainer): the layout "before and after" of the second seeds becomes the model's only one.
+- **Change:** `DeepTypedGraphNet` normalizes the inputs of the MLPs of its steps, the summed messages and the state the output MLP sees; so does
+  the head of the interpolating decoder. The step equals the trained prototype's bit for bit. New for the GNN decoder: the normalized input
+  of its head, which the prototype did not have. Models and checkpoints from before do not load.
+- **Cost** (one A100): 18 % more time per step at 50 km × 16 and 0.25° (1.99 → 2.35 s, 45.5 → 49.5 GiB), still less than the 2.58 s of before the
+  tables.
+- **Tables for the interpolation** (question of the maintainer): four times faster backward pass, half a percent of a step: not used.
+- **Correction** (maintainer): the output MLP of the GNN decoder gets the state as it is again, as in GraphCast. Its normalization had been added by
+  analogy with the interpolating decoder and was never tested. Rule from now on: a choice of architecture is in the original GraphCast, or has
+  numbers of ours, or strong evidence in the literature; the experiments behind the choices will be repeated with JUBE once the refactoring is done.

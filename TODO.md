@@ -23,7 +23,7 @@ starting with the date it was finished, followed by what was done and, when know
 * GPU memory and decoder at 0.25°, on JUPITER (code and 1° numbers: #47–#54, CLAUDE.md, "Measurements of the memory
   controls"). **HIGH PRIORITY**
   * Memory and time per step at 50 km × 16 (`memfit`, whose limits predate the stack; about 65 GiB expected with the
-    defaults on one autoregressive step, 76 on 4, and 80 on the 6 of `production_run.toml`): each decoder, `compress_step_inputs`, then with `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
+    defaults on one autoregressive step, 76 on 4, and 80 on the 6 of `production_run.toml`; 4 more with the layer normalizations of 30 Dec 2026): each decoder, `compress_step_inputs`, then with `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
   * `hierarchy_20km_coast_20km` with [4, 4, 8, 4, 4], the interpolating decoder, offloading, edge chunks and `compress_step_inputs`, before
@@ -47,8 +47,6 @@ starting with the date it was finished, followed by what was done and, when know
   with 4 and 6 autoregressive steps, and the memory of 6; a learning rate above 3e-5 in the last phase, the highest tested. **HIGH PRIORITY**
 * Optimizer settings for a long run (`docs/optimizer.md`): learning rate, weight decay (0.2 to 0.6), clipping and warmup from runs of 20,000
   steps at 1°, then `production_run.toml`. **HIGH PRIORITY**
-* Normalizing before the MLPs, or before and after (`docs/optimizer.md`): 1.0 and 1.3 % better over 10 days at 1°, confirmed by a second
-  seed: choose the layout before the trainings at 0.25°, as it changes the parameters. (Medium priority)
 * Launchers that queue a run again when it stops at the time limit (status 75). (Medium priority)
 * On JUPITER at 0.25°: host memory and time of the 10-day rollouts of the validation (windows of 11 days) and of
   `autoregressive_steps` above 1. **HIGH PRIORITY**
@@ -155,6 +153,7 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 30 Dec 2026: layer normalizations before and after the MLPs of the message passing steps, 1.3 % better over 10 days at 1° (`docs/optimizer.md`).
 * 27 Dec 2026: `asinh` of the inputs compared at 1°: no gain (CLAUDE.md, "Normalization").
 * 25 Dec 2026: gated activations tried (SwiGLU, bilinear, QRes) at 1°: no gain over swish with equal parameters, which
   stays (CLAUDE.md, "Activations").
