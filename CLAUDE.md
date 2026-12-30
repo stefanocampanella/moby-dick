@@ -780,8 +780,8 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   make a step 3 % faster at 120 km and 50 km; nodes renumbered too (reverse Cuthill-McKee), 5 % and 3 %. Sorting does not
   replace the table: with scatters a step is 6 % slower on the sorted meshes. Not done: see TODO.md.
 - `layer_norm_kernel = "transformer_engine"` (30 Dec 2026, default `"xla"`) computes the layer normalizations with NVIDIA's Transformer Engine
-  (`gnn/layer_norm.py`), which the training image has and the package does not require: without a GPU or the library, XLA takes over with a
-  warning. Same parameters, so models and checkpoints move between the two; values differ by rounding. No forward mode nor second
+  (`gnn/layer_norm.py`), which the training image has and the package does not require: where a trial call fails (no GPU, no library, no
+  kernels for the GPU), XLA takes over with a warning. Same parameters, so models and checkpoints move between the two; values differ by rounding. No forward mode nor second
   derivatives (`jax.jvp`, `jax.hessian`). One A100, XLA → Transformer Engine, seconds per step and GiB: 0.25°, 50 km × 16, 2.35 → 2.16 and
   49.5 → 44.4; offloaded 4.46 → 4.28 and 25.3 → 22.8; offloaded with edge chunks 5.08 → 4.84 and 21.0 → 21.0; 20 / 80 / 320 km, offloaded with edge
   chunks 14.9 → 14.2 and 53.0 → 52.0; 1°, 120 km × 8, 0.447 → 0.415 and 12.0 → 10.4. Not tried on GH200: the library's installation page lists

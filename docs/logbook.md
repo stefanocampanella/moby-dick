@@ -2824,3 +2824,5 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Result** (one A100): 8 % faster steps and 5 GiB less at 50 km × 16, 4–5 % faster with offloading or edge chunks. Table in CLAUDE.md, "Memory controls".
 - **Change:** `policy.layer_norm_kernel`, `"xla"` (default) or `"transformer_engine"`, which falls back to XLA with a warning. Explicit and not
   automatic: the kernels round differently, and Transformer Engine has no forward mode nor second derivatives.
+- **Check** (4 GPUs, 1°, 200 steps, same seed): validation loss 0.1007 with XLA and 0.1005 with Transformer Engine, 0.457 and 0.416 s per step; the
+  checkpoint of the first continues with the second.
