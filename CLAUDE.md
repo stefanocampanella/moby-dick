@@ -771,6 +771,8 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   With the layer normalizations before and after the MLPs (30 Dec 2026; the table above is from just before): 0.446 s and 12.0 GiB, 0.471 and
   11.1 (GNN decoder), 0.520 and 12.0 (hierarchy, interpolating) at 1°; 2.35 s and 49.5 GiB at 50 km × 16, 4.45 and 25.4 with offloading:
   9 % (offloading) to 20 % more time, and up to 4 GiB more at 50 km × 16.
+  With edge chunks too: 5.09 s and 21.2 GiB at 50 km × 16, 14.9 and 53.0 for the 20 km hierarchy. The edges are normalized inside their
+  chunks: all at once took 6 GiB more there.
   **Tables for the interpolation and the encoder from the grid** were tried (30 Dec 2026), not used: with `linear_call` and tables of rows of at
   most 16 edges (8 for the encoder), then of rows of rows, the backward pass of the interpolation takes 4.2 ms instead of 15.6 at 50 km (14.9 instead of 24.5 at
   20 km), the sum of the encoder 4.0 instead of 6.9 (20 km: slower). That is about 0.5 % of a step.
