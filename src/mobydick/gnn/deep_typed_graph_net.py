@@ -143,8 +143,9 @@ class DeepTypedGraphNet(hk.Module):
       include_sent_messages_in_node_update: Whether to include pooled sent
           messages from each node in the node update.
       use_layer_norm: Whether to normalize the output of the MLPs, and also the inputs of those of the message passing
-        steps and the output: a step adds LN(MLP(LN(x))) to the state x of its nodes and edges, so that how much the
-        state has grown over the steps does not change what the MLPs see. The summed messages are normalized too.
+        steps: a step adds LN(MLP(LN(x))) to the state x of its nodes and edges, so that how much the state has grown
+        over the steps does not change what the MLPs see. The summed messages are normalized too. The output MLPs get
+        the state as it is, as in GraphCast.
       activation: name of activation function.
       f32_aggregation: Use float32 in the edge aggregation.
       aggregate_edges_for_nodes_fn: function used to aggregate messages to each
@@ -295,12 +296,6 @@ class DeepTypedGraphNet(hk.Module):
 
       return update
 
-    def build_output(name, output_size):
-      network = build_mlp(name, output_size)
-      if not self._use_layer_norm:
-        return network
-      return lambda x: network(input_layer_norm(name, self._layer_norm_kernel)(x))
-
     # The embedder graph network independently embeds edge and node features.
     if self._embed_edges:
       embed_edge_fn = _build_update_fns_for_edge_types(
@@ -411,12 +406,12 @@ class DeepTypedGraphNet(hk.Module):
     # The output MLPs converts edge/node latent features into the output sizes.
     output_kwargs = {
       "embed_edge_fn": _build_update_fns_for_edge_types(
-        build_output, graph_template, "decoder_edges_", self._edge_output_size
+        build_mlp, graph_template, "decoder_edges_", self._edge_output_size
       )
       if self._edge_output_size
       else None,
       "embed_node_fn": _build_update_fns_for_node_types(
-        build_output, graph_template, "decoder_nodes_", self._node_output_size
+        build_mlp, graph_template, "decoder_nodes_", self._node_output_size
       )
       if self._node_output_size
       else None,

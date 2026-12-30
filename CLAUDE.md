@@ -691,7 +691,7 @@ models need); the dataclasses `ModelConfig` and `TaskConfig` are gone. Three
 built from `gnn/typed_graph_net.py` blocks on `typed_graph.TypedGraph`) form encoder (grid2mesh), processor
 (mesh_gnn, `gnn_msg_steps` steps) and decoder (mesh2grid). **A step adds LN(MLP(LN(x))) to the state of its nodes and edges** (30 Dec
 2026, `docs/optimizer.md`; before, LN(MLP(x)) as GraphCast: models and checkpoints from before do not load), normalizes the summed
-messages, and the output MLPs of both decoders see the normalized state. `input_layer_norm` drops the batch dimension of size 1: with
+messages, and the output MLP of the interpolating decoder sees the normalized state (that of the GNN decoder gets it as it is, as in GraphCast). `input_layer_norm` drops the batch dimension of size 1: with
 it, XLA's memory layout of the backward scatters made a step three times slower. With `decoder = "interpolation"` (24 Dec 2026) the
 decoder is a multigrid correction instead: grid state += interpolation of a linear map and LayerNorm of the mesh state's change over
 the steps, then the output MLP (`leviathan/prolongation.py`); no arrays over the 2 M decoder edges. The encoder, the processor and the interpolation add up in float32

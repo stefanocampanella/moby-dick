@@ -79,7 +79,8 @@ Against the reference its 10-day loss is 5.6 % (0.6) and 6.1 % (1.0) lower.
 ## Where the layers are normalized
 
 A message passing step adds `LN(MLP(LN(x)))` to the state `x` of its nodes and edges, and normalizes the summed messages too (called Peri-LN by
-[Kim et al. 2025](https://arxiv.org/abs/2502.02732), who compare the layouts in transformers); the output MLP sees the normalized state. Until 30 Dec 2026 only
+[Kim et al. 2025](https://arxiv.org/abs/2502.02732), who compare the layouts in transformers); the output MLP of the
+interpolating decoder sees the normalized state. Until 30 Dec 2026 only
 the output of the MLPs was normalized, `x + LN(MLP(x))`, as in GraphCast and in all the runs above. The two other layouts, with the
 settings of C (two seeds each, against the one of C):
 
@@ -92,8 +93,8 @@ Neither gain is smoothing. The seeds of a layout differ by at most 0.2 % on eith
 better than both that normalize only before (by 0.35–0.5 % over 10 days, 95 % intervals above zero). The times are
 those with the messages summed by scatters; see CLAUDE.md, "Memory controls", for those with tables. In the layout of before the state grows
 over the steps (its root mean square from 1.1 to 2.2 over 8 steps) and so do the inputs of the MLPs; normalized, they keep one size.
-That this is the cause of the gain was not tested. Not measured at 0.25°, nor with the GNN decoder, whose output MLP gets the normalized
-state as well.
+That this is the cause of the gain was not tested. Not measured at 0.25°, nor with the GNN decoder, whose steps have
+the same layout and whose output MLP gets the state as it is, as in GraphCast.
 
 ## Longer runs
 
