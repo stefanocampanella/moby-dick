@@ -67,7 +67,7 @@ def test_sea_outside_the_grid_mask_is_counted(sea_masks, mask_path):
 def test_sea_area(training_configs):
   """The loss weights are the sea areas of the store, areacello × seafrac (a partly sea cell counts by its share, land
   not at all), scaled to a mean of 1 over the sea surface: the surface ones at the first level, whatever the task's
-  levels, the volume ones at the task's levels, with their layer thickness from depth_bnds."""
+  levels, the volume ones at the task's levels."""
   dataset = get_dataset(training_configs.dataset, "all")
   area = get_sea_area(dataset, [2, 1])
   areacello = dataset["areacello"].values.astype(np.float64)
@@ -78,8 +78,6 @@ def test_sea_area(training_configs):
   assert area["surface"].dims == ("lat", "lon") and area["volume"].dims == ("level", "lat", "lon")
   np.testing.assert_array_equal(area["volume"]["level"].values, [2, 1])
   np.testing.assert_allclose(area["volume"].values, areacello * seafrac[[2, 1]] / scale, rtol=1e-12)
-  bounds = dataset["depth_bnds"].values[[2, 1]].astype(np.float64)
-  np.testing.assert_allclose(area["thickness"].values, bounds[:, 1] - bounds[:, 0], rtol=1e-12)
   # The partly sea cell of the synthetic store (seafrac 0.4 at the surface) and the land column.
   assert area["surface"].isel(lat=1, lon=1) == pytest.approx(0.4 * areacello[1, 1] / scale)
   assert area["surface"].isel(lat=3, lon=4) == 0

@@ -61,12 +61,10 @@ def weighted_mse(
   predictions: xr.Dataset,
   targets: xr.Dataset,
   per_variable_weights: Mapping[str, float] | None = None,
-  levels_normalization_coord: str = "depth",
-  weights_decreasing_with_level: bool = False,
   mask: xr.DataArray | xr.Dataset | None = None,
   area: xr.Dataset | None = None,
 ) -> LossAndDiagnostics:
-  """Variable-, area- and level-weighted, masked MSE loss (see get_weighted_loss)."""
+  """Variable- and area-weighted, masked MSE loss (see get_weighted_loss)."""
 
   def squared_error(prediction: xr.DataArray, target: xr.DataArray) -> xr.DataArray:
     return (prediction - target) ** 2
@@ -74,8 +72,6 @@ def weighted_mse(
   weighted_mse_fn = get_weighted_loss(
     squared_error,
     per_variable_weights=per_variable_weights,
-    levels_normalization_coord=levels_normalization_coord,
-    weights_decreasing_with_level=weights_decreasing_with_level,
     mask=mask,
     area=area,
   )
@@ -86,13 +82,11 @@ def weighted_tweedie_deviance(
   predictions: xr.Dataset,
   targets: xr.Dataset,
   per_variable_weights: Mapping[str, float] | None = None,
-  levels_normalization_coord: str = "depth",
-  weights_decreasing_with_level: bool = False,
   mask: xr.DataArray | xr.Dataset | None = None,
   area: xr.Dataset | None = None,
   p: float = 0.0,
 ) -> LossAndDiagnostics:
-  """Variable-, area- and level-weighted, masked Tweedie deviance loss (see get_weighted_loss)."""
+  """Variable- and area-weighted, masked Tweedie deviance loss (see get_weighted_loss)."""
 
   def tweedie_deviance(prediction: xr.DataArray, target: xr.DataArray) -> xr.DataArray:
     assert prediction.shape == target.shape, "Predictions and targets shapes must match"
@@ -104,8 +98,6 @@ def weighted_tweedie_deviance(
   weighted_tweedie_deviance_fn = get_weighted_loss(
     tweedie_deviance,
     per_variable_weights=per_variable_weights,
-    levels_normalization_coord=levels_normalization_coord,
-    weights_decreasing_with_level=weights_decreasing_with_level,
     mask=mask,
     area=area,
   )
@@ -115,25 +107,20 @@ def weighted_tweedie_deviance(
 def get_weighted_loss(
   loss_fn: Callable[[xr.DataArray, xr.DataArray], xr.DataArray],
   per_variable_weights: Mapping[str, float] | None = None,
-  levels_normalization_coord: str = "depth",
-  weights_decreasing_with_level: bool = False,
   mask: xr.DataArray | xr.Dataset | None = None,
   area: xr.Dataset | None = None,
 ) -> Callable[[xr.Dataset, xr.Dataset], LossAndDiagnostics]:
-  """Returns a Dataset function that computes the variable-, area- and level-weighted, masked loss of a loss function.
+  """Returns a Dataset function that computes the variable- and area-weighted, masked loss of a loss function.
 
   Within a level, points are weighted by their sea area: `area` (training.loss_masks.get_sea_area) has the variables
-  `surface` (lat, lon), for variables without levels, and `volume` (level, lat, lon), and the coordinate `thickness`
-  along level. Without it, points count equally. Levels are weighted linearly in `levels_normalization_coord`, or in
-  proportion to the layer thickness with "thickness" (the coordinate of `area`, or of the targets).
+  `surface` (lat, lon), for variables without levels, and `volume` (level, lat, lon). Without it, points count equally.
+  All levels weigh the same.
   """
 
   @functools.wraps(loss_fn)
   def weighted_loss(predictions: xr.Dataset, targets: xr.Dataset) -> LossAndDiagnostics:
     loss_per_variable_fn = get_weighted_loss_per_variable(
       loss_fn,
-      levels_normalization_coord=levels_normalization_coord,
-      weights_decreasing_with_level=weights_decreasing_with_level,
       mask=mask,
       area=area,
     )
@@ -145,8 +132,6 @@ def get_weighted_loss(
 
 def get_weighted_loss_per_variable(
   loss_fn: Callable[[xr.DataArray, xr.DataArray], xr.DataArray],
-  levels_normalization_coord: str = "depth",
-  weights_decreasing_with_level: bool = False,
   mask: xr.DataArray | xr.Dataset | None = None,
   area: xr.Dataset | None = None,
 ) -> Callable[[xr.DataArray, xr.DataArray], xr.DataArray]:
@@ -155,19 +140,9 @@ def get_weighted_loss_per_variable(
   @functools.wraps(loss_fn)
   def weighted_loss_per_variable_fn(prediction: xr.DataArray, target: xr.DataArray) -> xr.DataArray:
     loss = loss_fn(prediction, target)
-    has_levels = "level" in target.dims
-    cell_area = None if area is None else area["volume" if has_levels else "surface"]
-    level_weights = None
-    if has_levels:
-      if levels_normalization_coord == "thickness":
-        source = area if area is not None and "thickness" in area.coords else target
-        level_weights = thickness_level_weights(source)
-      else:
-        level_weights = normalized_level_weights(
-          target, coord=levels_normalization_coord, decreasing=weights_decreasing_with_level
-        )
+    cell_area = None if area is None else area["volume" if "level" in target.dims else "surface"]
     variable_mask = mask[target.name] if isinstance(mask, xr.Dataset) else mask
-    return _weighted_mean_preserving_batch(loss, variable_mask, cell_area, level_weights)
+    return _weighted_mean_preserving_batch(loss, variable_mask, cell_area)
 
   return weighted_loss_per_variable_fn
 
@@ -176,9 +151,9 @@ def _weighted_mean_preserving_batch(
   loss: xr.DataArray,
   mask: xr.DataArray | None,
   cell_area: xr.DataArray | None,
-  level_weights: xr.DataArray | None,
 ) -> xr.DataArray:
-  """Area-weighted mean over the points of the mask, per level, then level-weighted mean over levels.
+  """Area-weighted mean over the points of the mask, per level, then the mean over the levels, divided by their number: the
+  weight of a variable without levels that is to count as one with levels is 1 / number of levels.
 
   Masked points do not count, so variables and levels are not down-weighted by their number of masked points; levels
   without points contribute 0.
@@ -201,8 +176,8 @@ def _weighted_mean_preserving_batch(
       loss.sizes[d] for d in spatial if d not in weights.dims
     )
     per_level = total / norm.where(norm > 0, 1.0)
-  if level_weights is not None and "level" in per_level.dims:
-    per_level = (per_level * level_weights.astype(np.float32)).mean("level", skipna=False)
+  if "level" in per_level.dims:
+    per_level = per_level.mean("level", skipna=False) / per_level.sizes["level"]
   return per_level.astype(dtype)
 
 
@@ -225,34 +200,3 @@ def sum_per_variable_losses(
     dim="variable", skipna=False
   )
   return total, per_variable_losses
-
-
-def normalized_level_weights(
-  data: xr.DataArray, coord: str = "depth", w_min=1e-2, decreasing: bool = False
-) -> xr.DataArray:
-  """Compute weights from `coord` at each level.
-
-  We ask that the weights are such that:
-    1. w_i >= w_min >= 0.
-    2. sum(w_i) = 1.
-    3. w_i >= w_j iff coord_i >= coord_j when decreasing=False,
-       or w_i >= w_j iff coord_i <= coord_j otherwise.
-
-  Among all the possible ways to assign such weights, we choose `w_i = a * coord_i + b` with `min(w_i) = w_min`.
-  """
-  weights: xr.DataArray = data.coords[coord]
-  if decreasing:
-    weights = -weights
-  assert 0 <= w_min < 1 / len(weights), "w_min must be in (0, 1/len(coord))"
-  weights = (weights - weights.min()) / (weights.max() - weights.min())
-  delta = w_min * weights.sum() / (1 - len(weights) * w_min)
-  weights = delta + weights
-  return weights / weights.sum()
-
-
-def thickness_level_weights(data: xr.DataArray | xr.Dataset) -> xr.DataArray:
-  """Level weights proportional to the layer thickness (the `thickness` coordinate along level), summing to 1."""
-  if "thickness" not in data.coords:
-    raise ValueError("Thickness level weights need the layer thickness of each level (the thickness coordinate)")
-  thickness = data.coords["thickness"]
-  return thickness / thickness.sum()

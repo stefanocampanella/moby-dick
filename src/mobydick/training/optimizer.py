@@ -16,12 +16,20 @@
 
 import inspect
 import logging
+from collections.abc import Mapping
 
+import haiku as hk
 import optax
 
 from mobydick.training.config import TrainingConfig
 
 logger = logging.getLogger(__name__)
+
+
+def get_weight_decay_mask(params: hk.Params) -> Mapping[str, Mapping[str, bool]]:
+  """The parameters with weight decay: the weight matrices (`w` in Haiku), as in GraphCast. Not the biases, nor the scales
+  and offsets of the layer normalizations, which would be pulled towards 0."""
+  return hk.data_structures.map(lambda module, name, value: name == "w", params)
 
 
 def get_optimizer(
@@ -40,8 +48,15 @@ def get_optimizer(
     try:
       gradient_transformation_init = getattr(optax, config.name)
       kwargs = config.model_dump(exclude={"name"}, exclude_unset=True)
-      if "learning_rate" in inspect.signature(gradient_transformation_init).parameters:
+      parameters = inspect.signature(gradient_transformation_init).parameters
+      if "learning_rate" in parameters:
         kwargs["learning_rate"] = scheduler
+      if any(name.startswith("weight_decay") for name in parameters):
+        mask = next((name for name in ("weight_decay_mask", "mask") if name in parameters), None)
+        if mask is not None:
+          kwargs[mask] = get_weight_decay_mask
+        elif "weight_decay" in kwargs:
+          raise ValueError("its weight decay cannot be limited to the weight matrices")
       gradient_transformation = gradient_transformation_init(**kwargs)
     except (AttributeError, TypeError, ValueError) as error:
       raise ValueError(f"optimizer.gradient_transformation.{index} ({config.name}): {error}") from error

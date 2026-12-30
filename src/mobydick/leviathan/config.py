@@ -42,15 +42,6 @@ class LeviathanConfig(BaseModel):
     "no arrays over the edges, much less memory on fine grids.",
   )
   mesh2grid_edge_normalization_factor: Annotated[float, Field(gt=0)] | None = None
-  level_weights_coord: str = Field(
-    default="depth",
-    description="Coordinate along the level dimension from which the loss weights of the levels are computed: linear "
-    "in it, summing to 1 (e.g. depth, or level for the positions of the selected levels); or thickness, weights in "
-    "proportion to the layer thickness (from the store's depth_bnds; level_weights_decreasing does not apply).",
-  )
-  level_weights_decreasing: bool = Field(
-    default=True, description="Whether the level weights decrease as the coordinate grows (deeper levels weigh less)."
-  )
 
   @model_validator(mode="after")
   def check_decoder(self) -> "LeviathanConfig":

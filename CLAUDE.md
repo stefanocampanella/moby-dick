@@ -581,16 +581,18 @@ hard-coded lists of v1 names). Level weights sum to 1 (upstream GraphCast: mean 
 so a volume variable's loss is about 1/n_levels of a surface variable's: surface variables have
 `per_variable_weights` 0.0204 = 1/49 to count as one volume variable each (change them with the number of levels;
 0.02 = 1/50 in v1).
-`model.level_weights_coord` (default `depth`) and `model.level_weights_decreasing` (default true) set the level
-weights: linear in that coordinate, summing to 1; `level_weights_coord = "thickness"` (since 17 Dec 2026, an option)
-weighs levels in proportion to the layer thickness from the store's `depth_bnds` (49 levels at 1°: 1.0 m at the
-surface to 448 m at the bottom, weights 1.9e-4 to 0.081; `level_weights_decreasing` does not apply).
+All levels weigh the same (since 29 Dec 2026, no setting; `docs/optimizer.md`). Until then `model.level_weights_coord` and
+`model.level_weights_decreasing` set them, by default linear in depth; saved models that hold these settings no longer load.
+**Weight decay on the weight matrices only** (29 Dec 2026, `training.optimizer.get_weight_decay_mask`: the parameters Haiku names `w`), as in
+GraphCast; biases and the scales and offsets of the layer normalizations had it too until then. The optimizer's state has another structure:
+training checkpoints from before cannot be continued. Learning rate, decay, clipping and warmup measured at 1° in `docs/optimizer.md`:
+in 5,000 steps 2e-3, 0.6 and 0.04 lower the 10-day loss by 5.6 %; `production_run.toml` waits for runs of 20,000 steps.
 **Weights within a level: sea area** (17 Dec 2026, PR "cell-geometry-weights"; maintainer's answer: the default, no
 setting): every point of the loss and of the validation scores weighs `areacello × seafrac` of its level (the cell's
 sea area; a partly sea cell by its share, land 0), replacing GraphCast's `cos(lat)` over the mask
 (`losses.normalized_latitude_weights`, removed). `training.loss_masks.get_sea_area` reads them from the training
 store at all its levels (surface weights at the first level for the variables without levels, volume weights at the
-task's levels, scaled to a mean of 1 over the sea surface, with `thickness` as a coordinate); training passes them,
+task's levels, scaled to a mean of 1 over the sea surface); training passes them,
 with the loss masks, through `Mask` to the loss (`area`); without them (tests) points count equally. The volume array
 is one (levels, lat, lon) float32 for all volume variables (about 0.2 GB per GPU at 0.25° and 49 levels). At 1° the
 sea surface is 3.62e14 m² (45,328 cells, 37.5 % of them partly sea); against `cos(lat)` the weight of a cell changes
