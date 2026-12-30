@@ -150,6 +150,52 @@ def faces_to_edges(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
   return senders[keep], receivers[keep]
 
 
+def nearby_node_order(graph: MeshGraph) -> np.ndarray:
+  """An order of the nodes of `graph` (the old index of each new node) that gives neighbours close indices, whatever
+  the order the mesh was made in: reverse Cuthill-McKee on the edges, taken in both directions.
+
+  Each connected piece is walked breadth first from a node with the fewest neighbours, the neighbours of a node by
+  their own number of neighbours, and the whole order is reversed. Nodes with as many neighbours, most of a mesh, are
+  taken in the order they have, so that a mesh gets the same numbers on every machine: with
+  `scipy.sparse.csgraph.reverse_cuthill_mckee` they depend on the processor, which decides how NumPy sorts equal values.
+  """
+  num_nodes = len(graph.vertices)
+  senders, receivers = graph.edges
+  adjacency = sparse.coo_matrix((np.ones(len(senders)), (senders, receivers)), shape=(num_nodes, num_nodes)).tocsr()
+  adjacency = (adjacency + adjacency.T).tocsr()
+  # With the nodes numbered by degree, a breadth-first walk, which takes neighbours by index, takes them by degree.
+  by_degree = np.argsort(np.diff(adjacency.indptr), kind="stable")
+  adjacency = adjacency[by_degree][:, by_degree].tocsr()
+  adjacency.sort_indices()
+  _, pieces = csgraph.connected_components(adjacency, directed=False)
+  _, starts = np.unique(pieces, return_index=True)
+  walks = [
+    csgraph.breadth_first_order(adjacency, start, return_predecessors=False) for start in np.sort(starts).tolist()
+  ]
+  return by_degree[np.concatenate(walks)[::-1]]
+
+
+def reorder_nodes(mesh: MeshData, order: np.ndarray) -> MeshData:
+  """The same mesh with its nodes in `order` (the old index of each new node) and its edges sorted by receiver, then
+  sender. The faces keep their order and orientation."""
+  graph = mesh.mesh_graph
+  new_index = np.empty(len(order), dtype=np.int64)
+  new_index[order] = np.arange(len(order))
+  senders, receivers = (new_index[np.asarray(ends)] for ends in graph.edges)
+  by_receiver = np.lexsort((senders, receivers))
+  return dataclasses.replace(
+    mesh,
+    mesh_graph=dataclasses.replace(
+      graph,
+      vertices=graph.vertices[order],
+      faces=new_index[np.asarray(graph.faces)],
+      edges=(senders[by_receiver], receivers[by_receiver]),
+      node_tags=None if graph.node_tags is None else graph.node_tags[order],
+    ),
+    mesh_size=None if mesh.mesh_size is None else mesh.mesh_size[order],
+  )
+
+
 # Largest number of nodes whose edge codes fit in uint64: num_nodes**2 <= 2**64.
 MAX_NODES_FOR_EDGE_CODES = 2**32
 

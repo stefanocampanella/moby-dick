@@ -58,9 +58,6 @@ starting with the date it was finished, followed by what was done and, when know
   (Medium priority)
 
 ## Checks and improvements
-* Sort the edges of the graph stores by receiver and renumber the mesh nodes so that neighbours are close (reverse Cuthill-McKee): 3–5 %
-  less time per step on an A100 (CLAUDE.md, "Memory controls"). Before the long trainings at 0.25°: a saved model runs only on the
-  graph store it was trained with. Low priority.
 * On JUPITER, after the refactoring PRs (#9–#26). **HIGH PRIORITY**
   * Build the training image (once anyway after #23: the old console script fails on the new sources) and the mesh
     image (`containers/mesh.def`, no NVIDIA software, GPL-3.0-or-later); run the tests in both (done on Leonardo, x86-64,
@@ -155,6 +152,7 @@ starting with the date it was finished, followed by what was done and, when know
 
 ## Done
 
+* 30 Dec 2026: graph stores with neighbouring nodes close in memory and edges sorted by receiver, 3–5 % faster steps (CLAUDE.md, "Graph stores").
 * 30 Dec 2026: layer normalizations by Transformer Engine as an option (`policy.layer_norm_kernel`; CLAUDE.md, "Memory controls").
 * 30 Dec 2026: layer normalizations before and after the MLPs of the message passing steps, 1.3 % better over 10 days at 1° (`docs/optimizer.md`).
 * 27 Dec 2026: `asinh` of the inputs compared at 1°: no gain (CLAUDE.md, "Normalization").

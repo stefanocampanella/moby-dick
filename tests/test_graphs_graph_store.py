@@ -25,6 +25,7 @@ from zarr.codecs import BloscCodec
 from mobydick.geometry.gis import cartesian_to_lat_lon, cartesian_unit_sphere_crs
 from mobydick.geometry.grid import Grid
 from mobydick.graphs import graph_store, icosahedral, model_graphs
+from mobydick.graphs.config import GraphConfig
 from mobydick.graphs.mesh import MeshData, faces_to_edges
 from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 
@@ -209,3 +210,34 @@ def test_the_digest_of_the_graphs_survives_the_store(tmp_path):
     [icosahedral.get_multi_mesh_data(1)], grid._replace(mask=np.roll(mask, 1, axis=1)), 0.6, 1.5
   )
   assert len({built.digest(), finer.digest(), smaller.digest()}) == 3
+
+
+def test_the_nodes_are_renumbered_with_their_size_fields_and_graphs(tmp_path):
+  """The mesh commands store each mesh with its nodes renumbered: the size fields follow their nodes, the graphs are
+  those of the renumbered meshes, every encoder and processor sorted by receiver, and what is returned is what the
+  store holds."""
+  meshes = [_ocean_like(2), _ocean_like(1)]
+  fields = [{"height": mesh.mesh_graph.vertices[:, 2]} for mesh in meshes]
+  configs = GraphConfig(mask="mask", radius_query_fraction_edge_length=0.6, decoder_circumradius_factor=1.5)
+  path = tmp_path / "graphs.zarr"
+  written = graph_store.write_graphs(path, meshes, _grid(), configs, fields)
+  read = graph_store.read_graph_store(path)
+  assert read.digest() == written.digest()
+  unordered = model_graphs.build(meshes, _grid(), 0.6, 1.5)
+  for level, (mesh, original) in enumerate(zip(read.meshes, meshes, strict=True)):
+    vertices = mesh.mesh_graph.vertices
+    assert not np.array_equal(vertices, original.mesh_graph.vertices)
+    np.testing.assert_array_equal(graph_store.read_size_fields(path, level)["height"], vertices[:, 2])
+    for _, receivers in (mesh.mesh_graph.edges, (None, read.encoders[level].receivers)):
+      assert (np.diff(receivers) >= 0).all()
+    # The same edges between the same places.
+    lower = model_graphs.grid_node_positions(_grid()) if level == 0 else read.meshes[level - 1].mesh_graph.vertices
+    lower_original = lower if level == 0 else meshes[level - 1].mesh_graph.vertices
+    got, want = (
+      np.concatenate([below[graph.senders], above[graph.receivers]], axis=1)
+      for graph, below, above in (
+        (read.encoders[level], lower, vertices),
+        (unordered.encoders[level], lower_original, original.mesh_graph.vertices),
+      )
+    )
+    np.testing.assert_array_equal(np.unique(got, axis=0), np.unique(want, axis=0))

@@ -2829,3 +2829,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   automatic: the kernels round differently, and Transformer Engine has no forward mode nor second derivatives.
 - **Check** (4 GPUs, 1°, 200 steps, same seed): validation loss 0.1007 with XLA and 0.1005 with Transformer Engine, 0.457 and 0.416 s per step; the
   checkpoint of the first continues with the second.
+
+## 2026-12-30: graph stores in an order that is fast to read
+
+- **Request** (maintainer): sort the edges and renumber the nodes when the graph stores are written, before the trainings at 0.25°.
+- **Change:** `write_graphs` renumbers the nodes of every mesh (reverse Cuthill-McKee) and sorts the edges by receiver before it builds the
+  encoders and decoders; the `--msh` file has the same numbers as the store.
+- **Insight** (code review): scipy's order depends on the processor (NumPy sorts equal values differently with other vector instructions), so two
+  machines would give the same mesh different digests. The order is now our own, with ties taken in the order of the mesh.
+- **Check:** the encoders and decoders connect the same places on every level, up to the 20 / 80 / 320 km hierarchy (1.3 s for its order). The 5 %
+  (120 km) and 3 % (50 km) less time per step were measured with scipy's order; the new one has the same share of nodes missing from a
+  cache of 20,000 nodes (17–18 %), and was not timed itself.
+- **To do:** the stores for the 0.25° trainings must be made again; models saved with the present ones run only on those.
