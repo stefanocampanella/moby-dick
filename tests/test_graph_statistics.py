@@ -139,10 +139,11 @@ def test_graphs_equal_the_models(tiny_model, offset):
   grid = _grid()
   grid = Grid(lat=grid.lat + offset, lon=grid.lon + offset, mask=grid.mask)
   model_graph_set = model_graphs.build([tiny_model.mesh_data], grid, 0.6, 1.5)
+  settings = tiny_model.settings.model_copy(update={"decoder": "gnn"})  # The one with a graph.
   captured = {}
 
   def build():
-    model = Leviathan(_settings=tiny_model.settings, _task=tiny_model.task, _graphs=model_graph_set)
+    model = Leviathan(_settings=settings, _task=tiny_model.task, _graphs=model_graph_set)
     structures = {
       "grid_to_mesh_0": model._grid2mesh_graph_structure,
       "mesh_0": model._mesh_graph_structures[0],

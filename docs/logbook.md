@@ -2847,3 +2847,21 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Correction** (maintainer's request, a PR of its own): CLAUDE.md said that the library's installation page lists x86-64 only, which suggested that
   JUPITER could not use it. The build record of the Arm version of the base image (`nvcr.io/nvidia/jax:26.09-py3`) installs Transformer Engine
   2.19 like the x86-64 one, and PyPI has Arm wheels of its core. Its kernels are still to be run on a GH200.
+
+## 2026-12-30: the interpolating decoder by default
+
+- **Decision** (maintainer): `decoder = "interpolation"` in the model's settings and in both training configs. At 1° it is 3.1 % better than the
+  GNN decoder in the 120 / 300 km hierarchy and ties with it on one mesh (validation loss, one seed each), and saves 19 GiB at 0.25°. `gnn` stays
+  as the reference.
+- **To do:** the comparison again with the present layer normalizations and at 0.25°, among the experiments to repeat with JUBE (TODO.md).
+
+## 2026-12-30: memory of the 20 km hierarchy with the present code
+
+- **Request** (maintainer): whether `hierarchy_20km_coast_20km` with several autoregressive steps still fits (one node of Leonardo, 8 minutes).
+- **Result:** with offloading and 8 bits 52.7, 66.7 and 71.2 GiB are planned for 1, 4 and 6 autoregressive steps, under the 80–85 usable on a GH200. Table in
+  CLAUDE.md, "20 km meshes at 0.25°".
+- **Insight:** with this limit, edge chunks save 12.5 GiB on one autoregressive step and under 1 GiB on 4 and 6. The maintainer asked why; plans without
+  XLA's own recomputation (one node, 9 minutes) show the chunks always save 9–10 GiB, and that XLA makes up for them near the limit, by recomputing.
+- **Steps of a hierarchy** (maintainer's question): `[4, 4, 8, 4, 4]` was chosen for a memory test, not by an experiment. MultiScale MeshGraphNets (arXiv
+  2210.00612, appendix A.2) gives no rule; of its processors, 21 coarse steps instead of 11 brought nothing with one fine step before and after, and
+  more than two fine steps seemed to help ("not investigated in further detail").

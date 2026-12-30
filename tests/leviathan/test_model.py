@@ -70,8 +70,9 @@ def test_time_dependent_inputs_that_are_not_rolled_out_fail():
 
 
 def test_the_model_runs_on_the_graphs_it_is_given(tiny_model):
-  """The encoder, processor and decoder of the model are the edges of its graphs (those of the graph store), in their
+  """The encoder, processor and GNN decoder of the model are the edges of its graphs (those of the graph store), in their
   order: the model builds no connectivity of its own."""
+  tiny_model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"decoder": "gnn"}))
   graphs = tiny_model.graphs(tiny_model.mask.values)
   built = {}
 
@@ -235,7 +236,7 @@ def test_the_gnn_decoder_brings_every_coarser_mesh_back_with_a_message_passing_s
 
   def build():
     model = Leviathan(
-      _settings=tiny_model.settings.model_copy(update={"gnn_msg_steps": (1, 1, 1, 1, 0)}),
+      _settings=tiny_model.settings.model_copy(update={"decoder": "gnn", "gnn_msg_steps": (1, 1, 1, 1, 0)}),
       _task=tiny_model.task,
       _graphs=graphs,
     )
@@ -316,7 +317,7 @@ def test_outputs_follow_the_targets(tiny_model):
 
 
 def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
-  """A grid node that the decoder leaves out (too far from the mesh) still gets a finite prediction, from the update of
+  """A grid node that the GNN decoder leaves out (too far from the mesh) still gets a finite prediction, from the update of
   its own state, and the other nodes are predicted as before. The decoder's edge lengths are normalized by a fixed
   factor: by default they are divided by the longest decoder edge, which leaving a node out may change."""
   inputs, targets, forcings = tiny_model.batch
@@ -324,7 +325,7 @@ def test_grid_nodes_without_decoder_edges_are_predicted(tiny_model):
   decoder = graphs.decoders[0]
   assert decoder.weights is not None
   partial = model_graphs.Bipartite(decoder.senders[3:], decoder.receivers[3:], decoder.weights[3:])
-  settings = tiny_model.settings.model_copy(update={"mesh2grid_edge_normalization_factor": 1.0})
+  settings = tiny_model.settings.model_copy(update={"decoder": "gnn", "mesh2grid_edge_normalization_factor": 1.0})
 
   def predict(inputs, targets, forcings, decoder):
     model = Leviathan(
@@ -397,9 +398,10 @@ def test_prevent_cse_keeps_the_recomputation(tiny_model):
 
 @pytest.mark.parametrize(("offload", "compress", "expected"), [(False, False, 0), (True, False, 8), (True, True, 16)])
 def test_the_step_inputs_of_every_graph_are_offloaded(tiny_model, offload, compress, expected):
-  """The encoder and the decoder are message passing steps too: with offloading, the features of their two node sets and
+  """The encoder and the GNN decoder are message passing steps too: with offloading, the features of their two node sets and
   of their edges go to the host, as those of the nodes and edges of the processor (3 + 2 + 3 arrays). Compressed, each is
   two arrays, the values and the scales."""
+  tiny_model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"decoder": "gnn"}))
   policy = get_policy(PolicyConfig(offload_step_inputs=offload, compress_step_inputs=compress))
   gradient, params = _gradient(tiny_model, _policy=policy, _compress_step_inputs=compress)
 
