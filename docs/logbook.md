@@ -2826,3 +2826,12 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   automatic: the kernels round differently, and Transformer Engine has no forward mode nor second derivatives.
 - **Check** (4 GPUs, 1°, 200 steps, same seed): validation loss 0.1007 with XLA and 0.1005 with Transformer Engine, 0.457 and 0.416 s per step; the
   checkpoint of the first continues with the second.
+
+## 2026-12-30: graph stores in an order that is fast to read
+
+- **Request** (maintainer): sort the edges and renumber the nodes when the graph stores are written, before the trainings at 0.25°.
+- **Change:** `write_graphs` renumbers the nodes of every mesh (reverse Cuthill-McKee) and sorts the edges by receiver before it builds the
+  encoders and decoders; the `--msh` file has the same numbers as the store.
+- **Check:** rebuilt from the present meshes, `uniform_120km` and `uniform_50km` equal the reordered copies timed on one A100 (5 % and 3 % less time
+  per step); the encoders and decoders connect the same places on every level, up to the 20 / 80 / 320 km hierarchy. The order takes 1.2 s there.
+- **To do:** the stores for the 0.25° trainings must be made again; models saved with the present ones run only on those.

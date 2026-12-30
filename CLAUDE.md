@@ -778,7 +778,8 @@ between seeds. Not tested at 0.25°, where most neighbouring points shared a pos
   20 km), the sum of the encoder 4.0 instead of 6.9 (20 km: slower). That is about 0.5 % of a step.
   To measure on GH200. **Order of nodes and edges** (same day, reordered copies of the stores, with the tables): edges sorted by receiver
   make a step 3 % faster at 120 km and 50 km; nodes renumbered too (reverse Cuthill-McKee), 5 % and 3 %. Sorting does not
-  replace the table: with scatters a step is 6 % slower on the sorted meshes. Not done: see TODO.md.
+  replace the table: with scatters a step is 6 % slower on the sorted meshes. The mesh commands write both orders since
+  30 Dec 2026 ("Graph stores"); older stores work as before, only slower.
 - `layer_norm_kernel = "transformer_engine"` (30 Dec 2026, default `"xla"`) computes the layer normalizations with NVIDIA's Transformer Engine
   (`gnn/layer_norm.py`), which the training image has and the package does not require: where a trial call fails (no GPU, no library, no
   kernels for the GPU), XLA takes over with a warning. Same parameters, so models and checkpoints move between the two; values differ by rounding. No forward mode nor second
@@ -1019,7 +1020,12 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   - root attributes `levels`, `radius_query_fraction_edge_length` and `decoder_circumradius_factor`; `/grid`: `lat`, `lon`, boolean `mask` (the
     unmasked points, row-major, are the grid nodes);
   - `/mesh<l>`, finest first: `vertices` (Earth-centred metres), `faces`, `edges` (the processor's, directed, sender
-    first), `mesh_size`, `size_<field>`, attributes `description` and `license`;
+    first), `mesh_size`, `size_<field>`, attributes `description` and `license`. **Order** (30 Dec 2026, `write_graphs`): the
+    nodes of every mesh are renumbered with reverse Cuthill-McKee (`graphs.mesh.nearby_node_order`), so that the two ends
+    of an edge are a median 440 positions apart instead of 34,127 at 50 km (766 instead of 136,717 at 20 km), and the
+    edges sorted by receiver: faster steps ("Memory controls") and 15–25 % smaller stores. The icosahedral multi-mesh in a
+    store therefore no longer has its coarser levels' nodes first. The graphs are the same, but their digest is not: a
+    model saved with a store from before runs only on that store;
   - `/grid_to_mesh0`, `/mesh<l-1>_to_mesh<l>`: encoders (`senders`, `receivers`), radius query from the lower level's
     nodes, radius `radius_query_fraction_edge_length` × the longest triangle edge at each vertex;
   - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: decoders, the 3 vertices of each receiver's closest face, with the

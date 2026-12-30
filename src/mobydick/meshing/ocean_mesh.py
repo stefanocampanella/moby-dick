@@ -216,7 +216,8 @@ def write_ocean_mesh(
   if any(coarser >= finer for finer, coarser in itertools.pairwise(counts)):
     listed = ", ".join(f"{count:,}" for count in counts)
     raise LevelOrderError(f"The levels must be given finest first; they have {listed} vertices")
-  write_graphs(output_path, meshes, grid, configs.graph, size_fields, overwrite=overwrite)
-  for mesh, path in zip(meshes, paths, strict=True):
+  graphs = write_graphs(output_path, meshes, grid, configs.graph, size_fields, overwrite=overwrite)
+  # The meshes of the store, whose nodes are renumbered: the same node has the same number in both.
+  for mesh, path in zip(graphs.meshes, paths, strict=True):
     if path is not None:
       write_msh(configs, mesh, path)

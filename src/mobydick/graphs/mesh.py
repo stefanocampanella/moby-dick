@@ -150,6 +150,38 @@ def faces_to_edges(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
   return senders[keep], receivers[keep]
 
 
+def nearby_node_order(graph: MeshGraph) -> np.ndarray:
+  """An order of the nodes of `graph` (the old index of each new node) that gives neighbours close indices, whatever
+  the order the mesh was made in: reverse Cuthill-McKee on the edges, taken in both directions."""
+  num_nodes = len(graph.vertices)
+  senders, receivers = graph.edges
+  adjacency = sparse.coo_matrix(
+    (np.ones(len(senders), dtype=np.int8), (senders, receivers)), shape=(num_nodes, num_nodes)
+  )
+  return csgraph.reverse_cuthill_mckee((adjacency + adjacency.T).tocsr(), symmetric_mode=True)
+
+
+def reorder_nodes(mesh: MeshData, order: np.ndarray) -> MeshData:
+  """The same mesh with its nodes in `order` (the old index of each new node) and its edges sorted by receiver, then
+  sender. The faces keep their order and orientation."""
+  graph = mesh.mesh_graph
+  new_index = np.empty(len(order), dtype=np.int64)
+  new_index[order] = np.arange(len(order))
+  senders, receivers = (new_index[np.asarray(ends)] for ends in graph.edges)
+  by_receiver = np.lexsort((senders, receivers))
+  return dataclasses.replace(
+    mesh,
+    mesh_graph=dataclasses.replace(
+      graph,
+      vertices=graph.vertices[order],
+      faces=new_index[np.asarray(graph.faces)],
+      edges=(senders[by_receiver], receivers[by_receiver]),
+      node_tags=None if graph.node_tags is None else graph.node_tags[order],
+    ),
+    mesh_size=None if mesh.mesh_size is None else mesh.mesh_size[order],
+  )
+
+
 # Largest number of nodes whose edge codes fit in uint64: num_nodes**2 <= 2**64.
 MAX_NODES_FOR_EDGE_CODES = 2**32
 

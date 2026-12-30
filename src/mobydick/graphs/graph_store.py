@@ -20,8 +20,9 @@ with consolidated metadata, one group per node set or graph, read and written wi
 - `/grid`: coordinates `lat`, `lon` and the boolean `mask` (lat, lon), whose unmasked points are the grid nodes
   (row-major);
 - `/mesh<l>`, l = 0 the finest: `vertices` [node, 3] (WGS84 Earth-centred, metres), `faces` [face, 3], `edges`
-  [edge, 2] (the processor's directed edges, sender first), `mesh_size` and `size_<field>` per size field (metres, at
-  the nodes), attributes `description` and `license`;
+  [edge, 2] (the processor's directed edges, sender first; `write_graphs` sorts them by receiver and numbers
+  neighbouring nodes close to each other), `mesh_size` and `size_<field>` per size field (metres, at the nodes),
+  attributes `description` and `license`;
 - `/grid_to_mesh0`, `/mesh<l-1>_to_mesh<l>`: the encoders, `senders` and `receivers` [edge];
 - `/mesh0_to_grid`, `/mesh<l>_to_mesh<l-1>`: the decoders, `senders`, `receivers` and `weights` [edge].
 Indices start at 0. Every array is one chunk (graphs are read whole), compressed with Blosc (zstd, byte shuffling).
@@ -42,7 +43,7 @@ from mobydick.geometry.gis import cartesian_crs
 from mobydick.geometry.grid import Grid
 from mobydick.graphs import model_graphs
 from mobydick.graphs.config import GraphConfig
-from mobydick.graphs.mesh import MeshData, MeshGraph
+from mobydick.graphs.mesh import MeshData, MeshGraph, nearby_node_order, reorder_nodes
 from mobydick.graphs.model_graphs import Bipartite, ModelGraphs
 
 logger = logging.getLogger(__name__)
@@ -223,10 +224,18 @@ def write_graphs(
   size_fields: Sequence[Mapping[str, np.ndarray] | None] | None = None,
   *,
   overwrite: bool = False,
-) -> None:
+) -> ModelGraphs:
   """Build the graphs of a model on `grid` and `meshes` (finest first) and write them, with the meshes' size fields,
-  to the graph store `output_path` (replaced with overwrite)."""
+  to the graph store `output_path` (replaced with overwrite). The nodes of each mesh are renumbered so that neighbours
+  are close in memory, and the edges sorted by receiver: a model reads them faster. Returns the graphs as written."""
+  orders = [nearby_node_order(mesh.mesh_graph) for mesh in meshes]
+  meshes = [reorder_nodes(mesh, order) for mesh, order in zip(meshes, orders, strict=True)]
+  size_fields = [
+    {name: np.asarray(values)[order] for name, values in (fields or {}).items()}
+    for fields, order in zip(size_fields or [None] * len(meshes), orders, strict=True)
+  ]
   graphs = model_graphs.build(
     meshes, grid, configs.radius_query_fraction_edge_length, configs.decoder_circumradius_factor
   )
   write_graph_store(output_path, graphs, size_fields, overwrite=overwrite)
+  return graphs

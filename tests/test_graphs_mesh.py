@@ -18,6 +18,8 @@
 # pytest and updated for this fork.
 """Tests for mobydick.graphs.mesh (the merging tests come from the legacy icosahedral_mesh tests)."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -132,3 +134,56 @@ def _octahedron(radius: float = 1.0) -> mesh_graph.TriangleMesh:
   vertices = radius * np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=float)
   faces = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1], [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4]])
   return mesh_graph.TriangleMesh(vertices=vertices, faces=faces)
+
+
+def _shuffled(splits: int = 3) -> mesh_graph.MeshData:
+  """An icosahedral mesh, with only the edges of its triangles, whose nodes are in random order and have a mesh size and
+  node tags of their own: what a mesh generator may give."""
+  mesh = icosahedral.get_multi_mesh_data(splits)
+  num_nodes = len(mesh.mesh_graph.vertices)
+  graph = dataclasses.replace(
+    mesh.mesh_graph, edges=mesh_graph.faces_to_edges(mesh.mesh_graph.faces), node_tags=np.arange(num_nodes) + 1
+  )
+  mesh = dataclasses.replace(mesh, mesh_graph=graph, mesh_size=np.arange(num_nodes, dtype=float))
+  return mesh_graph.reorder_nodes(mesh, np.random.default_rng(0).permutation(num_nodes))
+
+
+def test_reordered_nodes_give_the_same_mesh():
+  """Renumbering the nodes moves everything that belongs to a node with it (position, mesh size, tag), and the faces and
+  edges connect the same nodes as before; the edges end up sorted by receiver, then sender. An index left behind would
+  connect distant nodes without any error."""
+  mesh = _shuffled()
+  order = mesh_graph.nearby_node_order(mesh.mesh_graph)
+  np.testing.assert_array_equal(np.sort(order), np.arange(len(mesh.mesh_graph.vertices)))
+  result = mesh_graph.reorder_nodes(mesh, order)
+  old, new = mesh.mesh_graph, result.mesh_graph
+  assert mesh.mesh_size is not None and result.mesh_size is not None
+  assert old.node_tags is not None and new.node_tags is not None
+  np.testing.assert_array_equal(new.vertices, old.vertices[order])
+  np.testing.assert_array_equal(result.mesh_size, mesh.mesh_size[order])
+  np.testing.assert_array_equal(new.node_tags, old.node_tags[order])
+  np.testing.assert_array_equal(order[new.faces], old.faces)
+  senders, receivers = new.edges
+  np.testing.assert_array_equal(np.lexsort((senders, receivers)), np.arange(len(senders)))
+  assert len(senders) == len(old.edges[0])
+  assert set(zip(order[senders], order[receivers], strict=True)) == set(zip(*old.edges, strict=True))
+
+
+def test_neighbours_get_close_indices():
+  """The order puts neighbours near each other in memory, whatever the order of the mesh: on a mesh of 642 nodes in random
+  order, the two ends of an edge are far less apart than the hundreds of positions they start with."""
+  mesh = _shuffled()
+  result = mesh_graph.reorder_nodes(mesh, mesh_graph.nearby_node_order(mesh.mesh_graph))
+  before, after = (np.abs(np.subtract(*data.mesh_graph.edges)) for data in (mesh, result))
+  assert np.median(before) > 150 and after.max() < 70
+
+
+def test_the_order_covers_separate_pieces():
+  """A mesh in pieces (enclosed seas), with a node in no edge, still gets every node once: the order is made piece by
+  piece."""
+  graph = mesh_graph.MeshGraph(
+    vertices=np.eye(7, 3),
+    faces=np.array([[0, 2, 4], [1, 3, 5]]),
+    edges=(np.array([0, 2, 4, 1]), np.array([2, 4, 0, 3])),
+  )
+  np.testing.assert_array_equal(np.sort(mesh_graph.nearby_node_order(graph)), np.arange(7))

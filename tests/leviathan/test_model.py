@@ -26,7 +26,7 @@ from jax.extend.core import subjaxprs
 
 from mobydick.gnn import edge_sums
 from mobydick.graphs import icosahedral, model_graphs
-from mobydick.graphs.mesh import faces_to_edges
+from mobydick.graphs.mesh import faces_to_edges, nearby_node_order, reorder_nodes
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.model import Leviathan, _check_rollout_inputs
 from mobydick.predictors.casting import Bfloat16Cast
@@ -134,6 +134,21 @@ def _transformed(tiny_model, graphs, steps, decoder="interpolation", **options):
 
 def _zos(prediction) -> np.ndarray:
   return np.asarray(xarray_jax.unwrap_data(prediction["zos"]), np.float32)
+
+
+@pytest.mark.parametrize("decoder", ["interpolation", "gnn"])
+def test_the_numbering_of_the_mesh_nodes_does_not_matter(tiny_model, decoder):
+  """The graph stores hold the nodes in an order that is fast to read: with the same parameters the predictions are those
+  of the mesh as it was made, up to the rounding of sums taken in another order."""
+  graphs = _hierarchy(tiny_model)
+  meshes = [reorder_nodes(mesh, nearby_node_order(mesh.mesh_graph)) for mesh in graphs.meshes]
+  reordered = model_graphs.build(meshes, graphs.grid, 0.6, 1.5)
+  assert reordered.digest() != graphs.digest()
+  models = [_transformed(tiny_model, each, (1, 1, 1), decoder) for each in (graphs, reordered)]
+  params = models[0].init(jax.random.PRNGKey(0), *tiny_model.batch)
+  expected, got = (_zos(model.apply(params, None, *tiny_model.batch)) for model in models)
+  assert np.abs(expected).max() > 0.01
+  np.testing.assert_allclose(got, expected, atol=1e-5)
 
 
 @pytest.mark.parametrize("steps", [1, (1, 1), (1, 1, 1, 1, 1)])

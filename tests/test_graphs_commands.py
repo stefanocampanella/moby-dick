@@ -45,8 +45,8 @@ def _write_config(tmp_path: pathlib.Path, mask_path: str, extra: str = "") -> pa
 
 
 def test_make_icosahedral_mesh(tmp_path, mask_path):
-  """The CLI writes the multi-mesh of the config so that reading it gives it back: vertices, finest faces, the edges
-  of all levels in order (also those that are not edges of the finest faces), GraphCast's mesh size, the spatial
+  """The CLI writes the multi-mesh of the config so that reading it gives it back, with its nodes renumbered: vertices,
+  finest faces, the edges of all levels (also those that are not edges of the finest faces), GraphCast's mesh size, the spatial
   reference system, description and license; with the grid of the mask and the graphs between them."""
   output = tmp_path / "out" / "icosahedral.zarr"
   result = CliRunner().invoke(
@@ -59,10 +59,16 @@ def test_make_icosahedral_mesh(tmp_path, mask_path):
 
   expected = icosahedral.get_multi_mesh_data(SPLITS)
   graph, expected_graph = mesh_data.mesh_graph, expected.mesh_graph
-  np.testing.assert_array_equal(graph.vertices, expected_graph.vertices)
-  np.testing.assert_array_equal(graph.faces, expected_graph.faces)
-  np.testing.assert_array_equal(graph.edges[0], expected_graph.edges[0])
-  np.testing.assert_array_equal(graph.edges[1], expected_graph.edges[1])
+  # The index in the multi-mesh of each node of the store.
+  order = np.linalg.norm(graph.vertices[:, None] - expected_graph.vertices[None], axis=-1).argmin(axis=1)
+  np.testing.assert_array_equal(np.sort(order), np.arange(len(expected_graph.vertices)))
+  np.testing.assert_array_equal(graph.vertices, expected_graph.vertices[order])
+  np.testing.assert_array_equal(order[graph.faces], expected_graph.faces)
+  edges, expected_edges = (
+    np.stack(ends, axis=1) for ends in ([order[ends] for ends in graph.edges], expected_graph.edges)
+  )
+  np.testing.assert_array_equal(np.unique(edges, axis=0), np.unique(expected_edges, axis=0))
+  assert len(edges) == len(expected_edges)
   # The coarser levels add edges that the finest faces do not have.
   assert len(graph.edges[0]) > 3 * len(graph.faces)
   assert _same_crs(graph.spatial_reference_system, expected_graph.spatial_reference_system)

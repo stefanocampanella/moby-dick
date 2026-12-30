@@ -115,8 +115,9 @@ def test_make_ocean_mesh(coastline):
   assert latitudes[boundary].max() < COAST_LATITUDE + 0.5
   assert np.isin(np.arange(len(vertices)), graph.faces).all()
   senders, receivers = faces_to_edges(graph.faces)
-  np.testing.assert_array_equal(graph.edges[0], senders)
-  np.testing.assert_array_equal(graph.edges[1], receivers)
+  by_receiver = np.lexsort((senders, receivers))
+  np.testing.assert_array_equal(graph.edges[0], senders[by_receiver])
+  np.testing.assert_array_equal(graph.edges[1], receivers[by_receiver])
   # The grid is the mask's, with an encoder to the mesh and a decoder from it to every grid node.
   grid = get_grid(coastline / "mask")
   for got, want in zip(graphs.grid, grid, strict=True):
