@@ -987,8 +987,19 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were
   | 4 | 64.4 GiB, host 73.6 | 67.9 GiB, host 36.9 |
 
   An A100 of 64 GB (60.25 GiB usable) holds one step only. 20 km x 8 alone with 8 bits and 4 steps: 55.3 GiB, host 30.3, 40.4 s.
-- **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading and
-  edge chunks. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
+- **The same with the code of 30 Dec 2026** (tables, layer normalizations before and after the MLPs; offloading and `compress_step_inputs`, host 36.9
+  GiB; plans on an A100, the time where it ran):
+
+  | Autoregressive steps | edge chunks | without | edge chunks, Transformer Engine |
+  |---|---|---|---|
+  | 1 | 52.7 GiB, 10.7 s | 65.2 GiB | 52.1 GiB, 10.2 s |
+  | 4 | 66.7 GiB | 67.4 GiB | |
+  | 6 | 71.2 GiB | 71.8 GiB | 71.1 GiB |
+
+  From 4 steps on the chunks save under 1 GiB, and they cost time where it was measured (14 % at 50 km x 16 with offloading): on a GH200, where all of these should
+  fit, try without them first. In most cases XLA recomputes operations of its own to come near its limit, so plans for another GPU may differ.
+- **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading, and by the
+  plans above 6 steps too. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
   with 0 workers (memfit of 29 Oct; the 858 GB of a node seem to include the GPUs' memory, about 370 GB in use). The windows
   of 11 days of the rollouts, about 9.5 GB each, are the main risk. At 4.5–7 s per update on one step, the 45,000 updates of `production_run.toml`
   (64,000 of one step with its 6 autoregressive steps, and 3 % for validation) take 82–128 h, 660–1,030 node-h on 8 nodes; most likely about

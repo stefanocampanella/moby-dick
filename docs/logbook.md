@@ -2854,3 +2854,10 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   GNN decoder in the 120 / 300 km hierarchy and ties with it on one mesh (validation loss, one seed each), and saves 19 GiB at 0.25°. `gnn` stays
   as the reference.
 - **To do:** the comparison again with the present layer normalizations and at 0.25°, among the experiments to repeat with JUBE (TODO.md).
+
+## 2026-12-30: memory of the 20 km hierarchy with the present code
+
+- **Request** (maintainer): whether `hierarchy_20km_coast_20km` with several autoregressive steps still fits (one node of Leonardo, 8 minutes).
+- **Result:** with offloading and 8 bits 52.7, 66.7 and 71.2 GiB are planned for 1, 4 and 6 autoregressive steps, under the 80–85 usable on a GH200. Table in
+  CLAUDE.md, "20 km meshes at 0.25°".
+- **Insight:** edge chunks save 12.5 GiB on one autoregressive step, but under 1 GiB on 4 and 6, where the memory was thought to need them.
