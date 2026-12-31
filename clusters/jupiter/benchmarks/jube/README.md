@@ -153,7 +153,7 @@ These follow from the dataloader investigations (login-node `test_dataloader.py`
 - Profiling in the Grain workers is turned off, since its servers would perturb the measurement.
 
 The training configuration is `configs/training/production_run.toml` with the mesh, the message passing steps,
-`training_steps`, `seed` and
+the offloading and compression of their inputs (off, but with the tag `offload`), `training_steps`, `seed` and
 `checkpoints.save_interval_steps` overridden, so the benchmark follows changes to the model configuration.
 Jobs run `scripts/train.sh` with `--config-dir`, `--output-dir`, `--train-dir` and `--tb-dir` in the
 workpackage directory. It binds SquashFS images and zarr directories

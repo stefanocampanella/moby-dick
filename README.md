@@ -54,8 +54,8 @@ the one-step model out over several days, each from the prediction of the one be
 
 **Meshes** are generated from coastline shapefiles with seamsh and gmsh,
 from the size fields of a TOML config (uniform, shore proximity, bathymetry). `configs/mesh` has uniform meshes from 25
-to 120 km. The best configuration so far is a 50 km mesh with 16 message passing steps
-(`configs/training/production_run.toml`). An icosahedral multi-mesh as in GraphCast is available for comparison
+to 200 km and hierarchies. The production model (`configs/training/production_run.toml`) runs on a hierarchy of a 20 km and an 80 km mesh, with
+`[8, 8, 8]` message passing steps down and up (`docs/mesh-hierarchy.md`). An icosahedral multi-mesh as in GraphCast is available for comparison
 (experimental).
 
 **Training** is data parallel over GPUs and nodes (JAX `shard_map`), in bfloat16. It runs on any number of nodes, saves
@@ -107,14 +107,14 @@ Every step is a subcommand of `moby-dick`, configured by a TOML file in `configs
 | `moby-dick compute-scales STORE OUTPUT` | the mean, standard deviation and daily change of the store per variable and level, by which training normalizes |
 | `moby-dick make-ocean-mesh CONFIG OUTPUT.zarr [--msh FILE]` | generate an ocean mesh (`configs/mesh/`) and the model's graphs on the grid of the mask, a Zarr graph store |
 | `moby-dick make-icosahedral-mesh CONFIG OUTPUT.zarr` | the same for the icosahedral multi-mesh (experimental) |
-| `moby-dick make-ocean-mesh configs/mesh/hierarchy_50km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
+| `moby-dick make-ocean-mesh configs/mesh/hierarchy_20km_80km_coast_20km.toml OUTPUT.zarr` | a hierarchy of ocean meshes (`[[levels]]`) in one graph store, with the graphs between levels |
 | `moby-dick graph-statistics CONFIG REGIONS [--json OUTPUT.json]` | statistics of the graphs of a graph store (`configs/analysis/`) |
 | `moby-dick train CONFIG OUTPUT TRAIN_DIR [--continue]` | train a model (`configs/training/`) and save it to the directory `OUTPUT` |
 | `moby-dick evaluate CONFIG MODEL OUTPUT` | the errors of a saved model and of persistence over the validation days, in the units of the fields, by day and level |
 
 Paths of inputs in the TOML files (the training store, its scales, graph stores, the mask, the coastline, the bathymetry)
 are relative to one data directory, `moby-dick --data-dir DIR COMMAND …` or the environment variable
-`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/uniform_50km.zarr`; absolute paths and URLs are used
+`MOBYDICK_DATA_DIR` (default: the current directory), e.g. `geometry/hierarchy_20km_80km_coast_20km.zarr`; absolute paths and URLs are used
 as they are. Paths given as arguments (settings files, outputs) are relative to the current directory.
 
 A saved model is a Zarr directory, like the data and the graph stores: the parameters (group `params`, one array per

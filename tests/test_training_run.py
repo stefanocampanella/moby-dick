@@ -89,7 +89,7 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
   (data / "geometry").mkdir(parents=True)
   (data / "dataset").symlink_to(training_store_path)
   (data / "scales").symlink_to(scales_path)
-  graph = data / "geometry" / "uniform_50km.zarr"
+  graph = data / "geometry" / "mesh.zarr"
   write_graph_store(graph, model_graphs.build([icosahedral.get_multi_mesh_data(1)], get_grid(mask_path), 0.6, 1.5))
 
   text = PRODUCTION_CONFIG.read_text()
@@ -104,11 +104,12 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
       'forcing_variables = ["ssrd", "tp", "tp_wet", "year_progress_sin", "year_progress_cos"]',
     ),
     (r"^latent_size = \d+", "latent_size = 8"),
-    (r"^gnn_msg_steps = \d+", "gnn_msg_steps = 2"),
+    (r"^gnn_msg_steps = .*?$", "gnn_msg_steps = 2"),
     (
       r"^\[model.per_variable_weights\].*?(?=^# Graph store)",
       "[model.per_variable_weights]\nzos = 0.5\nthetao = 1.0\n\n",
     ),
+    (r"^path = \"geometry/.*?$", 'path = "geometry/mesh.zarr"'),
     (r"^io_threads = \d+", "io_threads = 2"),
     (r"^train_end = .*?$", "train_end = 2020-02-28"),
     (r"^local_batch_size = \d+", "local_batch_size = 4"),
@@ -213,7 +214,7 @@ def test_evaluate(setup, tmp_path):
   assert errors["time"].values.min() > np.datetime64("2020-02-29") and errors.sizes["time"] == 4
 
   store = open_store(str(setup["data"] / "dataset"), 1).load()
-  decoded = read_graph_store(setup["data"] / "geometry" / "uniform_50km.zarr").decoded_grid_mask()
+  decoded = read_graph_store(setup["data"] / "geometry" / "mesh.zarr").decoded_grid_mask()
   weights = (store["areacello"] * store["seafrac"]).astype(np.float64) * xr.DataArray(decoded, dims=("lat", "lon"))
   days = errors["time"].values
   for name, area in (("thetao", weights), ("zos", weights.isel(depth=0, drop=True))):

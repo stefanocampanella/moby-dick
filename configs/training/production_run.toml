@@ -6,7 +6,8 @@ description = """
   49 depth levels, forced by atmospheric variables. \
   This model is trained on ARCO-OCEAN data from 01-01-1993 to 30-06-2019, \
   and can be causally evaluated on later years. \
-  It uses a global ocean mesh with uniform target mesh size of 50 km and 16 message passing steps. \
+  It uses a hierarchy of two global ocean meshes, with target mesh sizes of 20 km and 80 km, and 8 message passing steps \
+  on the fine mesh, 8 on the coarse one and 8 more on the fine one. \
   Leviathan derives from GraphCast, described in the paper \
   `GraphCast: Learning skillful medium-range global weather forecasting`(https://arxiv.org/abs/2212.12794). \
   For a description of the model, see the README at \
@@ -75,9 +76,9 @@ input_duration = "1D"
 # The model to train (mobydick.models.MODELS).
 architecture = "leviathan"
 latent_size = 512
-# Mesh x message passing study (docs/jupiter-hackathon/results/mesh_msg-2026-10-29): 50 km x 16 steps has the lowest
-# validation loss for its cost; 40 km x 16 is 1.4 % lower at 2.2x the step time and needs edge_chunk_size = 262144.
-gnn_msg_steps = 16
+# Steps along the V-cycle: on the 20 km mesh, on the 80 km one, and on the 20 km one again. As many as fit on the fine mesh, for
+# the reach of 8 steps on a 120 km mesh, about 1,050 km a day (docs/mesh-hierarchy.md).
+gnn_msg_steps = [8, 8, 8]
 hidden_layers = 1
 # How the grid takes the result of the mesh: "interpolation" (of the change of the latent state, much less memory), or "gnn", as
 # in GraphCast.
@@ -92,9 +93,10 @@ so = 1.0
 uo = 1.0
 vo = 1.0
 
-# Graph store written by moby-dick make-ocean-mesh: the grid and its mask, the mesh and the graphs of the model.
+# Graph store written by moby-dick make-ocean-mesh: the grid and its mask, the meshes and the graphs of the model
+# (configs/mesh/hierarchy_20km_80km_coast_20km.toml).
 [graph]
-path = "geometry/uniform_50km.zarr"
+path = "geometry/hierarchy_20km_80km_coast_20km.zarr"
 
 # Value of missing inputs and targets.
 [mask]
@@ -129,10 +131,10 @@ asinh = []
 
 [policy]
 # Keep the inputs of the message passing steps, encoder and GNN decoder included, in host memory (less device memory,
-# slower steps).
-offload_step_inputs = false
+# slower steps). Needed on this hierarchy; above 64 GB per process, XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB must be raised.
+offload_step_inputs = true
 # Keep those inputs in 8 bits instead of bfloat16, on the device or the host: half their memory, slightly other gradients.
-compress_step_inputs = false
+compress_step_inputs = true
 # Remat options of the blocks: prevent_cse (without it XLA keeps much of what remat should discard outside the scan) and
 # scan over message passing.
 prevent_cse = true

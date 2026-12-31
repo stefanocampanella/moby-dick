@@ -492,7 +492,7 @@ code. ARCO-OCEAN no longer publishes statistics.
   0.153 · N^−0.060 within 0.6 %. The coast- and depth-refined `lambrechts*` meshes are worse at equal node count:
   mini +1.1 %, coarse +1.5 %, full `lambrechts` (116k nodes, 25–30 km on shelves and coasts, up to ~200 km offshore)
   +9.7 %, i.e. 10.6 % worse than uniform 60 km at the same step time, and worse than uniform 120 km × 16; only `zos`
-  gains (−4.7 %), currents and sea-ice thickness lose 14–18 %. The uniform 50 km × 16 stays the configuration to use.
+  gains (−4.7 %), currents and sea-ice thickness lose 14–18 %. The uniform 50 km × 16 stayed the configuration to use until 31 Dec 2026 (`docs/mesh-hierarchy.md`).
 - SquashFS images for the dataloader benchmarks, on the same filesystem as the stores (fair comparison):
   `$FSCRATCH/graphcast/data/anomalies/squashfs/{zarr_v2,zarr_v3_lexi,zarr_v3_colexi}.sqsh`, written on a login node
   by `mksquashfs.sh` there, with the settings of the earlier raw-data images (deleted on 3 Nov 2026) (from
@@ -562,8 +562,9 @@ no `data`; only `meshing` (not its `config`) imports gmsh and seamsh; `mobydick.
 `mobydick.graphs.graph_store` load no JAX, Grain or Orbax. The mesh notebooks still import the old module paths
 (`mobydick.mesh_graph`, `dataloader_utils`, …) until their own refactoring.
 
-**Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the best configuration:
-50 km mesh × 16 message passing steps, 40,000 steps, validation; `demo_5000.toml` is a
+**Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the production model:
+since 31 Dec 2026 the hierarchy of a 20 km and an 80 km mesh, `[8, 8, 8]` message passing steps, 512 values per edge, step inputs in 8 bits on the host
+(`docs/mesh-hierarchy.md`: reach, skill at 1°, memory; before, 50 km × 16), 45,000 updates, validation; `demo_5000.toml` is a
 5000-step demo on 8 nodes) validated by pydantic models in `training/config.py` (`TrainingConfig` with sections
 task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), graph
 (the graph store), mask (only `fill_value`), dataset, grain_dataset, normalization, policy, optimizer, checkpoints, …). Paths in the
@@ -862,6 +863,8 @@ persistence after one day, mean over the levels, 128 dates from Jul 2019 to Dec 
   steps): likely, not certain. The three validation losses were within 1.2 % at 1,000 steps and 0.4 % at 2,000; they
   part after that.
 - Not compared at equal cost: 120 km x 8 could train for 70-85 % more steps in the same time.
+- **The gain is gone with the present layer normalizations and optimizer** (31 Dec 2026, one seed): 120 km x 8 0.04461, `[4, 8, 4]` 0.04470,
+  `[4, 16, 4]` 0.04478, `[2, 8, 2]` 0.04578; the same order over 10 days (`docs/mesh-hierarchy.md`).
 
 **Decoders in longer runs at 1°** (26 Dec 2026): the runs above against the same with `decoder = "gnn"` (in the hierarchy a message
 passing step to the finer mesh too, as MultiScale MeshGraphNets), same code but for that step (sums in bfloat16 where
@@ -921,7 +924,7 @@ only, too large to run.
   | interpolation | none | 44.0 GiB, 2.57 s | | 55.1 GiB, 12.5 s |
   | interpolation | offloading | 18.1 GiB, 4.74 s | | 27.1 GiB, 21.2 s |
 
-- **`production_run.toml` should fit on a GH200 of 96 GB, narrowly in its last phase:** with the GNN decoder, its default until 30 Dec 2026, about 76 GiB in a training with 4 steps (65 in
+- **`production_run.toml`, on 50 km x 16 until 31 Dec 2026, should fit on a GH200 of 96 GB, narrowly in its last phase:** with the GNN decoder, its default until 30 Dec 2026, about 76 GiB in a training with 4 steps (65 in
   the phase of one step), against a limit of about 85. With 6 steps (since 29 Dec 2026, not measured) about 80, at the rate from 2 to 4
   steps; with the interpolating decoder about 57 with 4 steps (46 with one), and 4 more with the layer normalizations of 30 Dec 2026: measure it first, and offload the step inputs if it does not fit. On 64 GB its phase of 4 steps needs offloading with the GNN decoder (36.7
   GiB; edge chunks alone, 62.3, are enough for one step only); the interpolating one needs neither.
@@ -1001,7 +1004,7 @@ whole hierarchy (20 / 80 / 320 km) with [4, 4, 8, 4, 4]. The first two rows were
   XLA's recomputation saves 13.5 GiB in the case without chunks at 4 steps, and costs time (not measured). It seems to count the offloaded states in
   host memory against the GPU's limit (it started at 92 GiB, device and host together, where the device needed 59), so it may act where there is room. On a
   GH200: time both, with and without chunks.
-- **Estimate for the hierarchy on JUPITER** (27 Dec 2026, not measured): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading, and by the
+- **Estimate for the 20 / 80 / 320 km hierarchy on JUPITER** (27 Dec 2026, not measured; for the production one, see `docs/mesh-hierarchy.md`): 4 steps fit in the 80–85 GiB usable of a GH200 with offloading, and by the
   plans above 6 steps too. The host needs `compress_step_inputs`: 159 GB per node offloaded instead of 316, where 260–300 were free
   with 0 workers (memfit of 29 Oct; the 858 GB of a node seem to include the GPUs' memory, about 370 GB in use). The windows
   of 11 days of the rollouts, about 9.5 GB each, are the main risk. At 4.5–7 s per update on one step, the 45,000 updates of `production_run.toml`
@@ -1014,7 +1017,8 @@ the training store (zarr or SquashFS, read with xarray-tensorstore) fed through 
 workers; inputs and residuals are normalized with the scales, and the boolean surface mask (from `moby-dick compute-mask`) comes
 from the graph store. With the previous dataloader (zarr-python, standardizing per sample), host memory limited Grain to
 about 2 workers at all 50 depth levels. With the new one (29 Oct 2026) every setting from 0 x 4 to 4 x 2 keeps the
-GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 1 worker x 2 threads.
+GPUs busy at 50 levels and 8 x 2 runs out of host memory; the `.env` default is 0 workers x 2 threads
+since 31 Dec 2026 (1 worker before), for the host memory that the production model's step inputs take.
 
 **Meshes**: `meshing/` (seamsh, coastline shapefiles; the `mesh` extra: `ocean_mesh.py`, `size_fields.py`,
 `coastline.py`, the command in `commands.py`) generates mesh files from `configs/mesh/*.toml`;
@@ -1215,7 +1219,7 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
     the 10 km coastline failed. `uniform_mini.toml` was removed.
   - **Not the meshes of before** (decided: accepted, documented): graph files made from the uniform configs before
     16 Dec 2026 (10 km coastline, strait refinement) are different meshes under the same names: do not mix them in
-    comparisons. `uniform_50km`, the production mesh, has 234,287 vertices (181,970 before, +29 %): check the GPU
+    comparisons. `uniform_50km`, the production mesh until 31 Dec 2026, has 234,287 vertices (181,970 before, +29 %): check the GPU
     memory (memfit) before production runs. The coarse meshes are no longer a resolution series (85–200 km: 77–122 k
     vertices), so the JUBE baseline (`uniform_120km`, about 3× its old size), `demo_5000` and the mesh studies are
     not comparable with earlier results.

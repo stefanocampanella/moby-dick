@@ -2865,3 +2865,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Steps of a hierarchy** (maintainer's question): `[4, 4, 8, 4, 4]` was chosen for a memory test, not by an experiment. MultiScale MeshGraphNets (arXiv
   2210.00612, appendix A.2) gives no rule; of its processors, 21 coarse steps instead of 11 brought nothing with one fine step before and after, and
   more than two fine steps seemed to help ("not investigated in further detail").
+
+## 2026-12-31: a hierarchy of two meshes for the production model
+
+- **Decision** (maintainer): 20 and 80 km meshes, `[8, 8, 8]` message passing steps, 512 values per edge. `production_run.toml`, the graph statistics' settings, the
+  benchmarks and JUPITER's environment follow; the mesh config is new (`hierarchy_20km_80km_coast_20km`). The optimizer waits for the runs of 20,000 steps.
+- **Experiments** at 1° on Leonardo (30–31 Dec, 5,000 updates, one seed): 256 and 128 values per edge lose 0.5 and 1.5 % over 10 days; `[4, 8, 4]` and `[4, 16, 4]` on
+  120 / 300 km tie with one 120 km mesh with 8 steps, `[2, 8, 2]` loses 1.5 %. The 4 % that a hierarchy gained on 25 Dec is gone with the present layer
+  normalizations and optimizer.
+- **Insight:** at 1° the steps on the fine mesh set the skill, and reach beyond about 1,050 km a day brings nothing. The hierarchy at 0.25° is there to give the 20 km mesh the
+  reach of 120 km x 8.
+- **Memory** at 0.25° (one A100): at most 72 GiB on the device up to 6 autoregressive steps, 64 GiB per GPU on the host. Estimated cost on JUPITER:
+  1,100–1,800 node-hours. All of it in `docs/mesh-hierarchy.md`.
