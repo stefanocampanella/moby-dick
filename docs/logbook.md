@@ -2883,4 +2883,5 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Decisions** (maintainer): the files that a trained model needs are hosted in ARCO-OCEAN's bucket, but are not part of that dataset: under
   `moby-dick/leviathan/res=0p25/`, only the current version (versions to be planned later), CC BY 4.0. Every store there ends in `.zarr`.
 - **Done:** `graph.zarr` (20 and 80 km, digest `0df50b6e…`) and a README uploaded and read back identical. Graph stores record the dataset snapshot of their mask.
-- **To do:** climatology, scales and parameters from JUPITER; saved models do not say yet which climatology they were trained with (TODO.md).
+- **To do:** climatology, scales and parameters from JUPITER. Saved models do not record their climatology and dataset snapshot: moby-dick's documentation
+  will say which they are when the parameters are published (maintainer).
