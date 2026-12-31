@@ -120,7 +120,8 @@ def test_shipped_configs_are_valid(path, data_dir):
   """Every shipped ocean mesh config validates and follows the conventions of its family, so that meshes of a family
   differ only in what their names say:
   - `uniform_<N>km`: a uniform field of N km, given in the description; `bathymetry_<N>km`: a bathymetry field and no
-    uniform field; `hierarchy_<N>km_coast_<C>km`: levels finest first, the finest of N km, each with one uniform field;
+    uniform field; `hierarchy_<N>km[_<M>km...]_coast_<C>km`: levels finest first, the finest of N km, each with one uniform
+    field (of N, M, ... km, where the name gives them all);
   - one coastline per config: the same uniform coarsening at every level (C km for a hierarchy), no strait refinement,
     and a shore-proximity field from the coarsening size whose field_max spans six rows of triangles (within the 5 km
     rounding), in every level coarser than the coastline;
@@ -148,15 +149,18 @@ def test_shipped_configs_are_valid(path, data_dir):
   elif family == "bathymetry":
     assert len(levels) == 1 and "bathymetry" in names[0] and "uniform" not in names[0]
   else:
-    assert rest[0] == "coast" and len(levels) > 1, path.name
+    *coarser, coast, _ = rest
+    assert coast == "coast" and len(levels) > 1, path.name
     assert all(level_names.count("uniform") == 1 for level_names in names)
     uniform = [next(field.value for field in level.fields if field.name == "uniform") for level in levels]
     assert uniform[0] == size and uniform == sorted(uniform)
+    if coarser:
+      assert uniform[1:] == [int(name.removesuffix("km")) * 1000 for name in coarser]
   (coarsening,) = {
     field.value for level in levels for field in level.coarsen_boundaries.fields if field.name == "uniform"
   }
   if family == "hierarchy":
-    assert coarsening == int(rest[1].removesuffix("km")) * 1000
+    assert coarsening == int(rest[-1].removesuffix("km")) * 1000
   for level in levels:
     assert BLACK_SEA_SEED in level.coarsen_boundaries.x0, level.name
     assert all(field.name != "point_refinement" for field in level.coarsen_boundaries.fields + level.fields)

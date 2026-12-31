@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Submit the GPU memory fit experiments (memfit sweep at all 50 levels, 30 steps, one repetition) into
-# results/<date>-<name>/, for the settings that matter for GPU memory. The defaults of production_run.toml: processor in a
-# scan, grid nodes only for connected grid points, nothing offloaded, no edge chunks.
-#   scan                    the defaults
+# results/<date>-<name>/, for the settings that matter for GPU memory. The settings of production_run.toml but for
+# the step inputs: on the device in bfloat16, unless a tag says otherwise.
+#   scan                    processor in a scan, nothing offloaded, no edge chunks
 #   scan-offload-0workers   offloading, with Grain threads only (less host memory for the loader)
 #   scan-chunks256k         edge updates in chunks of 262144 edges
 # Every case logs the memory XLA plans for a step ("Memory usage" in task-0.err), also when it does not fit.

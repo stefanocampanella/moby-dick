@@ -22,7 +22,7 @@ import click
 
 from mobydick.cli import options
 from mobydick.config import read_configs
-from mobydick.geometry.grid import get_grid
+from mobydick.geometry.grid import get_grid, get_grid_source
 from mobydick.graphs import icosahedral
 from mobydick.graphs.config import IcosahedralMeshConfig
 from mobydick.graphs.graph_store import check_output, write_graphs
@@ -76,4 +76,5 @@ def make_icosahedral_mesh(
     description=[configs.description] if configs.description else None,
     license=[configs.license] if configs.license else None,
   )
-  write_graphs(output_path, [mesh_data], grid, configs.graph, overwrite=overwrite)
+  source = get_grid_source(configs.graph.mask)
+  write_graphs(output_path, [mesh_data], grid, configs.graph, grid_source=source, overwrite=overwrite)

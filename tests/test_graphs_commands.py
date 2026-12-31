@@ -19,6 +19,8 @@ import pathlib
 import numpy as np
 import pyproj
 import pytest
+import xarray as xr
+import zarr
 from click.testing import CliRunner
 
 from mobydick.cli import cli
@@ -77,6 +79,20 @@ def test_make_icosahedral_mesh(tmp_path, mask_path):
   assert mesh_data.description == ["A test mesh"] and mesh_data.license == ["A test license"]
   np.testing.assert_array_equal(graphs.grid.mask, get_grid(mask_path).mask)
   assert graphs.num_levels == 1 and len(graphs.encoders[0].senders) > 0
+
+
+def test_the_store_says_which_dataset_its_mask_comes_from(tmp_path, mask_path):
+  """The graph store records the dataset and snapshot written in the mask's attributes, so that a published store can be
+  traced to the version of the data its grid was made from; the other attributes of the mask are not copied."""
+  mask = xr.open_dataarray(mask_path, engine="zarr").load()
+  source = {"input_dataset": "s3://bucket/dataset", "input_dataset_snapshot": "ABC"}
+  mask.assign_attrs(**source, history="made").to_zarr(tmp_path / "mask", zarr_format=3)
+  output = tmp_path / "icosahedral.zarr"
+  config = str(_write_config(tmp_path, str(tmp_path / "mask")))
+  result = CliRunner().invoke(make_icosahedral_mesh, [config, str(output)])
+  assert result.exit_code == 0, result.output
+  attributes = zarr.open_group(output, mode="r").attrs
+  assert {name: attributes.get(name) for name in source} == source and "history" not in attributes
 
 
 def test_settings_paths_are_relative_to_the_data_directory(tmp_path, mask_path, monkeypatch):

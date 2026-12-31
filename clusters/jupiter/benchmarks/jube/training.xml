@@ -155,10 +155,13 @@
             <sub source="(?m)^training_steps = [\d_]+" dest="training_steps = $steps" mode="regex"/>
             <sub source="(?m)^seed = \d+" dest="seed = $seed" mode="regex"/>
             <sub source='(?m)^path = "geometry/[^"]*"' dest='path = "geometry/$mesh_file"' mode="regex"/>
-            <sub source="(?m)^gnn_msg_steps = \d+" dest="gnn_msg_steps = $msg_steps" mode="regex"/>
+            <sub source="(?m)^gnn_msg_steps = .*$" dest="gnn_msg_steps = $msg_steps" mode="regex"/>
             <sub source="(?m)^save_interval_steps = [\d_]+" dest="save_interval_steps = $ckpt_interval" mode="regex"/>
             <sub source="(?m)^io_threads = \d+" dest="io_threads = $io_threads" mode="regex"/>
+            <!-- Off unless a tag asks for it: production_run.toml keeps the step inputs on the host, in 8 bits. -->
             <sub source="(?m)^offload_step_inputs = \w+" dest="offload_step_inputs = true" mode="regex" tag="offload"/>
+            <sub source="(?m)^offload_step_inputs = \w+" dest="offload_step_inputs = false" mode="regex" tag="!offload"/>
+            <sub source="(?m)^compress_step_inputs = \w+" dest="compress_step_inputs = false" mode="regex"/>
             <!-- One autoregressive step throughout, instead of the curriculum. -->
             <sub source="(?m)^autoregressive_steps = .*$" dest="autoregressive_steps = 1" mode="regex"/>
             <sub source="(?m)^best_metric = .*$" dest='best_metric = "valid_loss"' mode="regex"/>

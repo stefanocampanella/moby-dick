@@ -905,5 +905,6 @@ def test_shipped_settings_are_valid(data_dir):
   file is in the data directory."""
   directory = pathlib.Path(__file__).parents[1] / "configs" / "analysis"
   settings, regions_read = commands.read_settings(directory / "graph_statistics.toml", directory / "ocean_regions.toml")
-  assert settings.message_passing_steps == [16] and settings.graph == str(data_dir / "geometry/uniform_50km.zarr")
+  assert settings.message_passing_steps == [8, 8, 8]
+  assert settings.graph == str(data_dir / "geometry/hierarchy_20km_80km_coast_20km.zarr")
   assert len(settings.basin_connections) == 11 and len(regions_read.regions) == 18

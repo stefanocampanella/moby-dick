@@ -2865,3 +2865,41 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Steps of a hierarchy** (maintainer's question): `[4, 4, 8, 4, 4]` was chosen for a memory test, not by an experiment. MultiScale MeshGraphNets (arXiv
   2210.00612, appendix A.2) gives no rule; of its processors, 21 coarse steps instead of 11 brought nothing with one fine step before and after, and
   more than two fine steps seemed to help ("not investigated in further detail").
+
+## 2026-12-31: a hierarchy of two meshes for the production model
+
+- **Decision** (maintainer): 20 and 80 km meshes, `[8, 8, 8]` message passing steps, 512 values per edge. `production_run.toml`, the graph statistics' settings, the
+  benchmarks and JUPITER's environment follow; the mesh config is new (`hierarchy_20km_80km_coast_20km`). The optimizer waits for the runs of 20,000 steps.
+- **Experiments** at 1° on Leonardo (30–31 Dec, 5,000 updates, one seed): 256 and 128 values per edge lose 0.5 and 1.5 % over 10 days; `[4, 8, 4]` and `[4, 16, 4]` on
+  120 / 300 km tie with one 120 km mesh with 8 steps, `[2, 8, 2]` loses 1.5 %. The 4 % that a hierarchy gained on 25 Dec is gone with the present layer
+  normalizations and optimizer.
+- **Insight:** at 1° the steps on the fine mesh set the skill, and reach beyond about 1,050 km a day brings nothing. The hierarchy at 0.25° is there to give the 20 km mesh the
+  reach of 120 km x 8.
+- **Memory** at 0.25° (one A100): at most 72 GiB on the device up to 6 autoregressive steps, 64 GiB per GPU on the host. Estimated cost on JUPITER:
+  1,100–1,800 node-hours. All of it in `docs/mesh-hierarchy.md`.
+
+## 2026-12-31: the production graph store published
+
+- **Decisions** (maintainer): the files that a trained model needs are hosted in ARCO-OCEAN's bucket, but are not part of that dataset: under
+  `moby-dick/leviathan/res=0p25/`, only the current version (versions to be planned later), CC BY 4.0. Every store there ends in `.zarr`.
+- **Done:** `graph.zarr` (20 and 80 km, digest `0df50b6e…`) and a README uploaded and read back identical. Graph stores record the dataset snapshot of their mask.
+- **To do:** climatology, scales and parameters from JUPITER. Saved models do not record their climatology and dataset snapshot: moby-dick's documentation
+  will say which they are when the parameters are published (maintainer).
+
+## 2026-12-31: two days of input instead of one
+
+- **Request** (maintainer): every configuration and experiment so far gives the model the ocean of today only (`input_duration = "1D"`), while GraphCast uses two states. Try
+  today and yesterday.
+- **Experiment** at 1° on Leonardo: one 120 km mesh, 8 steps, 5,000 updates, one seed, only `input_duration = "2D"` changed. Both models scored on the same 64 forecasts of 10 days.
+
+  | Days of input | 10-day loss | day 1 | day 3 | day 5 | day 10 |
+  |---|---|---|---|---|---|
+  | 1 | 0.6561 | 0.043 | 0.246 | 0.529 | 1.412 |
+  | 2 | 0.5064 (-22.8 %, 95 % interval -24.0 to -21.5) | -55 % | -42 % | -32 % | -14 % |
+
+  Better in 63 of the 64 forecasts and for every variable. Validation loss 0.0217 against 0.0446 (dates shifted by up to a day). Same memory (12.0 GiB) and time per step (0.47 s).
+- **Checks:** replacing the target fields leaves the forecasts unchanged, up to the rounding differences of repeated runs: no leak. With yesterday replaced by a copy of today the
+  day-1 loss is 0.081 (0.019 with yesterday). Repeating yesterday's change does not explain the gain: it is no better than persistence for the currents.
+- **Limits:** by day 10 the forecasts are smoother (temperature below 400 km keeps 93 % of its amplitude, 98 % with one day). The gain on day 1 is 47 % when the target is a Thursday
+  and 55–57 % on the other days (210 dates), probably the weekly assimilation cycle of the reanalysis: part of the gain may not carry over to forecasts from an operational analysis.
+- **To do:** the maintainer's decision for the production model; the earlier comparisons (reach, hierarchies, optimizer) were all made with one day.

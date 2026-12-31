@@ -19,7 +19,7 @@ import itertools
 import logging
 import pathlib
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import gmsh
 import numpy as np
@@ -181,11 +181,12 @@ def write_ocean_mesh(
   output_path: pathlib.Path,
   msh_path: pathlib.Path | None = None,
   *,
+  grid_source: Mapping[str, str] | None = None,
   overwrite: bool = False,
 ) -> None:
   """Mesh the domain with seamsh and gmsh, one mesh or each level of a hierarchy (finest first), and write the meshes
-  with their size fields (and their minimum, the mesh size) at the nodes, the grid and the graphs of the model on them
-  to a graph store (`mobydick.graphs.graph_store`, replaced with overwrite); with `msh_path`, also each mesh alone in gmsh's format (`msh_paths`)."""
+  with their size fields (and their minimum, the mesh size) at the nodes, the grid, the source of its mask and the graphs of
+  the model on them to a graph store (`mobydick.graphs.graph_store`, replaced with overwrite); with `msh_path`, also each mesh alone in gmsh's format (`msh_paths`)."""
   # Progress bars only on a terminal, not in batch logs.
   seamsh.show_progress(sys.stderr.isatty())
   # gmsh needs to be initialized before most seamsh functions can be used.
@@ -216,7 +217,9 @@ def write_ocean_mesh(
   if any(coarser >= finer for finer, coarser in itertools.pairwise(counts)):
     listed = ", ".join(f"{count:,}" for count in counts)
     raise LevelOrderError(f"The levels must be given finest first; they have {listed} vertices")
-  graphs = write_graphs(output_path, meshes, grid, configs.graph, size_fields, overwrite=overwrite)
+  graphs = write_graphs(
+    output_path, meshes, grid, configs.graph, size_fields, grid_source=grid_source, overwrite=overwrite
+  )
   # The meshes of the store, whose nodes are renumbered: the same node has the same number in both.
   for mesh, path in zip(graphs.meshes, paths, strict=True):
     if path is not None:

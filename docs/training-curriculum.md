@@ -91,7 +91,7 @@ other windows. The gain left after this filter is not smoothing. Changes against
 ## Left to the user
 
 - **Memory:** plan for the last phase. From 1 step to 4 it grows by 1 GiB on the device at 1°, but by 9–12 GiB at 0.25° (50 km × 16;
-  63 to 74 GiB with the settings of `production_run.toml`). 6 steps were not measured there: at the rate from 2 to 4 steps, about 78 GiB,
+  63 to 74 GiB with the settings of `production_run.toml` until 31 Dec 2026). 6 steps were not measured there: at the rate from 2 to 4 steps, about 78 GiB,
   close to what a device of 96 GB leaves. The windows in host memory grow from 2 days to 7. If a phase runs out of
   memory, the checkpoint before it is kept: continue with `policy.offload_step_inputs=true`.
 - **Time limits:** at the limit a run saves and exits with status 75, to be continued with `--continue`. The launchers do not

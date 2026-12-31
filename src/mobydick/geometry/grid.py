@@ -50,3 +50,9 @@ def get_grid(path: str | os.PathLike) -> Grid:
       "write it with moby-dick compute-mask"
     )
   return Grid(lat=mask["lat"].to_numpy(), lon=mask["lon"].to_numpy(), mask=mask.transpose("lat", "lon").to_numpy())
+
+
+def get_grid_source(path: str | os.PathLike) -> dict[str, str]:
+  """What the mask at path says of the dataset it was made from (its attributes `input_*`: location and snapshot)."""
+  with xr.open_dataarray(path, engine="zarr", chunks=None) as mask:
+    return {str(name): value for name, value in mask.attrs.items() if str(name).startswith("input_")}

@@ -8,8 +8,8 @@
 #   io_threads  TensorStore I/O threads per reader, on the baseline zarr_v3_lexi 4x2
 #   cpus        8 and 72 CPUs per task
 #   scaling     1, 2 and 4 nodes
-# Coarse mesh and 8 message passing steps; otherwise the settings of production_run.toml: processor in a scan, nothing
-# offloaded. GPU memory limits of larger meshes:
+# Coarse mesh and 8 message passing steps, step inputs on the device in bfloat16; otherwise the settings of
+# production_run.toml. GPU memory limits of larger meshes:
 # run_memfit.sh.
 # Usage: ./run_final.sh [DATE [NAME]]   (run from this directory; DATE defaults to today, NAME to "final")
 set -euo pipefail

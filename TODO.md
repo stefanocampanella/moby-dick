@@ -26,19 +26,26 @@ starting with the date it was finished, followed by what was done and, when know
     defaults on one autoregressive step and 61 on 4, and more on the 6 of `production_run.toml`; 19 more with the GNN decoder): each decoder, `compress_step_inputs`, then with `offload_step_inputs` (its cost on GH200 against 75–90 % on A100), `edge_chunk_size`, then
     the finest mesh that fits (20 km × 8 needs offloading, 60–74 GiB of host memory per GPU,
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
-  * `hierarchy_20km_coast_20km` with [4, 4, 8, 4, 4], the interpolating decoder, offloading and `compress_step_inputs`, with and without edge chunks, before
-    any long training: on one node with 0 workers, a few updates on 1, 4 and 6 autoregressive steps and one 10-day rollout. Time per
-    update (4.5–7 s expected on one step) and host memory left (estimate in CLAUDE.md, "20 km meshes at 0.25°").
+  * `production_run.toml` (20 and 80 km, `[8, 8, 8]`), with and without edge chunks, before any long training: on one node with 0 workers, a few
+    updates on 1, 4 and 6 autoregressive steps and one 10-day rollout. Time per update and host memory left (estimates in `docs/mesh-hierarchy.md`).
   * Skill of `decoder = "interpolation"`, the default, against `gnn` at 50 km × 16, 2 seeds (at 1° they
     tie on one mesh in the long run, and it wins by 3 % in a hierarchy, one seed each).
-  * Hierarchies as V-cycles against one mesh of the same cost, `zos` above all, in trainings of at least 5,000 steps (at
-    1° the gain, 4 % with a 300 km level under 120 km × 8, shows only after 2,000): the icosahedral multi-mesh improved
+  * `[8, 8, 8]` against `[4, 10, 4]` (same reach, half the cost), against one mesh and against a third level of 320 km, `zos` above all, in trainings
+    of at least 5,000 steps. At 1° a hierarchy gains nothing over one mesh (`docs/mesh-hierarchy.md`), but the icosahedral multi-mesh improved
     it by 16.7 % over 50 km × 16 (8 Nov 2026) and lost 10–31 % on the other targets for lack of ocean resolution.
+* Publication of the production model, in `s3://ogs-arco-ocean/moby-dick/leviathan/res=0p25/` (hosted there, not part of ARCO-OCEAN; `graph.zarr` is there since
+  31 Dec 2026: train on that copy, as meshes made elsewhere may differ). **HIGH PRIORITY**
+  * `climatology.zarr`, `scales.zarr` and `model.zarr`, from JUPITER; licence of the parameters (CC BY-NC-SA 4.0 in `production_run.toml`, CC BY 4.0
+    planned). A command that makes forecasts. Versions.
+  * With the parameters: document here which climatology and dataset snapshot the model was trained with (it takes anomalies, so it needs them).
 * The experiments behind the design choices, again, with JUBE, once the refactoring, improvements and optimizations are done. A choice of
   architecture must be in the original GraphCast, or have numbers of ours, or strong evidence in the literature. JUBE only has benchmarks of
   speed and memory today, on JUPITER. With the final code and at least two seeds: the interpolating decoder against `gnn` (one mesh and a
   hierarchy), hierarchies against one mesh, the layer normalizations before and after the MLPs, the activations, equal depth weights, weight
   decay on the weights only, the autoregressive steps. **HIGH PRIORITY**
+* Days of input: two instead of one lower the 10-day loss by 23 % at 1° (one seed, logbook, 31 Dec 2026). Decide `input_duration` for `production_run.toml`, then
+  at 0.25°: host memory and loading time with one more day per window. Forecasts from an operational analysis, as part of the gain may come from the
+  reanalysis' weekly assimilation cycle. **HIGH PRIORITY**
 * Fields fitted on the meshes and projected back to the grid, with the reconstruction errors (the ideas of the ICLR25
   proposal). (Medium priority)
 * Clean-up of the GNN layers, which changes the parameter tree: the GNN decoder has parameters for updating the mesh
