@@ -16,7 +16,8 @@
 with consolidated metadata, one group per node set or graph, read and written with xarray's DataTree.
 
 - root attributes: `levels` (the number of meshes), `radius_query_fraction_edge_length` (of the encoders) and
-  `decoder_circumradius_factor` (of the decoders);
+  `decoder_circumradius_factor` (of the decoders), and which dataset the mask was made from, where the mask says it
+  (`input_dataset`, `input_dataset_snapshot`);
 - `/grid`: coordinates `lat`, `lon` and the boolean `mask` (lat, lon), whose unmasked points are the grid nodes
   (row-major);
 - `/mesh<l>`, l = 0 the finest: `vertices` [node, 3] (WGS84 Earth-centred, metres), `faces` [face, 3], `edges`
@@ -115,14 +116,17 @@ def write_graph_store(
   graphs: ModelGraphs,
   size_fields: Sequence[Mapping[str, np.ndarray] | None] | None = None,
   *,
+  grid_source: Mapping[str, str] | None = None,
   overwrite: bool = False,
 ) -> None:
-  """Write the graphs of a model, with the size fields of each mesh (by name, at its nodes), to the graph store path
-  (an existing one is replaced with overwrite, see `check_output`)."""
+  """Write the graphs of a model, with the size fields of each mesh (by name, at its nodes) and the source of the grid's mask
+  (`geometry.grid.get_grid_source`), to the graph store path (an existing one is replaced with overwrite, see
+  `check_output`)."""
   size_fields = size_fields or [None] * graphs.num_levels
   groups = {
     "/": xr.Dataset(
       attrs={
+        **(grid_source or {}),
         "levels": np.int32(graphs.num_levels),
         "radius_query_fraction_edge_length": graphs.radius_query_fraction_edge_length,
         "decoder_circumradius_factor": graphs.decoder_circumradius_factor,
@@ -223,10 +227,11 @@ def write_graphs(
   configs: GraphConfig,
   size_fields: Sequence[Mapping[str, np.ndarray] | None] | None = None,
   *,
+  grid_source: Mapping[str, str] | None = None,
   overwrite: bool = False,
 ) -> ModelGraphs:
-  """Build the graphs of a model on `grid` and `meshes` (finest first) and write them, with the meshes' size fields,
-  to the graph store `output_path` (replaced with overwrite). The nodes of each mesh are renumbered so that neighbours
+  """Build the graphs of a model on `grid` and `meshes` (finest first) and write them, with the meshes' size fields
+  and the source of the grid's mask, to the graph store `output_path` (replaced with overwrite). The nodes of each mesh are renumbered so that neighbours
   are close in memory, and the edges sorted by receiver: a model reads them faster. Returns the graphs as written."""
   orders = [nearby_node_order(mesh.mesh_graph) for mesh in meshes]
   meshes = [reorder_nodes(mesh, order) for mesh, order in zip(meshes, orders, strict=True)]
@@ -237,5 +242,5 @@ def write_graphs(
   graphs = model_graphs.build(
     meshes, grid, configs.radius_query_fraction_edge_length, configs.decoder_circumradius_factor
   )
-  write_graph_store(output_path, graphs, size_fields, overwrite=overwrite)
+  write_graph_store(output_path, graphs, size_fields, grid_source=grid_source, overwrite=overwrite)
   return graphs
