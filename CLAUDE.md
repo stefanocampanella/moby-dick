@@ -1403,7 +1403,9 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
       share-alike; `LICENSES/CC-BY-NC-SA-4.0.txt`), with the attribution, the changes and each region's source in
       it; the settings (`graph_statistics.toml`) stay Apache-2.0. Marine Regions products are CC BY only since 2019:
       check a dataset's own record.
-    - Mesh files are declared CC BY-NC-SA 4.0 in every mesh config (perhaps copied from GraphCast's weights license),
+    - The production meshes (`hierarchy_20km_80km_coast_20km.toml`) are CC BY 4.0 with the Copernicus and Natural Earth credits since 31 Dec 2026
+      (maintainer), published in `s3://ogs-arco-ocean/moby-dick/leviathan/res=0p25/graph.zarr`.
+    - Mesh files are declared CC BY-NC-SA 4.0 in every other mesh config (perhaps copied from GraphCast's weights license),
       although their inputs need neither NC nor SA (Natural Earth is public domain; GLORYS bathymetry, used by the
       `bathymetry_*` and `lambrechts` meshes, is under the Copernicus Marine licence, which allows commercial use with
       attribution, and that attribution is missing from their license text). Trained model weights have no declared

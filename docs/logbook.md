@@ -2877,3 +2877,10 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   reach of 120 km x 8.
 - **Memory** at 0.25° (one A100): at most 72 GiB on the device up to 6 autoregressive steps, 64 GiB per GPU on the host. Estimated cost on JUPITER:
   1,100–1,800 node-hours. All of it in `docs/mesh-hierarchy.md`.
+
+## 2026-12-31: the production graph store published
+
+- **Decisions** (maintainer): the files that a trained model needs are hosted in ARCO-OCEAN's bucket, but are not part of that dataset: under
+  `moby-dick/leviathan/res=0p25/`, only the current version (versions to be planned later), CC BY 4.0. Every store there ends in `.zarr`.
+- **Done:** `graph.zarr` (20 and 80 km, digest `0df50b6e…`) and a README uploaded and read back identical. Graph stores record the dataset snapshot of their mask.
+- **To do:** climatology, scales and parameters from JUPITER; saved models do not say yet which climatology they were trained with (TODO.md).

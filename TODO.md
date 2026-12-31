@@ -33,6 +33,12 @@ starting with the date it was finished, followed by what was done and, when know
   * `[8, 8, 8]` against `[4, 10, 4]` (same reach, half the cost), against one mesh and against a third level of 320 km, `zos` above all, in trainings
     of at least 5,000 steps. At 1° a hierarchy gains nothing over one mesh (`docs/mesh-hierarchy.md`), but the icosahedral multi-mesh improved
     it by 16.7 % over 50 km × 16 (8 Nov 2026) and lost 10–31 % on the other targets for lack of ocean resolution.
+* Publication of the production model, in `s3://ogs-arco-ocean/moby-dick/leviathan/res=0p25/` (hosted there, not part of ARCO-OCEAN; `graph.zarr` is there since
+  31 Dec 2026: train on that copy, as meshes made elsewhere may differ). **HIGH PRIORITY**
+  * Before the training: the settings of a saved model name the climatology and the dataset snapshot it was trained with. The model takes anomalies,
+    so it cannot be used without that climatology.
+  * `climatology.zarr`, `scales.zarr` and `model.zarr`, from JUPITER; licence of the parameters (CC BY-NC-SA 4.0 in `production_run.toml`, CC BY 4.0
+    planned). A command that makes forecasts. Versions.
 * The experiments behind the design choices, again, with JUBE, once the refactoring, improvements and optimizations are done. A choice of
   architecture must be in the original GraphCast, or have numbers of ours, or strong evidence in the literature. JUBE only has benchmarks of
   speed and memory today, on JUPITER. With the final code and at least two seeds: the interpolating decoder against `gnn` (one mesh and a
