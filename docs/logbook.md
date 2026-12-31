@@ -2885,3 +2885,21 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Done:** `graph.zarr` (20 and 80 km, digest `0df50b6e…`) and a README uploaded and read back identical. Graph stores record the dataset snapshot of their mask.
 - **To do:** climatology, scales and parameters from JUPITER. Saved models do not record their climatology and dataset snapshot: moby-dick's documentation
   will say which they are when the parameters are published (maintainer).
+
+## 2026-12-31: two days of input instead of one
+
+- **Request** (maintainer): every configuration and experiment so far gives the model the ocean of today only (`input_duration = "1D"`), while GraphCast uses two states. Try
+  today and yesterday.
+- **Experiment** at 1° on Leonardo: one 120 km mesh, 8 steps, 5,000 updates, one seed, only `input_duration = "2D"` changed. Both models scored on the same 64 forecasts of 10 days.
+
+  | Days of input | 10-day loss | day 1 | day 3 | day 5 | day 10 |
+  |---|---|---|---|---|---|
+  | 1 | 0.6561 | 0.043 | 0.246 | 0.529 | 1.412 |
+  | 2 | 0.5064 (-22.8 %, 95 % interval -24.0 to -21.5) | -55 % | -42 % | -32 % | -14 % |
+
+  Better in 63 of the 64 forecasts and for every variable. Validation loss 0.0217 against 0.0446 (dates shifted by up to a day). Same memory (12.0 GiB) and time per step (0.47 s).
+- **Checks:** replacing the target fields leaves the forecasts unchanged, up to the rounding differences of repeated runs: no leak. With yesterday replaced by a copy of today the
+  day-1 loss is 0.081 (0.019 with yesterday). Repeating yesterday's change does not explain the gain: it is no better than persistence for the currents.
+- **Limits:** by day 10 the forecasts are smoother (temperature below 400 km keeps 93 % of its amplitude, 98 % with one day). The gain on day 1 is 47 % when the target is a Thursday
+  and 55–57 % on the other days (210 dates), probably the weekly assimilation cycle of the reanalysis: part of the gain may not carry over to forecasts from an operational analysis.
+- **To do:** the maintainer's decision for the production model; the earlier comparisons (reach, hierarchies, optimizer) were all made with one day.
