@@ -80,8 +80,8 @@ an A100 where it fits (one autoregressive step):
 - **It fits on the device**, with and without chunks of edges, at every step of the curriculum. `production_run.toml` leaves the chunks off, which is 8 % faster.
   Near the limit XLA saves memory by recomputing: without that, 6 steps take 73.5 GiB with chunks and 83.3 without. If the last phases are slow or run
   out of memory, set `policy.edge_chunk_size=262144`.
-- **The host is the tight side:** 64.0 GiB per GPU at any number of autoregressive steps, 275 GB per node of four, where 260–300 GB were free without Grain workers in the
-  benchmarks of Oct 2026 (estimated, other variables). Hence no workers in `clusters/jupiter/.env`, and a higher limit for XLA's host memory. The windows of
+- **The host is the tight side:** 64.0 GiB per GPU at any number of autoregressive steps, 275 GB per node of four, where 230–300 GB were free without Grain workers in the
+  benchmarks of Oct 2026 (other variables): **it may not fit**. Hence no workers and one sample ahead in `clusters/jupiter/.env`, and a higher limit for XLA's host memory. The windows of
   11 days of the rollouts come on top. `[4, 10, 4]` would take about half as much.
 - **Cost on JUPITER** (estimated): the 45,000 updates of the curriculum cost as much as 64,000 on one autoregressive step, plus 3 % for validation. A GH200 was
   1.5 to 2.3 times faster than an A100, so an update takes 7–12 s: 1,100–1,800 node-hours on 8 nodes, 5.5 to 9 days. Most likely about 8 s, 1,200
