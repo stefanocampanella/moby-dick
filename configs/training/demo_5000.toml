@@ -124,6 +124,9 @@ local_batch_size = 1
 scales = "scales"
 # Passed as they are: static fields (min-max normalized in the store) and the year progress.
 skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progress_sin"]
+# With several days of input: today's state and the daily changes before it, instead of the states; forcings that are
+# inputs too as their change from today (docs/model-inputs.md).
+input_differences = false
 
 [policy]
 # Keep the inputs of the message passing steps, encoder and GNN decoder included, in host memory (less device memory,

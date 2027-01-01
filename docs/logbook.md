@@ -2909,3 +2909,15 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Request** (maintainer, 31 Dec): remove the asinh encoding of the inputs, which brought nothing and only adds complexity.
 - **Change** (`chore/remove-asinh`): no `normalization.asinh` setting, step in `InputNormalization` or record in the saved models; models saved
   before no longer load. The measurements of 27 December stay in CLAUDE.md.
+
+## 2027-01-01: the inputs in the form of a VECM
+
+- **Requests** (maintainer, 31 Dec): three and four days of input; why the gain falls after the second; an input form close to a vector error correction model (today's
+  state, the past daily changes, the change of the atmosphere to come); a test with autoregressive steps.
+- **Experiments** at 1° on Leonardo (one seed, about 950 h for the last four trainings): 10-day loss 0.5064, 0.4937 and 0.4840 with 2, 3 and 4 days as states. With 4 days, after one-step training
+  the changes lose (+3.6 % those of the ocean, +1.7 % the full form); after 500 updates on each of 2, 3 and 4 autoregressive steps they win (−2.0 and −3.2 %).
+- **Change** (`feature/input-differences`): `normalization.input_differences`, off by default and recorded in the saved models.
+- **Experiment** at 0.25° (XLA's plans, one A100 per case): with 4 days in that form the production model needs 92 GiB with 6 autoregressive steps (72 with one day), more than a GH200
+  has. With 2 days, 76 GiB.
+- **Insight:** the one-step loss and the 10-day loss of a model trained on one step can both rank input forms wrongly. Compare them after the multi-step phase.
+- **To do:** keep each day of the inputs once in the gradients of the autoregressive steps, then the maintainer's decision for the production model. All of it in `docs/model-inputs.md`.

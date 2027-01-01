@@ -98,6 +98,12 @@ class NormalizationConfig(BaseModel):
   skip_names: list[str] = Field(
     default_factory=list, description="Inputs and forcings passed as they are (static fields, year progress)"
   )
+  input_differences: bool = Field(
+    default=False,
+    description="With several input states: give the last one and, in place of each earlier state, the change from it to "
+    "the next, over the root mean square change of the variable and level. Forcings that are inputs too are given as "
+    "their change from the last input state",
+  )
 
 
 class NamedOptaxConfig(BaseModel):

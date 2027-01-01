@@ -23,6 +23,7 @@ import xarray as xr
 
 from mobydick.predictors import base
 from mobydick.predictors.normalization import InputNormalization, OutputNormalization
+from mobydick.xarray_utils import xarray_jax
 
 
 class _Recorder(base.Predictor):
@@ -154,6 +155,80 @@ class TestInputNormalization:
     """Without scales or locations there is nothing to normalize: the wrapper is not created."""
     with pytest.raises(ValueError, match="needs scales or locations"):
       InputNormalization(_Recorder(0.0), scales=None, locations=None)
+
+  def test_differences_replace_the_earlier_states(self):
+    """With difference scales the model gets the last state, normalized, and each earlier state's change to the next one
+    over the scale of the changes, in the order of the states; other inputs (static, skipped) are as without them. The
+    states can be rebuilt: nothing is lost."""
+    states = np.array([[1.0, 2.0], [3.0, 5.0], [4.0, 9.0], [2.0, 1.0]])
+    inputs = xr.Dataset(
+      {"x": (("time", "lat"), states), "progress": (("time", "lat"), states), "static": ("lat", np.array([1.0, 2.0]))},
+      coords={"time": [0, 1, 2, 3], "datetime": ("time", [10, 11, 12, 13])},
+    )
+    inputs = xarray_jax.wrap_data(inputs, to_jax=True)
+    forcings = xr.Dataset({"f": (("time", "lat"), np.array([[10.0, 20.0]]))}, coords={"time": [4]})
+    scales, locations = xr.Dataset({"x": 2.0, "static": 1.0}), xr.Dataset({"x": 1.0, "static": 0.0})
+    change_scales = xr.Dataset({"x": ("lat", np.array([0.5, 4.0])), "progress": 1.0, "f": 1.0})
+
+    def normalized(difference_scales):
+      inner = _Recorder(value=0.0)
+      predictor = InputNormalization(
+        inner, scales, locations, skip_names=["progress"], difference_scales=difference_scales
+      )
+      predictor(inputs, forcings, forcings=forcings)
+      return inner.inputs, inner.forcings
+
+    (plain, plain_forcings), (changed, changed_forcings) = normalized(None), normalized(change_scales)
+    x = np.asarray(xarray_jax.unwrap_data(changed["x"]))
+    np.testing.assert_allclose(x[-1], (states[-1] - 1) / 2)
+    np.testing.assert_allclose(x[:-1], np.diff(states, axis=0) / [0.5, 4.0])
+    np.testing.assert_allclose(states[-1] - np.cumsum((x[:-1] * [0.5, 4.0])[::-1], axis=0)[::-1], states[:-1])
+    assert changed["x"].dims == plain["x"].dims
+    np.testing.assert_array_equal(changed["x"].time, plain["x"].time)
+    for name in ("progress", "static"):
+      np.testing.assert_array_equal(xarray_jax.unwrap_data(changed[name]), xarray_jax.unwrap_data(plain[name]))
+    xr.testing.assert_identical(changed_forcings, plain_forcings)
+
+  def test_differences_of_forcings_that_are_inputs(self):
+    """With difference scales, a forcing that is an input too is given as its change from the last input state (not from an
+    earlier one) over the scale of the changes; its earlier states become changes like those of any input. A forcing
+    that is not an input, and one passed as it is, are as without them."""
+    wind = np.array([[1.0, 2.0], [3.0, 5.0]])
+    names = ("wind", "progress")
+    inputs = xr.Dataset({name: (("time", "lat"), wind) for name in names}, coords={"time": [0, 1]})
+    target = np.array([[4.0, 9.0]])
+    forcings = xr.Dataset({name: (("time", "lat"), target) for name in (*names, "sun")}, coords={"time": [2]})
+    inputs, forcings = (xarray_jax.wrap_data(values, to_jax=True) for values in (inputs, forcings))
+    inner = _Recorder(value=0.0)
+    predictor = InputNormalization(
+      inner,
+      scales=xr.Dataset({"wind": 10.0, "sun": 2.0}),
+      locations=xr.Dataset({"wind": 1.0, "sun": 1.0}),
+      skip_names=["progress"],
+      difference_scales=xr.Dataset({"wind": 0.5, "sun": 7.0, "progress": 7.0}),
+    )
+    predictor(inputs, forcings, forcings=forcings)
+    assert inner.inputs is not None and inner.forcings is not None
+    seen, seen_forcings = xarray_jax.unwrap_data(inner.inputs["wind"]), inner.forcings
+    np.testing.assert_allclose(seen, [[(3 - 1) / 0.5, (5 - 2) / 0.5], [(3 - 1) / 10, (5 - 1) / 10]])
+    np.testing.assert_allclose(xarray_jax.unwrap_data(seen_forcings["wind"]), [[(4 - 3) / 0.5, (9 - 5) / 0.5]])
+    np.testing.assert_allclose(xarray_jax.unwrap_data(seen_forcings["sun"]), (target - 1) / 2)
+    np.testing.assert_allclose(xarray_jax.unwrap_data(seen_forcings["progress"]), target)
+    assert seen_forcings["wind"].dims == ("time", "lat")
+    np.testing.assert_array_equal(seen_forcings["wind"].time, [2])
+
+  def test_differences_of_one_state_change_nothing(self, data):
+    """With one input state there are no differences: the inputs are the same with and without their scales."""
+    inputs, targets, residual_scales, forcings = data
+    seen = []
+    for difference_scales in (None, residual_scales):
+      inner = _Recorder(value=0.0)
+      scales = xr.Dataset({"x": 2.0, "f": 1.0})
+      InputNormalization(inner, scales, difference_scales=difference_scales)(
+        inputs.isel(time=[-1]), targets, forcings=forcings
+      )
+      seen.append(inner.inputs)
+    xr.testing.assert_identical(*seen)
 
 
 def test_nested(data):
