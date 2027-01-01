@@ -40,6 +40,8 @@ MOBYDICK_GRAIN_PREFETCH_BUFFER_SIZE=#PREFETCH_BUFFER_SIZE#
 MOBYDICK_GRAIN_PER_WORKER_BUFFER_SIZE=#PER_WORKER_BUFFER_SIZE#
 # Profiling servers in workers would perturb the measurement.
 MOBYDICK_GRAIN_ENABLE_PROFILING=false
+# The cases with offloading plan more than production_run.toml, for which the site default is made.
+XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB=100
 # srun does not inherit --cpus-per-task from sbatch (Slurm >= 22.05).
 SRUN_CPUS_PER_TASK=#CPUS_PER_TASK#
 set +a

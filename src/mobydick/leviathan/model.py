@@ -130,13 +130,18 @@ class Leviathan(hk.Module, base.Predictor):
       "prevent_cse": self._prevent_cse,
       "layer_norm_kernel": self._layer_norm_kernel,
     }
+    self._edge_embedder_kwargs = {
+      **self._embedder_kwargs,
+      "output_dim": self._settings.edge_latent_size,
+      "chunk_size": self._edge_chunk_size,
+    }
 
     # Encoder, which moves data from the grid to the mesh with a single message
     # passing step. `_run_grid2mesh_gnn` takes care of embedding grid and mesh nodes, and grid2mesh edges as well.
     self._grid2mesh_gnn_kwargs = {
       "embed_nodes": False,
       "embed_edges": False,
-      "edge_latent_size": {"grid2mesh": self._settings.latent_size},
+      "edge_latent_size": {"grid2mesh": self._settings.edge_latent_size},
       "node_latent_size": {"mesh_nodes": self._settings.latent_size, "grid_nodes": self._settings.latent_size},
       "mlp_hidden_size": self._settings.latent_size,
       "mlp_num_hidden_layers": self._settings.hidden_layers,
@@ -185,7 +190,7 @@ class Leviathan(hk.Module, base.Predictor):
     self._mesh2grid_gnn_kwargs = {
       "embed_nodes": False,
       "embed_edges": False,
-      "edge_latent_size": {"mesh2grid": self._settings.latent_size},
+      "edge_latent_size": {"mesh2grid": self._settings.edge_latent_size},
       "node_latent_size": {"mesh_nodes": self._settings.latent_size, "grid_nodes": self._settings.latent_size},
       "mlp_hidden_size": self._settings.latent_size,
       "mlp_num_hidden_layers": self._settings.hidden_layers,
@@ -408,7 +413,7 @@ class Leviathan(hk.Module, base.Predictor):
     new_mesh_nodes = mesh_nodes._replace(features=mesh_node_features)
 
     # Broadcast edge structural features to the required batch size.
-    edge_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name="grid2mesh_edge_embedder")
+    edge_embedder = Embedder(**self._edge_embedder_kwargs, name="grid2mesh_edge_embedder")
     edge_features = edge_embedder(edges.features.astype(grid_node_input_features.dtype))
     edge_features = _add_batch_second_axis(edge_features, batch_size)
     new_edges = edges._replace(features=edge_features)
@@ -449,7 +454,7 @@ class Leviathan(hk.Module, base.Predictor):
       gnn = deep_typed_graph_net.DeepTypedGraphNet(
         **self._mesh_gnn_kwargs,
         node_latent_size={nodes_name: self._settings.latent_size},
-        edge_latent_size={"mesh": self._settings.latent_size},
+        edge_latent_size={"mesh": self._settings.edge_latent_size},
         num_message_passing_steps=num_steps,
         name=name,
       )
@@ -511,7 +516,7 @@ class Leviathan(hk.Module, base.Predictor):
       **{
         **self._grid2mesh_gnn_kwargs,
         "node_latent_size": {receivers: self._settings.latent_size},
-        "edge_latent_size": {edges_key.name: self._settings.latent_size},
+        "edge_latent_size": {edges_key.name: self._settings.edge_latent_size},
         "name": f"{name}_gnn",
       }
     )
@@ -522,7 +527,7 @@ class Leviathan(hk.Module, base.Predictor):
     """The edges of a graph with one edge set, their structural features embedded (by the Haiku module `name`), of the
     type and batch size of the latent states `like`."""
     (edges,) = graph.edges.values()
-    embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name=name)
+    embedder = Embedder(**self._edge_embedder_kwargs, name=name)
     features = embedder(edges.features.astype(like.dtype))
     return edges._replace(features=_add_batch_second_axis(features, like.shape[1]))
 
@@ -551,7 +556,7 @@ class Leviathan(hk.Module, base.Predictor):
     new_mesh_nodes = mesh_nodes._replace(features=updated_latent_mesh_nodes)
     new_grid_nodes = grid_nodes._replace(features=latent_grid_nodes)
 
-    edge_embedder = Embedder(**self._embedder_kwargs, chunk_size=self._edge_chunk_size, name="mesh2grid_edge_embedder")
+    edge_embedder = Embedder(**self._edge_embedder_kwargs, name="mesh2grid_edge_embedder")
     edge_features = edge_embedder(edges.features.astype(latent_grid_nodes.dtype))
     edge_features = _add_batch_second_axis(edge_features, batch_size)
     new_edges = edges._replace(features=edge_features)

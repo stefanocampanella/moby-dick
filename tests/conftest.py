@@ -394,7 +394,7 @@ def tiny_model() -> TinyModel:
     task=Task(
       input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"
     ),
-    settings=LeviathanConfig(latent_size=4, gnn_msg_steps=1, hidden_layers=1),
+    settings=LeviathanConfig(latent_size=4, edge_latent_size=4, gnn_msg_steps=1, hidden_layers=1),
     mesh_data=icosahedral.get_multi_mesh_data(1),
     batch_size=batch_size,
     batch=(xr.Dataset({"zos": field(0)}), xr.Dataset({"zos": field(1)}), xr.Dataset({"2t": field(1)})),

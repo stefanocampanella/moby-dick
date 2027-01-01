@@ -5,7 +5,7 @@
 <jube>
     <tags forced="true">
         <check_tags>loader|io_threads|cpus|scaling|memfit</check_tags>
-        <tag name="loader">The store (zarr v3, sharded) as a directory and as a SquashFS image, with 0x4, 1x2, 2x2, 4x2 and 8x2 Grain workers x threads</tag>
+        <tag name="loader">The store (zarr v3, sharded) as a directory and as a SquashFS image, with 0x2, 0x4, 1x2 and 2x2 Grain workers x threads</tag>
         <tag name="io_threads">TensorStore I/O threads per reader (dataset.io_threads): 8, 16 and 32 on the baseline</tag>
         <tag name="cpus">8 and 72 CPUs per task on the baseline</tag>
         <tag name="scaling">1, 2 and 4 nodes on the baseline</tag>
@@ -29,15 +29,16 @@
 
         <!-- One value per case: format:grain_workers:grain_threads:io_threads:nodes:cpus_per_task.
              Tagged values are concatenated; the sweeps other than loader vary one factor around the baseline
-             zarr_v3_lexi:4:2:16:1:72 (zarr_v2 until the store layouts other than zarr_v3_lexi were removed in Dec 2026). -->
+             zarr_v3_lexi:1:2:16:1:72 (zarr_v2 until the store layouts other than zarr_v3_lexi were removed in Dec 2026; 4 workers until
+             the windows grew from 2 days to 3 in Jan 2027: with 2 days they already filled the node's memory). -->
         <parameterset name="case_set" duplicate="concat">
             <parameter name="case" tag="loader" mode="python">",".join(f"{f}:{w}:16:1:72"
                 for f in ("zarr_v3_lexi", "squashfs_v3_lexi")
-                for w in ("0:4", "1:2", "2:2", "4:2", "8:2"))
+                for w in ("0:2", "0:4", "1:2", "2:2"))
             </parameter>
-            <parameter name="case" tag="io_threads">zarr_v3_lexi:4:2:8:1:72,zarr_v3_lexi:4:2:16:1:72,zarr_v3_lexi:4:2:32:1:72</parameter>
-            <parameter name="case" tag="cpus">zarr_v3_lexi:4:2:16:1:8,zarr_v3_lexi:4:2:16:1:72</parameter>
-            <parameter name="case" tag="scaling">zarr_v3_lexi:4:2:16:1:72,zarr_v3_lexi:4:2:16:2:72,zarr_v3_lexi:4:2:16:4:72</parameter>
+            <parameter name="case" tag="io_threads">zarr_v3_lexi:1:2:8:1:72,zarr_v3_lexi:1:2:16:1:72,zarr_v3_lexi:1:2:32:1:72</parameter>
+            <parameter name="case" tag="cpus">zarr_v3_lexi:1:2:16:1:8,zarr_v3_lexi:1:2:16:1:72</parameter>
+            <parameter name="case" tag="scaling">zarr_v3_lexi:1:2:16:1:72,zarr_v3_lexi:1:2:16:2:72,zarr_v3_lexi:1:2:16:4:72</parameter>
             <!-- one_worker and no_workers free host memory (for offloading): 1 Grain worker, or threads only. -->
             <parameter name="case" tag="memfit+!one_worker+!no_workers">zarr_v3_lexi:2:2:16:1:72</parameter>
             <parameter name="case" tag="memfit+one_worker">zarr_v3_lexi:1:2:16:1:72</parameter>

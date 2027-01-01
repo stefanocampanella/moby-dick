@@ -656,7 +656,7 @@ def test_reach_matches_the_models_dependencies(steps):
         vertices, faces = vertices[used], faces.reshape(-1, 3)
       own_edges = dataclasses.replace(mesh.mesh_graph, vertices=vertices, faces=faces, edges=faces_to_edges(faces))
       meshes[i] = dataclasses.replace(mesh, mesh_graph=own_edges, mesh_size=None)
-  settings = LeviathanConfig(latent_size=4, gnn_msg_steps=steps, hidden_layers=1, decoder=decoder)
+  settings = LeviathanConfig(latent_size=4, edge_latent_size=4, gnn_msg_steps=steps, hidden_layers=1, decoder=decoder)
   model_graph_set = model_graphs.build(meshes, Grid(lat=lat, lon=lon, mask=mask), 0.6, 1.5)
   task = Task(
     input_variables=("zos",), target_variables=("zos",), forcing_variables=("2t",), levels=(0,), input_duration="1D"

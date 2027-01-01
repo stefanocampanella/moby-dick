@@ -29,13 +29,23 @@ autoregressive_steps = { first_step = 40_000, every = 1000, up_to = 6 }
 seed = 42
 
 [task]
-# State at the input time; static fields are inputs too (as in GraphCast).
+# The ocean and the atmosphere up to the input time, with input_differences in the form of a vector error correction model
+# (docs/model-inputs.md); static fields are inputs too (as in GraphCast).
 input_variables = [
     "zos",
     "thetao",
     "so",
     "uo",
     "vo",
+    "10u",
+    "10v",
+    "2d",
+    "2t",
+    "mslp",
+    "ssrd",
+    "strd",
+    "tp",
+    "tp_wet",
     "deptho",
     "seafrac",
     "z",
@@ -70,12 +80,16 @@ levels = "all"
 # levels = [0, 4, 8, 12, 16, 20, 24, 28, 32, 34]
 # levels = { start = 0, stop = 8, step = 2 }  # Inclusive stop: 0, 2, 4, 6, 8.
 # Bounds may be omitted; step defaults to 1. Negative/reverse slices are unsupported.
-input_duration = "1D"
+# The input time and the day before.
+input_duration = "2D"
 
 [model]
 # The model to train (mobydick.models.MODELS).
 architecture = "leviathan"
+# Values of the latent states of a node and of an edge. Fewer on the edges, which outnumber the nodes: less memory and time
+# for a small loss of skill (docs/mesh-hierarchy.md).
 latent_size = 512
+edge_latent_size = 256
 # Steps along the V-cycle: on the 20 km mesh, on the 80 km one, and on the 20 km one again. As many as fit on the fine mesh, for
 # the reach of 8 steps on a 120 km mesh, about 1,050 km a day (docs/mesh-hierarchy.md).
 gnn_msg_steps = [8, 8, 8]
@@ -126,13 +140,14 @@ local_batch_size = 1
 scales = "scales"
 # Passed as they are: static fields (min-max normalized in the store) and the year progress.
 skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progress_sin"]
-# With several days of input: today's state and the daily changes before it, instead of the states; forcings that are
-# inputs too as their change from today (docs/model-inputs.md).
-input_differences = false
+# Today's state and the daily changes before it, instead of the states; forcings that are inputs too as their change from
+# today (docs/model-inputs.md).
+input_differences = true
 
 [policy]
 # Keep the inputs of the message passing steps, encoder and GNN decoder included, in host memory (less device memory,
-# slower steps). Needed on this hierarchy; above 64 GB per process, XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB must be raised.
+# slower steps). Needed on this hierarchy. XLA takes that memory in blocks that double until a step fits, 64 GiB for 37, up to
+# XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB (64 by default): set it just above what the log plans for the host.
 offload_step_inputs = true
 # Keep those inputs in 8 bits instead of bfloat16, on the device or the host: half their memory, slightly other gradients.
 compress_step_inputs = true

@@ -26,7 +26,10 @@ class LeviathanConfig(BaseModel):
   architecture: Literal["leviathan"] = Field(
     default="leviathan", description="The model to train, a key of mobydick.models.MODELS."
   )
-  latent_size: PositiveInt
+  latent_size: PositiveInt = Field(description="Values of the latent state of a node, and hidden size of every MLP.")
+  edge_latent_size: PositiveInt = Field(
+    description="Values of the latent state of an edge, which take most of the memory."
+  )
   gnn_msg_steps: PositiveInt | tuple[NonNegativeInt, ...] = Field(
     description="Message passing steps on the mesh; for a hierarchy, the steps along a V-cycle, on each mesh from the "
     "finest to the coarsest and back: [4, 8, 4] for two meshes, [2, 2, 8, 2, 2] for three.",

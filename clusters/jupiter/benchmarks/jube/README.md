@@ -31,14 +31,15 @@ uv run jube --version         # JUBE, version 2.7.1
 **Until the ARCO-OCEAN v2 stores are written**, every case fails: `production_run.toml` names v2's variables (since
 17 Dec 2026) while `anomalies_dir` holds the v1 stores.
 
-Every run needs at least one sweep tag. The baseline is zarr_v3_lexi with 4 Grain workers x 2 threads, 16 TensorStore
+Every run needs at least one sweep tag. The baseline is zarr_v3_lexi with 1 Grain worker x 2 threads, 16 TensorStore
 I/O threads, 1 node and 72 CPUs per task (the benchmark uses the coarse mesh with 8 message passing steps unless a tag
 says otherwise). Until Dec 2026 the downloader also wrote zarr v2 and colexicographic zarr v3 stores, and the baseline
-was zarr_v2 (the loader results of 29 Oct 2026 compare all six formats: within 3–8 % of each other):
+was zarr_v2 (the loader results of 29 Oct 2026 compare all six formats: within 3–8 % of each other), with 4 workers until Jan 2027: the windows of `production_run.toml` grew from 2 days to 3, and with 2 days
+4 workers already filled a node's memory. Not run yet with the longer windows:
 
 | Tag          | Cases (format:workers:threads:io_threads:nodes:cpus)                                     | Jobs |
 |--------------|------------------------------------------------------------------------------------------|------|
-| `loader`     | zarr_v3_lexi and squashfs_v3_lexi at 0x4 (threads only), 1x2, 2x2, 4x2 and 8x2            | 20   |
+| `loader`     | zarr_v3_lexi and squashfs_v3_lexi at 0x2 and 0x4 (threads only), 1x2 and 2x2               | 16   |
 | `io_threads` | baseline with 8, 16 and 32 I/O threads (`dataset.io_threads`)                            | 6    |
 | `cpus`       | baseline with 8 and 72 CPUs per task                                                     | 4    |
 | `scaling`    | baseline on 1, 2 and 4 nodes                                                             | 6    |
@@ -47,7 +48,7 @@ was zarr_v2 (the loader results of 29 Oct 2026 compare all six formats: within 3
 Each case runs twice (`rep=1,2`, different seeds) for 60 training steps. Modifiers: `quick` (one repetition of 30
 steps), `long` (1024 steps, 3 hour time limit), `devel` (develbooster reservation), `dryrun` (check the generated job
 scripts with `bash -n` instead of submitting them), `small_buffers` (one sample per Grain worker and reader prefetch
-buffer instead of two), `offload` (`policy.offload_step_inputs = true`: pinned host memory; until 24 Dec 2026 `policy.remat_loss`),
+buffer instead of two), `offload` (`policy.offload_step_inputs = true`: pinned host memory, up to 100 GiB per process; until 24 Dec 2026 `policy.remat_loss`),
 `edge_chunks` (`policy.edge_chunk_size = 262144`), `fine`, `msg12`, `msg16` (model size), and for `memfit`
 `one_worker` (1x2) or `no_workers` (0x4), which leave more host memory for offloading.
 
@@ -57,7 +58,7 @@ uv run jube run training.xml --tag loader dryrun --outpath /tmp/jube_dry
 
 # Submit
 uv run jube run training.xml --tag io_threads cpus scaling   # 16 jobs
-./run_final.sh            # loader, io_threads, cpus, scaling with long (76 jobs)
+./run_final.sh            # loader, io_threads, cpus, scaling with long (32 jobs)
 ./run_memfit.sh           # memfit quick: defaults, offloading with 0 workers, edge chunks (150 jobs)
 
 uv run jube status bench_run --id last    # wait for jobs
