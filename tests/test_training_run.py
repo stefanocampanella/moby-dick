@@ -236,11 +236,37 @@ def test_evaluate(setup, tmp_path):
   assert result.exit_code != 0 and setup["model"].exists()
 
 
-def test_rollouts_chain_the_predictions(setup, monkeypatch):
+def test_inputs_given_as_changes_need_their_scales(setup, tmp_path, monkeypatch):
+  """With input_differences every input that is normalized needs the scale of its changes: with residual scales that lack
+  one, it would reach the model as states, unnoticed. Without input_differences only the targets need them."""
+  monkeypatch.setenv("MOBYDICK_DATA_DIR", str(setup["data"]))
+  xr.open_zarr(setup["data"] / "scales").drop_vars("ssrd").to_zarr(tmp_path / "scales")
+  configs = read_configs(setup["configs"][TRAINING_STEPS], schema=TrainingConfig)
+  task = configs.task.model_copy(update={"input_variables": (*configs.task.input_variables, "ssrd", "tp")})
+
+  def read(differences):
+    update = {"input_differences": differences, "residual_scales": str(tmp_path / "scales")}
+    normalization = configs.normalization.model_copy(update=update)
+    return read_inputs(configs.model_copy(update={"task": task, "normalization": normalization}))
+
+  assert "ssrd" not in read(False).scales.diff_std
+  with pytest.raises(ValueError, match="ssrd"):
+    read(True)
+
+
+@pytest.mark.parametrize("differences", [False, True])
+def test_rollouts_chain_the_predictions(setup, monkeypatch, differences):
   """The losses of a rollout of the whole predictor (masks, residuals, normalization, bfloat16, Leviathan) equal those of
-  one-step forecasts, each started by hand from the prediction of the one before, with parameters made for one step."""
+  one-step forecasts, each started by hand from the prediction of the one before, with parameters made for one step. So
+  do they with two input days, the atmosphere among the inputs and all given as daily changes: each step takes its last
+  day, of the ocean and of the atmosphere, from the step before."""
   monkeypatch.setenv("MOBYDICK_DATA_DIR", str(setup["data"]))
   configs = read_configs(setup["configs"][TRAINING_STEPS], schema=TrainingConfig)
+  if differences:
+    variables = (*configs.task.input_variables, "ssrd", "tp", "tp_wet")
+    task = configs.task.model_copy(update={"input_variables": variables, "input_duration": "2D"})
+    normalization = configs.normalization.model_copy(update={"input_differences": True})
+    configs = configs.model_copy(update={"task": task, "normalization": normalization})
   graphs, dataset, task, scales, loss_masks, sea_area, sea_masks = read_inputs(configs)
   sections = {
     "task": configs.task,
@@ -263,7 +289,7 @@ def test_rollouts_chain_the_predictions(setup, monkeypatch):
   loss, diagnostics = jax.jit(rollout.apply)(params, inputs, targets, forcings)
   assert loss.sizes == {"batch": 2, "time": 3}
 
-  state, day = inputs, [0]
+  state = inputs
   apply = jax.jit(one_step.apply)
   for step in range(3):
     target, forcing = (
@@ -275,7 +301,9 @@ def test_rollouts_chain_the_predictions(setup, monkeypatch):
     following = {**prediction.data_vars, **forcing.data_vars}
     state = state.assign(
       {
-        name: following[name].isel(time=day).assign_coords(time=inputs["time"].values).transpose(*values.dims)
+        name: xr.concat([values.isel(time=slice(1, None)), following[name].transpose(*values.dims)], dim="time")
+        .assign_coords(time=inputs["time"].values)
+        .transpose(*values.dims)
         for name, values in state.items()
         if "time" in values.dims
       }
@@ -302,6 +330,12 @@ def test_curriculum(setup, tmp_path):
   outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
   options = ["--set", "autoregressive_steps={first_step = 1, every = 1, up_to = 3}"]
   options += ["--set", "checkpoints.best_metric=rollout_loss"]
+  # Changes between the input states, which each step takes from the last predictions, and of the forcings, which are
+  # inputs too; one more day of validation, for the longer windows.
+  variables = INPUT_VARIABLES.replace("]", ', "ssrd", "tp", "tp_wet"]')
+  options += ["--set", f"task.input_variables={variables}"]
+  options += ["--set", "task.input_duration=2D", "--set", "normalization.input_differences=true"]
+  options += ["--set", "grain_dataset.train_end=2020-02-27"]
   losses = r"Step 3 (?:validation|rollouts): loss ([\d.]+)"
   whole = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
   assert whole.returncode == 0, whole.stderr[-5000:]

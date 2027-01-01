@@ -94,6 +94,12 @@ class InputNormalization(base.Predictor):
   `sea_masks` (training.loss_masks.get_sea_masks), normalized variables are 0 outside the sea at their level: the 0 the
   store holds there would become -mean / std, which for raw fields is far from any value of the sea. Nest it inside
   `OutputNormalization`, which needs the original inputs to compute residuals.
+
+  With `difference_scales`, the input variables they name are given as their last state, normalized as above, and, in
+  place of each earlier state, the change from it to the next one, over the difference scale: the same information (a
+  linear change of variables), with the small changes between similar states at the scale of the other inputs. Forcings
+  that are inputs too (e.g. the atmosphere, given up to today and at the target time) are given as their change from the
+  last input state, over the same scale.
   """
 
   def __init__(
@@ -103,6 +109,7 @@ class InputNormalization(base.Predictor):
     locations: xarray.Dataset | None = None,
     skip_names: Iterable[str] | None = None,
     sea_masks: xarray.Dataset | None = None,
+    difference_scales: xarray.Dataset | None = None,
   ):
     if scales is None and locations is None:
       raise ValueError("InputNormalization needs scales or locations: without them, do not wrap the predictor.")
@@ -111,6 +118,7 @@ class InputNormalization(base.Predictor):
     self._locations = locations
     self._skip_names = skip_names or ()
     self._sea_masks = sea_masks
+    self._difference_scales = difference_scales
 
   def _mask_land(self, values: xarray.Dataset) -> xarray.Dataset:
     if self._sea_masks is None:
@@ -124,10 +132,47 @@ class InputNormalization(base.Predictor):
       }
     )
 
+  def _difference(self, inputs: xarray.Dataset, normalized: xarray.Dataset) -> xarray.Dataset:
+    """`normalized`, the normalized `inputs`, with differences in place of the states before the last."""
+    if self._difference_scales is None:
+      return normalized
+
+    def replace(name):
+      states = inputs[name]
+      changes = normalize(states.diff("time", label="lower"), self._difference_scales, None)
+      last = normalized[name].isel(time=slice(-1, None))
+      return xarray.concat([changes, last], dim="time").transpose(*states.dims)
+
+    names = [
+      name
+      for name in inputs
+      if name in self._difference_scales and name not in self._skip_names and inputs[name].sizes.get("time", 1) > 1
+    ]
+    return normalized.assign({name: replace(name) for name in names})
+
+  def _difference_forcings(
+    self, inputs: xarray.Dataset, forcings: xarray.Dataset, normalized: xarray.Dataset
+  ) -> xarray.Dataset:
+    """`normalized`, the normalized `forcings`, with the change from the last state for those that are inputs too."""
+    if self._difference_scales is None:
+      return normalized
+    names = [
+      name for name in forcings if name in inputs and name in self._difference_scales and name not in self._skip_names
+    ]
+    changes = {name: forcings[name] - inputs[name].isel(time=-1, drop=True) for name in names}
+    return normalized.assign(
+      {
+        name: normalize(change.rename(name), self._difference_scales, None).transpose(*forcings[name].dims)
+        for name, change in changes.items()
+      }
+    )
+
   def _normalize(self, inputs: xarray.Dataset, forcings: xarray.Dataset) -> tuple[xarray.Dataset, xarray.Dataset]:
+    norm_inputs = normalize(inputs, self._scales, self._locations, skip_names=self._skip_names)
+    norm_forcings = normalize(forcings, self._scales, self._locations, skip_names=self._skip_names)
     return (
-      self._mask_land(normalize(inputs, self._scales, self._locations, skip_names=self._skip_names)),
-      self._mask_land(normalize(forcings, self._scales, self._locations, skip_names=self._skip_names)),
+      self._mask_land(self._difference(inputs, norm_inputs)),
+      self._mask_land(self._difference_forcings(inputs, forcings, norm_forcings)),
     )
 
   def __call__(

@@ -58,6 +58,7 @@ class SavedModelSettings(BaseModel):
   # the daily change of a target over diff_std. Per statistic and variable: a number, or one per depth position.
   scales: dict[str, dict[str, float | list[float]]]
   skip_names: tuple[str, ...]
+  input_differences: bool  # The states before the last are given as changes to the next one, over diff_std.
   # Whether the model computes in bfloat16 (float32 otherwise).
   bfloat16: bool
   # Which graphs (`ModelGraphs.digest`), what missing values are replaced by, how far ahead the model predicts and the
@@ -94,6 +95,7 @@ def get_settings(configs: TrainingConfig, task: Task, scales: Scales, graph: str
       for statistic, dataset in scales._asdict().items()
     },
     skip_names=tuple(configs.normalization.skip_names),
+    input_differences=configs.normalization.input_differences,
     bfloat16=configs.policy.bfloat16,
     graph=graph,
     fill_value=configs.mask.fill_value,

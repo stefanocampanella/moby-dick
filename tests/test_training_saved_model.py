@@ -168,6 +168,7 @@ def test_saved_settings_are_validated(configs, tmp_path):
       task=configs.task.model_copy(update={"levels": "all"}),
       scales={},
       skip_names=(),
+      input_differences=False,
       bfloat16=True,
       graph="digest",
       fill_value=0.0,

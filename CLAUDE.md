@@ -347,6 +347,9 @@ predicts the daily change / diff_std.
 - **Cells do not matter one by one:** no floor, no rule for near-constant cells. The loss mask is the sea at each level
   (`seafrac > 0`) and decoded from the mesh (before, `tendency_std > 0` of the cell). At 1° the largest |value| of `so`
   goes from 2e11 (z-scores) to 228.
+- **`input_differences`** (off by default; `docs/model-inputs.md`): the last input state and, in place of the earlier ones, the daily changes over
+  diff_std; forcings that are inputs too as their change from the last state. With 4 days and the atmosphere among the inputs (the form of a VECM) the
+  10-day loss at 1° is 3.2 % below that of the states, after training on 2 to 4 autoregressive steps; before that it is 1.7 % above (1 Jan 2027, one seed).
 - **An asinh of the normalized inputs was tried and removed** (an option until 1 Jan 2027): at 1° the kurtosis of the levels of `so`
   goes from 22 (median) to 4 and the largest value from 228 to 6, but there is **no gain at 1°** (27 Dec 2026, 120 km × 8,
   interpolating decoder, 1,000 steps, two seeds each): validation loss 0.0738, 0.0745 with the five ocean inputs and 0.0741, 0.0743 with
