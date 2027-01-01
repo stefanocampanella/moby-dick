@@ -1,6 +1,7 @@
 # The form of the model's inputs
 
-How many days of the past the model is given, and in what form. Measured at 1° between 31 December 2026 and 1 January 2027.
+How many days of the past the model is given, and in what form. Measured at 1° between 31 December 2026 and 1 January 2027. Since then the
+training configurations give two days in the VECM form.
 
 ## The VECM form
 
@@ -21,12 +22,12 @@ small difference of two large inputs; here it has the scale of the others.
 - With autoregressive steps the changes are taken again at each step, from the predictions.
 - A forecast needs the atmosphere of the last p days too, not only the one to come.
 
-To train with it:
+As in `production_run.toml`:
 
 ```toml
 [task]
 input_variables = [..., "10u", "10v", "2d", "2t", "mslp", "ssrd", "strd", "tp", "tp_wet"]
-input_duration = "4D"
+input_duration = "2D"
 
 [normalization]
 input_differences = true
@@ -56,6 +57,16 @@ atmosphere of the reanalysis. Persistence: 1.1450. 95 % intervals over blocks of
 
 Changes are against the states, and by day after the multi-step phase.
 
+**Days**, both in the VECM form, 2 against 4, trained in the same way:
+
+| | 10-day loss | Day 1 | Day 3 | Day 5 | Day 10 |
+|---|---|---|---|---|---|
+| One step only | 0.4934 (+0.3 %, −0.3 to +1.0) | +9.9 % | +5.2 % | +2.2 % | −1.3 % |
+| After the multi-step phase | 0.4196 (+0.2 %, −0.2 to +0.6) | +10.6 % | +5.0 % | +1.6 % | −0.9 % |
+
+- **Two days are enough over 10 days**, the score that chooses the final model: a tie. Four are better in the first five days, two slightly at the end
+  (−1.2 to −0.6 on day 10), with less smoothing of the small scales. `zos` gains 1.3 % with two days, the other variables change by 0.5 % or less.
+- **With two days the VECM form is better already after one-step training**, by 2.6 % over two days as states, which were not trained on several steps.
 - **The one-step training alone gives the opposite order.** The changes make the first day better and the tenth worse, until the model is trained on its own
   predictions. Forms of the input must be compared after the multi-step phase.
 - **It is not smoothing:** after the best filter of each forecast, by wavelength, the differences are the same (−2.0 % and −3.2 %).
@@ -68,15 +79,16 @@ Changes are against the states, and by day after the multi-step phase.
 
 The production mesh (20 and 80 km, `[8, 8, 8]`), as in `docs/mesh-hierarchy.md`: planned by XLA for the 80–85 GiB that a GH200 leaves to a training.
 
-| Autoregressive steps | 1 day (states) | 2 days (VECM) | 4 days (VECM) | 4 days, edge chunks |
-|---|---|---|---|---|
-| 1 | 57.2 GiB | | 61.5 GiB | 55.2 GiB |
-| 4 | 68.0 GiB | | 84.6 GiB | 80.9 GiB |
-| 6 | 72.3 GiB | 76.2 GiB | 92.0 GiB | 88.9 GiB |
+| Values per edge | Autoregressive steps | 1 day (states) | 2 days (VECM) | 4 days (VECM) | 4 days, edge chunks |
+|---|---|---|---|---|---|
+| 512 | 1 | 57.2 GiB | 59.4 GiB | 61.5 GiB | 55.2 GiB |
+| 512 | 4 | 68.0 GiB | | 84.6 GiB | 80.9 GiB |
+| 512 | 6 | 72.3 GiB | 76.2 GiB | 92.0 GiB | 88.9 GiB |
+| **256** | 1 | | 49.0 GiB | | |
+| **256** | 6 | | **64.9 GiB** | 76.0 GiB | 70.7 GiB |
 
-- **Four days do not fit with 6 autoregressive steps**, not even with chunks of edges; 4 steps are at the limit. Two days fit.
-- **Likely reason:** the gradients keep the whole window of inputs of every autoregressive step, 3.2 GiB with 4 days, although successive windows share all but one day. Keeping each
-  day once would save about 15 GiB with 6 steps.
-- The memory on the host is the same, 64 GiB per GPU, and so is the time of an update on one step (18.3 s on an A100, with chunks of edges).
-
-`production_run.toml` and `demo_5000.toml` still give one day, as a state, until the number of days is decided.
+- **Two days fit with room to spare.** Four would fit too with 256 values per edge, if the first days of the forecast matter more.
+- **Why the days cost so much:** the gradients keep the whole window of inputs of every autoregressive step, although successive windows share all but one day. Keeping
+  each day once was tried and dropped: with a loop in place of the scan over the steps, 4 days and 4 steps take 124 GiB instead of 85. A hand-written backward pass
+  would avoid that, at the price of code that is hard to maintain.
+- **Host memory:** the days change the batch (2.6 GiB for 2 days and one step, 6.6 for 6 steps; 8.2 for 4 days and 6 steps), not the memory that offloading takes.

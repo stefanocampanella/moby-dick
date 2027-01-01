@@ -43,9 +43,8 @@ starting with the date it was finished, followed by what was done and, when know
   speed and memory today, on JUPITER. With the final code and at least two seeds: the interpolating decoder against `gnn` (one mesh and a
   hierarchy), hierarchies against one mesh, the layer normalizations before and after the MLPs, the activations, equal depth weights, weight
   decay on the weights only, the autoregressive steps. **HIGH PRIORITY**
-* Inputs of the production model (`docs/model-inputs.md`): the VECM form with 4 days is the best at 1° (one seed), but at 0.25° it does not fit on the device with 6
-  autoregressive steps. Keep each day of the inputs once in the autoregressive gradients, then decide `input_duration`, `input_variables` and
-  `input_differences` of `production_run.toml`; host memory and loading time of the longer windows. Forecasts from an operational analysis, as part of the gain may come from
+* Inputs of the production model (`docs/model-inputs.md`; two days in the VECM form since 1 Jan 2027, one seed): a second seed; 256 values per edge against 512 with these inputs,
+  after the multi-step phase (`docs/mesh-hierarchy.md`: +0.5 % over 10 days with one day of input). Forecasts from an operational analysis, as part of the gain may come from
   the reanalysis' weekly assimilation cycle. **HIGH PRIORITY**
 * Fields fitted on the meshes and projected back to the grid, with the reconstruction errors (the ideas of the ICLR25
   proposal). (Medium priority)

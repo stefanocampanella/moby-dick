@@ -347,9 +347,10 @@ predicts the daily change / diff_std.
 - **Cells do not matter one by one:** no floor, no rule for near-constant cells. The loss mask is the sea at each level
   (`seafrac > 0`) and decoded from the mesh (before, `tendency_std > 0` of the cell). At 1° the largest |value| of `so`
   goes from 2e11 (z-scores) to 228.
-- **`input_differences`** (off by default; `docs/model-inputs.md`): the last input state and, in place of the earlier ones, the daily changes over
+- **`input_differences`** (on in the training configs, with 2 days and the atmosphere among the inputs; `docs/model-inputs.md`): the last input state and, in place of the earlier ones, the daily changes over
   diff_std; forcings that are inputs too as their change from the last state. With 4 days and the atmosphere among the inputs (the form of a VECM) the
-  10-day loss at 1° is 3.2 % below that of the states, after training on 2 to 4 autoregressive steps; before that it is 1.7 % above (1 Jan 2027, one seed).
+  10-day loss at 1° is 3.2 % below that of the states, after training on 2 to 4 autoregressive steps; before that it is 1.7 % above (1 Jan 2027, one seed). 2 days tie with 4 over 10 days
+  (+0.2 %, +10.6 % on day 1).
 - **An asinh of the normalized inputs was tried and removed** (an option until 1 Jan 2027): at 1° the kurtosis of the levels of `so`
   goes from 22 (median) to 4 and the largest value from 228 to 6, but there is **no gain at 1°** (27 Dec 2026, 120 km × 8,
   interpolating decoder, 1,000 steps, two seeds each): validation loss 0.0738, 0.0745 with the five ocean inputs and 0.0741, 0.0743 with
@@ -565,7 +566,7 @@ no `data`; only `meshing` (not its `config`) imports gmsh and seamsh; `mobydick.
 (`mobydick.mesh_graph`, `dataloader_utils`, …) until their own refactoring.
 
 **Configuration.** Training is driven by a TOML file (`configs/training/production_run.toml`, the production model:
-since 31 Dec 2026 the hierarchy of a 20 km and an 80 km mesh, `[8, 8, 8]` message passing steps, 512 values per edge, step inputs in 8 bits on the host
+since 31 Dec 2026 the hierarchy of a 20 km and an 80 km mesh, `[8, 8, 8]` message passing steps, 512 values per node and 256 per edge (`edge_latent_size`, 1 Jan 2027), step inputs in 8 bits on the host
 (`docs/mesh-hierarchy.md`: reach, skill at 1°, memory; before, 50 km × 16), 45,000 updates, validation; `demo_5000.toml` is a
 5000-step demo on 8 nodes) validated by pydantic models in `training/config.py` (`TrainingConfig` with sections
 task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, selected by `architecture`), graph
@@ -573,7 +574,8 @@ task, model (the model's own settings, e.g. `leviathan.config.LeviathanConfig`, 
 TOML are relative to the data directory (`scripts/train.sh` passes `--data-dir /data`, where it binds the inputs). Grain worker/buffer settings come from `MOBYDICK_GRAIN_*` environment
 variables (`data.grain_runtime.GrainRuntimeConfig`), not the TOML; Grain iterator checkpoints depend on the worker
 count.
-Variables (ARCO-OCEAN v2, 17 Dec 2026): targets `zos`, `thetao`, `so`, `uo`, `vo`, which are also inputs; static
+Variables (ARCO-OCEAN v2, 17 Dec 2026): targets `zos`, `thetao`, `so`, `uo`, `vo`, which are also inputs; the forcings but the
+top-of-atmosphere radiation are inputs too since 1 Jan 2027, with `input_duration = "2D"`; static
 inputs `deptho`, `seafrac`, `z`, `lsm` (no time dimension, as `land_sea_mask` in GraphCast); forcings 8 ERA5 variables
 (`10u`, `10v`, `2d`, `2t`, `mslp`, `ssrd`, `strd`, and `tp` as `tp` and `tp_wet`) and the top-of-atmosphere incident
 solar radiation `toa_incident_solar_radiation`; year progress in both. Until then (v1, 29 Oct 2026) the targets included sea ice (`siconc`,
@@ -815,7 +817,8 @@ is small and the processor of the fine meshes dominates; at 0.25° see the last 
   except at 1° with 50 km x 16 (0.7 GiB less for 11 % more time). A finer mesh does not help: it still has 6 edges per node.
 - **`prevent_cse`** (#48 alone, 50 km x 16): 48.6 → 42.4 GiB for 1 % more time; with offloading 20.4 → 15.3.
 - **Host memory:** offloading takes the same amount there, per process (25 GiB at 50 km x 16, 39 at 25 km x 8, 77 at 25
-  km x 16). Beyond 64 GiB XLA's pool must be raised: `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB`.
+  km x 16). XLA's pool doubles until an allocation fits, up to `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` (64 by default): set it
+  just above the plan, higher for larger plans (1 Jan 2027: 37.2 GiB planned took 67 with a limit of 100, 41 with 39).
 - **Projecting before the gather** (#51, before `prevent_cse`) makes a step 17-20 % faster without other settings; with
   edge chunks it takes about 2 GiB more.
 - **Largest runs that fit in 64 GB at 1°:** 25 km x 16 with offloading, edge chunks and the chunks of nodes since

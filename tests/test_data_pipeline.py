@@ -32,8 +32,9 @@ from mobydick.xarray_utils import xarray_jax
 
 
 def _sections(configs, dataset) -> dict:
-  """The settings sections and the opened store the pipeline functions take."""
-  return {"task": configs.task, "store": configs.dataset, "grain_dataset": configs.grain_dataset, "dataset": dataset}
+  """The settings sections, with one input day, and the opened store the pipeline functions take."""
+  task = configs.task.model_copy(update={"input_duration": "1D"})
+  return {"task": task, "store": configs.dataset, "grain_dataset": configs.grain_dataset, "dataset": dataset}
 
 
 def test_map_dataset_yields_inputs_targets_forcings(training_configs):
@@ -48,7 +49,7 @@ def test_map_dataset_yields_inputs_targets_forcings(training_configs):
   assert set(inputs.data_vars) == set(task.input_variables)
   assert set(targets.data_vars) == set(task.target_variables)
   assert set(forcings.data_vars) == set(task.forcing_variables)
-  # One input day and one target day, as input_duration and target_lead_times in the config are "1D".
+  # One input day and one target day: input_duration and target_lead_times are "1D".
   assert inputs.sizes["time"] == 1 and targets.sizes["time"] == 1
   # Static inputs have no time dimension.
   assert "time" not in inputs["deptho"].dims and "time" not in inputs["lsm"].dims

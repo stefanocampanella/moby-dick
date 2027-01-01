@@ -2921,3 +2921,17 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   has. With 2 days, 76 GiB.
 - **Insight:** the one-step loss and the 10-day loss of a model trained on one step can both rank input forms wrongly. Compare them after the multi-step phase.
 - **To do:** keep each day of the inputs once in the gradients of the autoregressive steps, then the maintainer's decision for the production model. All of it in `docs/model-inputs.md`.
+
+## 2027-01-01: two days of input, 256 values per edge, the pool of host memory
+
+- **Requests** (maintainer): two days of input in the form of a VECM instead of a memory fix that is hard to maintain; would six autoregressive steps with two days fit in the host memory
+  of a JUPITER node?
+- **Experiment** at 1° on Leonardo (one seed, about 420 h): 2 days against 4, both in the VECM form, after training on 2, 3 and 4 autoregressive steps: 10-day loss 0.4196 against 0.4188
+  (+0.2 %, −0.2 to +0.6), +10.6 % on day 1, −0.9 % on day 10.
+- **Experiment** at 0.25° (one node, four processes, real updates with synthetic fields): with 512 and with 256 values per edge the node's used memory rises by the same 270 GiB, although XLA plans 64.0
+  and 37.2 GiB per GPU. With `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB=39` instead of 100 a process takes 56 GiB instead of 81, at the same speed.
+- **Insight:** XLA's pool of host memory doubles until an allocation fits, up to that limit. It probably explains why offloading took more than planned in the benchmarks of October.
+- **Dropped:** keeping each day of the inputs once in the gradients of the autoregressive steps (a loop takes 124 GiB instead of 85; a custom backward pass is hard to maintain).
+- **Change** (`feature/production-inputs`): `model.edge_latent_size`, required; 2 days in the VECM form and 256 values per edge in `production_run.toml` and `demo_5000.toml`; the limit in JUPITER's
+  settings, 100 in the JUBE benchmarks, whose offloading cases plan more.
+- **To do:** 256 against 512 values per edge with these inputs; one node of JUPITER before any long training.

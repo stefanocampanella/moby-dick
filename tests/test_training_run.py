@@ -104,6 +104,7 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
       'forcing_variables = ["ssrd", "tp", "tp_wet", "year_progress_sin", "year_progress_cos"]',
     ),
     (r"^latent_size = \d+", "latent_size = 8"),
+    (r"^edge_latent_size = \d+", "edge_latent_size = 4"),
     (r"^gnn_msg_steps = .*?$", "gnn_msg_steps = 2"),
     (
       r"^\[model.per_variable_weights\].*?(?=^# Graph store)",
@@ -111,7 +112,7 @@ def setup(training_store_path, scales_path, mask_path, tmp_path_factory) -> dict
     ),
     (r"^path = \"geometry/.*?$", 'path = "geometry/mesh.zarr"'),
     (r"^io_threads = \d+", "io_threads = 2"),
-    (r"^train_end = .*?$", "train_end = 2020-02-28"),
+    (r"^train_end = .*?$", "train_end = 2020-02-27"),
     (r"^local_batch_size = \d+", "local_batch_size = 4"),
     (r"^warmup_steps = [\d_]+", "warmup_steps = 1"),
     (r"^decay_steps = [\d_]+", "decay_steps = 10"),
@@ -195,6 +196,7 @@ def test_train_and_continue(setup):
   levels = model.settings.task.resolved_levels
   assert levels == tuple(range(len(levels))) != ()  # The store's, resolved.
   assert model.settings.model.latent_size == 8
+  assert model.settings.model.edge_latent_size == 4
   assert model.params
 
 
@@ -331,11 +333,9 @@ def test_curriculum(setup, tmp_path):
   options = ["--set", "autoregressive_steps={first_step = 1, every = 1, up_to = 3}"]
   options += ["--set", "checkpoints.best_metric=rollout_loss"]
   # Changes between the input states, which each step takes from the last predictions, and of the forcings, which are
-  # inputs too; one more day of validation, for the longer windows.
+  # inputs too.
   variables = INPUT_VARIABLES.replace("]", ', "ssrd", "tp", "tp_wet"]')
   options += ["--set", f"task.input_variables={variables}"]
-  options += ["--set", "task.input_duration=2D", "--set", "normalization.input_differences=true"]
-  options += ["--set", "grain_dataset.train_end=2020-02-27"]
   losses = r"Step 3 (?:validation|rollouts): loss ([\d.]+)"
   whole = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
   assert whole.returncode == 0, whole.stderr[-5000:]
@@ -353,7 +353,7 @@ def test_a_curriculum_fails_at_the_start_if_its_windows_do_not_exist(setup, tmp_
   """Windows of several steps that cannot be read (here steps of two days after two daily inputs) stop the run before its
   first step, not after all the training on one step."""
   outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
-  options = ["--set", "autoregressive_steps={first_step = 1, every = 1, up_to = 3}", "--set", "task.input_duration=2D"]
+  options = ["--set", "autoregressive_steps={first_step = 1, every = 1, up_to = 3}"]
   options += ["--set", "grain_dataset.target_lead_times=2D", "--set", "checkpoints.best_metric=rollout_loss"]
   # Rollouts of one step on few windows, so that validation, whose windows are made first, does not stop the run itself.
   options += ["--set", "validation.rollout.steps=1", "--set", "grain_dataset.local_batch_size=1"]

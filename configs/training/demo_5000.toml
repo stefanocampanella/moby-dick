@@ -30,13 +30,23 @@ autoregressive_steps = 1
 seed = 42
 
 [task]
-# State at the input time; static fields are inputs too (as in GraphCast).
+# The ocean and the atmosphere up to the input time, with input_differences in the form of a vector error correction model
+# (docs/model-inputs.md); static fields are inputs too (as in GraphCast).
 input_variables = [
     "zos",
     "thetao",
     "so",
     "uo",
     "vo",
+    "10u",
+    "10v",
+    "2d",
+    "2t",
+    "mslp",
+    "ssrd",
+    "strd",
+    "tp",
+    "tp_wet",
     "deptho",
     "seafrac",
     "z",
@@ -71,12 +81,16 @@ levels = "all"
 # levels = [0, 4, 8, 12, 16, 20, 24, 28, 32, 34]
 # levels = { start = 0, stop = 8, step = 2 }  # Inclusive stop: 0, 2, 4, 6, 8.
 # Bounds may be omitted; step defaults to 1. Negative/reverse slices are unsupported.
-input_duration = "1D"
+# The input time and the day before.
+input_duration = "2D"
 
 [model]
 # The model to train (mobydick.models.MODELS).
 architecture = "leviathan"
+# Values of the latent states of a node and of an edge. Fewer on the edges, which outnumber the nodes: less memory and time
+# for a small loss of skill (docs/mesh-hierarchy.md).
 latent_size = 512
+edge_latent_size = 256
 gnn_msg_steps = 8
 hidden_layers = 1
 # How the grid takes the result of the mesh: "interpolation" (of the change of the latent state, much less memory), or "gnn", as
@@ -124,9 +138,9 @@ local_batch_size = 1
 scales = "scales"
 # Passed as they are: static fields (min-max normalized in the store) and the year progress.
 skip_names = ["deptho", "seafrac", "z", "lsm", "year_progress_cos", "year_progress_sin"]
-# With several days of input: today's state and the daily changes before it, instead of the states; forcings that are
-# inputs too as their change from today (docs/model-inputs.md).
-input_differences = false
+# Today's state and the daily changes before it, instead of the states; forcings that are inputs too as their change from
+# today (docs/model-inputs.md).
+input_differences = true
 
 [policy]
 # Keep the inputs of the message passing steps, encoder and GNN decoder included, in host memory (less device memory,

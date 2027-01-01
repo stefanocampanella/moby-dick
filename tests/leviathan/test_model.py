@@ -203,6 +203,22 @@ def test_a_coarser_mesh_without_steps_changes_nothing(tiny_model):
   np.testing.assert_array_equal(_zos(hierarchy.apply(params, None, *tiny_model.batch)), _zos(expected))
 
 
+@pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
+def test_the_edges_have_a_latent_size_of_their_own(tiny_model, decoder):
+  """Every latent state of the edges, and nothing else, follows edge_latent_size: the embedders and the edge updates of the
+  processors, encoders and decoders end at that size, as the messages that the nodes sum; those of the nodes at latent_size."""
+  graphs = _hierarchy(tiny_model)
+  settings = tiny_model.settings.model_copy(update={"latent_size": 8, "edge_latent_size": 3})
+  model = _transformed(dataclasses.replace(tiny_model, settings=settings), graphs, (1, 1, 1), decoder)
+  params = model.init(jax.random.key(0), *tiny_model.batch)
+  scales = {name: p["scale"].size for name, p in params.items() if "scale" in p}
+  edges = {name: size for name, size in scales.items() if "edge" in name or "_messages_" in name}
+  assert edges and set(edges.values()) == {3}, edges
+  nodes = {name: size for name, size in scales.items() if name not in edges}
+  assert nodes and set(nodes.values()) == {8}, nodes
+  assert np.isfinite(_zos(model.apply(params, None, *tiny_model.batch))).all()
+
+
 @pytest.mark.parametrize(
   "options",
   [{"_scan": True, "_remat": True}, {"_edge_chunk_size": 50}],
@@ -214,7 +230,9 @@ def test_the_memory_options_do_not_change_the_cycle(tiny_model, decoder, options
   latent size of 16: the predictions of the tiny model's 4 are so sensitive to rounding that they differ by 1e-4 on some
   processors."""
   graphs = _hierarchy(tiny_model)
-  tiny_model = dataclasses.replace(tiny_model, settings=tiny_model.settings.model_copy(update={"latent_size": 16}))
+  tiny_model = dataclasses.replace(
+    tiny_model, settings=tiny_model.settings.model_copy(update={"latent_size": 16, "edge_latent_size": 16})
+  )
   plain, other = (_transformed(tiny_model, graphs, (2, 2, 2), decoder, **o) for o in ({}, options))
   params = plain.init(jax.random.key(0), *tiny_model.batch)
   assert jax.tree.map(np.shape, other.init(jax.random.key(0), *tiny_model.batch)) == jax.tree.map(np.shape, params)
@@ -266,7 +284,7 @@ def test_the_gnn_decoder_brings_every_coarser_mesh_back_with_a_message_passing_s
 def test_steps_that_are_no_cycle_fail(steps, message):
   """An even number of steps or no steps at all fail when read."""
   with pytest.raises(ValueError, match=message):
-    LeviathanConfig(latent_size=8, gnn_msg_steps=steps, hidden_layers=1)
+    LeviathanConfig(latent_size=8, edge_latent_size=8, gnn_msg_steps=steps, hidden_layers=1)
 
 
 def test_forcings_without_grid_dimensions(tiny_model):
@@ -556,5 +574,10 @@ def test_the_edge_normalization_belongs_to_the_gnn_decoder():
   """A setting that the interpolating decoder would ignore is an error."""
   with pytest.raises(ValueError, match="gnn decoder only"):
     LeviathanConfig(
-      latent_size=8, gnn_msg_steps=1, hidden_layers=1, decoder="interpolation", mesh2grid_edge_normalization_factor=1.0
+      latent_size=8,
+      edge_latent_size=8,
+      gnn_msg_steps=1,
+      hidden_layers=1,
+      decoder="interpolation",
+      mesh2grid_edge_normalization_factor=1.0,
     )

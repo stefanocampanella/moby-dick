@@ -21,7 +21,7 @@ GLORYS12 ocean reanalysis with ERA5 atmospheric fields:
 |---|---|
 | Targets, also inputs | sea surface height `zos`; temperature `thetao`, salinity `so` and currents `uo`, `vo` at depth |
 | Static inputs | bathymetry `deptho`; sea fraction of each cell `seafrac`; ERA5's geopotential `z` and land-sea mask `lsm` |
-| Forcings | eight ERA5 atmospheric variables (wind, dew point and temperature at the surface, sea-level pressure, downward radiation, precipitation) and the top-of-atmosphere solar radiation |
+| Forcings, also inputs but for the solar radiation at the top | eight ERA5 atmospheric variables (wind, dew point and temperature at the surface, sea-level pressure, downward radiation, precipitation) and the top-of-atmosphere solar radiation |
 
 Sea ice is in the dataset but not used.
 
@@ -47,7 +47,8 @@ A training config selects one with `[model] architecture` (`mobydick.models.MODE
 The model reads these graphs from a graph store written with the mesh: the grid and its ocean mask, the mesh, and the
 encoder, processor and decoder edges, so training and analysis run on the same graphs and build none of their own.
 
-It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
+It reads the ocean and the atmosphere of today and their change since yesterday, and the change of the atmosphere to
+tomorrow. It predicts one day ahead: the residual with respect to the input state, scaled by the standard deviation of the daily
 changes at that level. The loss has a mask per variable and depth level, weighs each point by its sea area (cell
 area × sea fraction) and levels by depth (or layer thickness), and leaves out land. Training and validation can roll
 the one-step model out over several days, each from the prediction of the one before (no command for forecasts yet).
