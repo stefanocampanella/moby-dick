@@ -205,7 +205,8 @@ fig.suptitle(f"Inputs of {after}, normalized on 1993 to June 2019")
 # in 2019–2023 and 16 % in 2024–2026 below 2,000 m: where a cell hardly varied during training, a small change is many
 # standard deviations, up to 1,430 for the salinity at 4,833 m. Scaled per level, 1.3–2.3 % are beyond 3 in training
 # and 1.7–4.1 % after it, and the largest values stay what they were. They are large, however, in training too: up to
-# 193 for the surface salinity, in a few cells near rivers and ice. This is what the option `asinh` is for.
+# 193 for the surface salinity, in a few cells near rivers and ice. Compressing the inputs by asinh, against these
+# tails, was tried at 1° and brought no gain.
 #
 # ## 2. Anomalies against raw fields
 #
