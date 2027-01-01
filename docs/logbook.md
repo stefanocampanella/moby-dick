@@ -2903,3 +2903,9 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Limits:** by day 10 the forecasts are smoother (temperature below 400 km keeps 93 % of its amplitude, 98 % with one day). The gain on day 1 is 47 % when the target is a Thursday
   and 55–57 % on the other days (210 dates), probably the weekly assimilation cycle of the reanalysis: part of the gain may not carry over to forecasts from an operational analysis.
 - **To do:** the maintainer's decision for the production model; the earlier comparisons (reach, hierarchies, optimizer) were all made with one day.
+
+## 2027-01-01: the asinh of the inputs removed
+
+- **Request** (maintainer, 31 Dec): remove the asinh encoding of the inputs, which brought nothing and only adds complexity.
+- **Change** (`chore/remove-asinh`): no `normalization.asinh` setting, step in `InputNormalization` or record in the saved models; models saved
+  before no longer load. The measurements of 27 December stay in CLAUDE.md.

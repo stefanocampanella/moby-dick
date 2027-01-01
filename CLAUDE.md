@@ -347,9 +347,8 @@ predicts the daily change / diff_std.
 - **Cells do not matter one by one:** no floor, no rule for near-constant cells. The loss mask is the sea at each level
   (`seafrac > 0`) and decoded from the mesh (before, `tendency_std > 0` of the cell). At 1° the largest |value| of `so`
   goes from 2e11 (z-scores) to 228.
-- **`asinh`** (none by default) lists inputs and forcings compressed by asinh after the normalization, for ablations: at 1°
-  the kurtosis of the levels of `so` goes from 22 (median) to 4 and the largest value from 228 to 6. The targets, the
-  residuals and the loss stay linear, so losses with and without it can be compared. **No gain at 1°** (27 Dec 2026, 120 km × 8,
+- **An asinh of the normalized inputs was tried and removed** (an option until 1 Jan 2027): at 1° the kurtosis of the levels of `so`
+  goes from 22 (median) to 4 and the largest value from 228 to 6, but there is **no gain at 1°** (27 Dec 2026, 120 km × 8,
   interpolating decoder, 1,000 steps, two seeds each): validation loss 0.0738, 0.0745 with the five ocean inputs and 0.0741, 0.0743 with
   the eight long-tailed forcings too, against 0.0737–0.0739 in four runs without. The error of `thetao` grows by 0.5 % (every run
   worse than every baseline, mostly at depth), `so`, `uo`, `vo` and `zos` tie. Longer training and 0.25° were not tested.

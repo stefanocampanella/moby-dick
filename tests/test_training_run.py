@@ -348,7 +348,6 @@ def test_train_on_raw_fields_in_float32(
     assert result.exit_code == 0, result.output
   outputs = {"data": data, **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
   options = ["--set", "policy.bfloat16=false", "--set", "normalization.residual_scales=anomaly_scales"]
-  options += ["--set", 'normalization.asinh=["thetao", "tp"]']
   run = _train(setup["configs"][TRAINING_STEPS // 2], outputs, *options)
   assert run.returncode == 0, run.stderr[-5000:]
   losses = [float(loss) for loss in re.findall(r"Step \d+ validation: loss ([\d.]+)", run.stderr)]

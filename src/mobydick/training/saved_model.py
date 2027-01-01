@@ -55,11 +55,9 @@ class SavedModelSettings(BaseModel):
   model: LeviathanConfig
   task: Task
   # Inputs and forcings are given to the model as (x - mean) / std, except those of skip_names, as they are; it predicts
-  # the daily change of a target over diff_std. Per statistic and variable: a number, or one per depth position. The
-  # inputs of `asinh` are compressed by that function once normalized.
+  # the daily change of a target over diff_std. Per statistic and variable: a number, or one per depth position.
   scales: dict[str, dict[str, float | list[float]]]
   skip_names: tuple[str, ...]
-  asinh: tuple[str, ...]
   # Whether the model computes in bfloat16 (float32 otherwise).
   bfloat16: bool
   # Which graphs (`ModelGraphs.digest`), what missing values are replaced by, how far ahead the model predicts and the
@@ -96,7 +94,6 @@ def get_settings(configs: TrainingConfig, task: Task, scales: Scales, graph: str
       for statistic, dataset in scales._asdict().items()
     },
     skip_names=tuple(configs.normalization.skip_names),
-    asinh=tuple(configs.normalization.asinh),
     bfloat16=configs.policy.bfloat16,
     graph=graph,
     fill_value=configs.mask.fill_value,
