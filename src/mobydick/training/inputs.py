@@ -60,7 +60,10 @@ def read_inputs(configs: TrainingConfig) -> ModelInputs:
   if configs.normalization.residual_scales is not None:
     residual_scales = stores.get_scales(configs.normalization.residual_scales, configs.task.levels)
     scales = scales._replace(diff_std=residual_scales.diff_std)
-  stores.check_residual_scales(scales.diff_std, dataset, task.target_variables)
+  changing = set(task.target_variables)
+  if configs.normalization.input_differences:
+    changing |= set(task.input_variables) - set(configs.normalization.skip_names)
+  stores.check_residual_scales(scales.diff_std, dataset, changing)
   # Within a level, the loss weighs each point by its sea area (the cell geometry of the store, at all its levels).
   sea_area = get_sea_area(stores.get_dataset(configs.dataset, "all"), dataset.level.values)
   sea_masks = get_sea_masks(sea_area)

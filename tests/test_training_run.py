@@ -236,6 +236,24 @@ def test_evaluate(setup, tmp_path):
   assert result.exit_code != 0 and setup["model"].exists()
 
 
+def test_inputs_given_as_changes_need_their_scales(setup, tmp_path, monkeypatch):
+  """With input_differences every input that is normalized needs the scale of its changes: with residual scales that lack
+  one, it would reach the model as states, unnoticed. Without input_differences only the targets need them."""
+  monkeypatch.setenv("MOBYDICK_DATA_DIR", str(setup["data"]))
+  xr.open_zarr(setup["data"] / "scales").drop_vars("ssrd").to_zarr(tmp_path / "scales")
+  configs = read_configs(setup["configs"][TRAINING_STEPS], schema=TrainingConfig)
+  task = configs.task.model_copy(update={"input_variables": (*configs.task.input_variables, "ssrd", "tp")})
+
+  def read(differences):
+    update = {"input_differences": differences, "residual_scales": str(tmp_path / "scales")}
+    normalization = configs.normalization.model_copy(update=update)
+    return read_inputs(configs.model_copy(update={"task": task, "normalization": normalization}))
+
+  assert "ssrd" not in read(False).scales.diff_std
+  with pytest.raises(ValueError, match="ssrd"):
+    read(True)
+
+
 @pytest.mark.parametrize("differences", [False, True])
 def test_rollouts_chain_the_predictions(setup, monkeypatch, differences):
   """The losses of a rollout of the whole predictor (masks, residuals, normalization, bfloat16, Leviathan) equal those of
