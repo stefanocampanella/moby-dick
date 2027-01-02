@@ -1,8 +1,8 @@
 # The optimizer's settings and the depth weights
 
 What the settings of `[optimizer]` and the weights of the depth levels in the loss are based on. Everything below was measured at 1°
-(27–30 Dec 2026), in runs of 5,000 steps. The values in `production_run.toml` are still those from before (GraphCast's): the best ones may
-change with the length of the run, and longer runs are planned.
+(27 Dec 2026–2 Jan 2027), in runs of 5,000 steps and, at the end, of 20,000. `production_run.toml` and `demo_5000.toml` have a peak learning
+rate of 2e-3 and a decay of 0.6, and keep GraphCast's clipping at 32, which does not act.
 
 ## What is fixed in the code
 
@@ -99,10 +99,29 @@ the same layout and whose output MLP gets the state as it is, as in GraphCast.
 ## Longer runs
 
 The weights remember an update for about 1 / (learning rate × decay) steps ([Wang and Aitchison 2024](https://arxiv.org/abs/2405.13698)):
-10,000 at the peak of `production_run.toml`, 830 with 2e-3 and 0.6. The two published rules disagree on what a longer run needs:
+10,000 with GraphCast's 1e-3 and 0.1, 830 with 2e-3 and 0.6. The two published rules disagree on what a longer run needs:
 
 - the decay falls with the square root of the number of steps ([Loshchilov and Hutter 2019](https://arxiv.org/abs/1711.05101), appendix
   B.1, from experiments they call not very comprehensive): 0.6 in 5,000 steps gives 0.2 in 40,000;
 - the best memory, in epochs, stays the same (Wang and Aitchison, for larger datasets): 0.6 stays 0.6.
 
-Runs of 20,000 steps are to tell them apart, before `production_run.toml` changes.
+Three runs of 20,000 steps, with the inputs and the edge states of `production_run.toml` (two days as changes, 256 values per edge), 120 km × 8,
+layers normalized before and after, a peak of 2e-3, one seed each, one-step training only (1 and 2 Jan 2027):
+
+| Decay | Clipping at | Training loss | Validation loss | 10 days, 64 windows (95 %) | After the filter | First day |
+|---|---|---|---|---|---|---|
+| 0.6 | 0.04 | 0.01120 | 0.01679 | 0.4183 | | |
+| 0.3 | 0.04 | 0.01078 | 0.01668 | +0.15 % (−0.06 to +0.36) | +0.2 % | −1.0 % |
+| **0.6** | **2.0** | 0.01092 | **0.01656** | **−1.14 %** (−1.30 to −0.97) | −1.0 % | −1.8 % |
+
+- **Decay:** 0.3 and 0.6 tie. 0.6 stays, the value of the best run; 0.3 was not tried without clipping.
+- **Clipping at 0.04 costs skill in longer runs,** unlike in those of 5,000 steps. It is no safeguard there: from step 2,000 to 15,000 it scaled 85 to
+  98 % of the gradients. The limit of 2.0 never acted (largest norm 0.45), so the result holds for 32 too.
+- **Learning rate:** 2e-3 is stable over 20,000 steps; 1e-3 was not tried at this length.
+- **Length:** the validation loss still fell until the last steps, while the gap to the training loss grew from 27 to 50 %.
+
+## The norm of the gradients
+
+TensorBoard has the global norm of every step's gradient before clipping (`train/gradient_norm`), and the log a warning for each step whose
+gradient is clipped. At 1° with batches of 32 the norm is 0.03 to 0.08 in one-step training, and grows with the autoregressive steps: about 0.02,
+0.04, 0.1, 0.2 and 0.6 with 1, 2, 3, 4 and 6 (one-step models of 5,000 steps). Not measured at 0.25°.

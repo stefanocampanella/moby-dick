@@ -178,6 +178,7 @@ def test_train_and_continue(setup):
   assert len(losses) == 1 and np.isfinite(losses).all()
   rollouts = re.findall(r"rollouts: loss ([\d.]+), first step ([\d.]+), last step ([\d.]+)", log)
   assert len(rollouts) == 1 and np.isfinite([float(loss) for loss in rollouts[0]]).all()
+  assert "gradient clipped" not in log  # The limit of the shipped settings is a safeguard.
   assert setup["model"].exists()
   assert any(setup["tensorboard"].rglob("events.out.tfevents.*"))
 
@@ -314,11 +315,16 @@ def test_rollouts_chain_the_predictions(setup, monkeypatch, differences):
 
 def test_train_on_two_steps(setup, tmp_path):
   """Training on two steps, each from the prediction of the one before, runs through the same loop with the parameters of
-  a one-step model, and the final model can be chosen by its rollouts."""
+  a one-step model, and the final model can be chosen by its rollouts. With a limit below any gradient's norm, the log has
+  each step whose gradient is clipped, with its norm."""
   outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
   options = ["--set", "autoregressive_steps=2", "--set", "checkpoints.best_metric=rollout_loss"]
+  clipped = '[{name = "clip_by_global_norm", max_norm = 1.0e-9}, {name = "adamw", weight_decay = 0.1}]'
+  options += ["--set", f"optimizer.gradient_transformation={clipped}"]
   run = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
   assert run.returncode == 0, run.stderr[-5000:]
+  norms = [float(norm) for norm in re.findall(r"Step \d+ gradient clipped: norm (\S+), limit 1e-09", run.stderr)]
+  assert len(norms) == TRAINING_STEPS and np.isfinite(norms).all()
   rollouts = [float(loss) for loss in re.findall(r"Step \d+ rollouts: loss ([\d.]+)", run.stderr)]
   assert len(rollouts) == TRAINING_STEPS // 2 and np.isfinite(rollouts).all()
   best = int(re.findall(r"final model from step (\d+)", run.stderr)[0])

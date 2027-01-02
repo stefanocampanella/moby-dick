@@ -591,7 +591,8 @@ All levels weigh the same (since 29 Dec 2026, no setting; `docs/optimizer.md`). 
 **Weight decay on the weight matrices only** (29 Dec 2026, `training.optimizer.get_weight_decay_mask`: the parameters Haiku names `w`), as in
 GraphCast; biases and the scales and offsets of the layer normalizations had it too until then. The optimizer's state has another structure:
 training checkpoints from before cannot be continued. Learning rate, decay, clipping and warmup measured at 1° in `docs/optimizer.md`:
-in 5,000 steps 2e-3, 0.6 and 0.04 lower the 10-day loss by 5.6 %; `production_run.toml` waits for runs of 20,000 steps.
+since 2 Jan 2027 the training configs have 2e-3, 0.6 and GraphCast's clipping at 32, after three runs of 20,000 steps (clipping at 0.04 is 1.1 %
+worse there, 0.3 ties with 0.6). TensorBoard has the gradient's norm before clipping (`train/gradient_norm`); the log warns when it is clipped.
 **Weights within a level: sea area** (17 Dec 2026, PR "cell-geometry-weights"; maintainer's answer: the default, no
 setting): every point of the loss and of the validation scores weighs `areacello × seafrac` of its level (the cell's
 sea area; a partly sea cell by its share, land 0), replacing GraphCast's `cos(lat)` over the mask
