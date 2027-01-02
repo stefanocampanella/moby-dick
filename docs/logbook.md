@@ -2936,6 +2936,16 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
   settings, 100 in the JUBE benchmarks, whose offloading cases plan more.
 - **To do:** 256 against 512 values per edge with these inputs; one node of JUPITER before any long training.
 
+## 2027-01-02: the optimizer's settings for long runs
+
+- **Requests** (maintainer): check that the gradients and the clipping still make sense with the new inputs, autoregressive steps included; long runs to check the learning rate and the decay; a
+  limit high enough to be only a safeguard; the norm of the gradients in the log; the learning rate of the autoregressive steps.
+- **Experiments** at 1° on Leonardo (one seed): three trainings of 20,000 steps (decay 0.6 and 0.3 tie; without effective clipping the 10-day loss is 1.1 % lower), then 500 updates on each of 2, 3
+  and 4 steps at 3e-5 and 1e-5: both 12.1 % lower, a tie.
+- **Insight:** clipping at 0.04, the best value in runs of 5,000 steps, acts on nearly every step and costs skill in longer ones.
+- **Change** (`feature/production-optimizer`): a peak of 2e-3, decay 0.6, clipping at 32, `train/gradient_norm` in TensorBoard and a warning when a gradient is clipped.
+- **To do:** the norms at 0.25°.
+
 ## 2027-01-02: the graphs in parts
 
 - **Request** (maintainer): re-examine, test and simplify a patch that partitions the graphs, with `pymetis` as a dependency, in the images too.

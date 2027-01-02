@@ -58,9 +58,8 @@ starting with the date it was finished, followed by what was done and, when know
   import the module paths from before the subpackages refactoring (16 Dec 2026, #23) and read `.msh` files;
   `mesh_comparison` goes OOM. Integrate and revise those that explain mesh generation. (Medium priority)
 * Curriculum (`docs/training-curriculum.md`, measured at 1° on 27 and 28 Dec 2026): at 0.25°, how much small-scale variance the forecasts lose
-  with 4 and 6 autoregressive steps, and the memory of 6; a learning rate above 3e-5 in the last phase, the highest tested. **HIGH PRIORITY**
-* Optimizer settings for a long run (`docs/optimizer.md`): learning rate, weight decay (0.2 to 0.6), clipping and warmup from runs of 20,000
-  steps at 1°, then `production_run.toml`. **HIGH PRIORITY**
+  with 4 and 6 autoregressive steps, and the memory of 6. **HIGH PRIORITY**
+* Optimizer settings not tried in 20,000 steps (`docs/optimizer.md`): a peak of 1e-3, decay 0.3 without clipping; second seeds. (Low priority)
 * Launchers that queue a run again when it stops at the time limit (status 75). (Medium priority)
 * On JUPITER: time and memory with `layer_norm_kernel = "transformer_engine"` (8 % faster and 5 GiB less at 50 km × 16 on an A100). The base
   image has the library for Arm processors; the log warns if its kernels do not run. (Medium priority)
