@@ -57,9 +57,11 @@ def stack_edge_tables(tables: Sequence[EdgeTable | None], num_edges: Sequence[in
   none. No edge is the largest of those numbers for all: the edges of the graphs must be padded to it."""
   if any(table is None for table in tables):
     return None
-  if not any(tables):  # No edges at all.
+  num_nodes = max((len(table[0]) for table in tables if table), default=0)
+  if not num_nodes:  # No edges at all.
     return ()
-  whole = [np.concatenate(table or [np.empty((0, 0), np.int32)], axis=1) for table in tables]
+  # A graph without edges has a table without columns, not even one block of them.
+  whole = [np.concatenate(table or [np.empty((num_nodes, 0), np.int32)], axis=1) for table in tables]
   columns, no_edge = max(table.shape[1] for table in whole), max(num_edges)
   stacked = np.full((len(whole), len(whole[0]), columns), no_edge, np.int32)
   for row, table, size in zip(stacked, whole, num_edges, strict=True):

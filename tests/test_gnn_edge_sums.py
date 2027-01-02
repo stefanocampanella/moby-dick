@@ -111,3 +111,19 @@ def test_sums_over_the_table_are_in_float32(backward):
     total = edge_sums.sum_edges(features, nodes, 1, table)
   assert total.dtype == jnp.bfloat16
   assert total[0, 0] == 264.0
+
+
+@pytest.mark.parametrize("empty_first", [False, True])
+def test_stacked_tables_with_a_graph_without_edges(empty_first):
+  """A part of a graph can have no edges of a kind, as one inside a sea that the coarser mesh leaves out: its sums are 0,
+  and those of the other parts do not change."""
+  graphs = [np.array([0, 2, 2]), np.array([], int)]
+  if empty_first:
+    graphs.reverse()
+  stacked = edge_sums.stack_edge_tables([edge_sums.make_edge_table(nodes, 5) for nodes in graphs], [*map(len, graphs)])
+  assert stacked is not None
+  for part, nodes in enumerate(graphs):
+    padded = np.concatenate([nodes, np.full(3 - len(nodes), 4)])  # To the last node, as the model pads them.
+    features = jnp.asarray(np.arange(1.0, 4.0) * (np.arange(3) < len(nodes)))[:, None]
+    sums = edge_sums.sum_edges(features, padded, 5, tuple(block[part] for block in stacked))
+    np.testing.assert_array_equal(sums[:, 0], [1, 0, 5, 0, 0] if len(nodes) else np.zeros(5))

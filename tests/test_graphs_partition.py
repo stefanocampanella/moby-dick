@@ -29,7 +29,7 @@ from jax.sharding import PartitionSpec as P
 from mobydick.geometry.grid import Grid
 from mobydick.graphs import icosahedral, model_graphs
 from mobydick.graphs.mesh import faces_to_edges
-from mobydick.graphs.partition import cut_mesh, partition
+from mobydick.graphs.partition import Part, cut_mesh, partition
 from mobydick.leviathan.config import LeviathanConfig
 from mobydick.leviathan.model import Leviathan
 from mobydick.predictors import autoregressive
@@ -151,6 +151,17 @@ def test_the_gradients_by_parts_are_those_of_the_whole(splits, steps, decoder):
   loss_by_parts, gradients_by_parts = _run(graphs, partition(graphs, cycle_steps, 3), decoder, steps)
   np.testing.assert_allclose(loss_by_parts, loss, rtol=1e-6)
   assert _error(gradients_by_parts, gradients) < 1e-4
+
+
+@pytest.mark.parametrize("decoder", ["gnn", "interpolation"])
+def test_a_part_may_be_empty(graphs, decoder):
+  """A part can lack edges of a kind, or all of them: it adds nothing, and the others still fit in one loop with it."""
+  _, expected = _run(graphs, (), decoder)
+  none = np.array([], int)
+  levels, parts = graphs.num_levels, partition(graphs, STEPS, 2)
+  empty = Part(none, none, [none] * levels, [none] * levels, [none] * levels, [none] * levels)
+  _, actual = _run(graphs, [empty, *parts], decoder)
+  assert _error(actual, expected) < 1e-4
 
 
 @pytest.mark.parametrize("options", [{"_scan": True}, {"_edge_chunk_size": 500}, {"_prevent_cse": True}])
