@@ -39,7 +39,7 @@ from mobydick.training import checkpoints, memory
 from mobydick.training.config import TrainingConfig
 from mobydick.training.inputs import read_inputs
 from mobydick.training.optimizer import get_gradient_norm_limit, get_optimizer
-from mobydick.training.parallel import data_parallel, make_batch_mesh, next_batch_on_device
+from mobydick.training.parallel import data_parallel, make_device_mesh, next_batch_on_device
 from mobydick.training.predictor import (
   Datasets,
   DatasetsOrDataArrays,
@@ -183,6 +183,7 @@ def run(
       diffs_stddev_by_level=residual_scales,
       sea_area=sea_area,
       sea_masks=sea_masks,
+      device_groups=True,
     )
     # As many steps as the targets have. In the backward pass each step is computed again from its inputs, so the memory
     # of the device hardly depends on their number.
@@ -215,6 +216,8 @@ def run(
     "grain_dataset": configs.grain_dataset,
     "dataset": dataset,
   }
+  init_sample = pipeline.get_init_sample(**sections)
+  sections["devices_per_window"] = configs.policy.devices_per_window
   validation_dataset, rollout_dataset = None, None
   validation = configs.validation
   rollout = None if validation is None else validation.rollout
@@ -255,10 +258,10 @@ def run(
   try:
     params = get_params(
       lambda rng_key, sample: loss_fn.init(rng_key, data=sample, static_data=static_data),
-      pipeline.get_init_sample(**sections),
+      init_sample,
       configs,
     )
-    device_mesh = make_batch_mesh()
+    device_mesh = make_device_mesh(configs.policy.devices_per_window)
     params = jax.device_put(params, device=NamedSharding(mesh=device_mesh, spec=P()))
     opt_state = optimizer.init(params)
     opt_state = jax.device_put(opt_state, device=NamedSharding(mesh=device_mesh, spec=P()))

@@ -208,7 +208,7 @@ NVIDIA JAX container `nvcr.io/nvidia/jax:26.09-py3` plus GDAL/PROJ from Spack). 
   not pinned: conda-forge's GDAL 3.13.1 builds need PROJ >= 9.8.1, while the image has GDAL 3.13.1 with PROJ 9.7.0
   (and pyproj 3.8.0 with its own PROJ 9.8.1, from the wheel); the CI log prints the same four versions. Pushing
   workflow files needs a GitHub token with the Workflows permission (fine-grained) or `workflow` scope.
-- Image rebuild (needed after dependency changes; `src/` comes from `APPTAINERENV_PYTHONPATH`; and once after the
+- Image rebuild (needed after dependency changes, the last one `pymetis` on 2 Jan 2027: without it training does not start; `src/` comes from `APPTAINERENV_PYTHONPATH`; and once after the
   subpackages PR of 16 Dec 2026, whose console script is `mobydick.cli:cli`: the `moby-dick` command of an image built before runs
   `from mobydick import cli` on the current sources, gets the `mobydick.cli` package and fails with `TypeError:
   'module' object is not callable`. `scripts/train.sh` and `scripts/data.sh` run `python -m mobydick`, which
@@ -555,7 +555,7 @@ of an anomaly follows the seasonal cycle. Not run yet.
 **Code layout** (16 Dec 2026, PR "subpackages"; the README's "Code layout" lists the packages): `mobydick` is split
 into `cli` (the click group, commands imported lazily from the `COMMANDS` registry; `cli.options` the logging option),
 `config` (`read_configs`), `task`, `geometry` (`gis`, `basis`, `grid`), `graphs` (`mesh`, `icosahedral`,
-`connectivity`, `pruning`, `model_graphs`, `graph_store`), `meshing` (GPL extra), `graph_statistics`, `data`, `gnn`,
+`connectivity`, `pruning`, `model_graphs`, `graph_store`, `partition`), `meshing` (GPL extra), `graph_statistics`, `data`, `gnn`,
 `predictors`, `leviathan`, `models`, `training`, `xarray_utils` and `plotting`. Every package with settings has a
 `config.py` (pydantic models with `extra="forbid"`, no shared base class; `ReadConfig` and `NamedOptaxConfig` forward
 their extra keys) that imports only other `config.py`, every package with commands a `commands.py` (thin click
@@ -721,6 +721,12 @@ training day) was off by 10.6 % (120 km × 8) and 11.1 % (120 / 300 km); with th
 Neither shows in the skill at 1° (120 km × 8, interpolating decoder, 1,000 steps, two seeds; validation loss): 0.0738, 0.0737 before the fix,
 0.0737, 0.0739 with it, 0.0737, 0.0737 with it and `compress_step_inputs`; RMSE over persistence within 0.6 % for every variable, as
 between seeds. Not tested at 0.25°, where most neighbouring points shared a position.
+
+**Partitioned graphs** (2 Jan 2027, `docs/graph-partitioning.md`, `mobydick.graphs.partition`): `policy.devices_per_window = n` gives
+each device of a group of n one part of the ocean with its halo, and divides the global batch by n; `policy.gradient_parts = n` runs the
+backward pass on n parts one after the other on one device. Off in the shipped configs, not to be used together. The production model on
+A100s (one autoregressive step): 10.4 s an update on one device with offloading, 4.4 s on two and 2.7 s on four without it, which one
+device cannot do. `pymetis` cuts the mesh, always in the same way, as each process does it on its own.
 
 **Memory controls** (`[policy]`):
 - Every block is `hk.remat`'d and keeps only its input for the backward pass. For the processor these are the latent
@@ -1381,7 +1387,8 @@ generated meshes and geometry live in `data/geometry` (gitignored, bound as `/da
   - **Dependencies** (audit of 12 Nov 2026, the image's 224 Python distributions and the Spack libraries; tables in
     `$PROJECT/claude-work/ed336b51-7c1c-4db2-b3ca-b6880ad836fd/licenses/`; not legal advice):
     - All direct dependencies are permissive (Apache-2.0, BSD, MIT, PSF-like; tqdm MPL-2.0 AND MIT, file-level
-      copyleft, fine unmodified) **except gmsh** (GPL-2.0-or-later with the Gmsh exception, Ubuntu `python3-gmsh`)
+      copyleft, fine unmodified; `pymetis`, since 2 Jan 2027, MIT with its own copy of METIS, Apache-2.0: no Linux aarch64
+      wheel on PyPI, so pip compiles it in the training image, 25 s, and the mesh image takes conda-forge's) **except gmsh** (GPL-2.0-or-later with the Gmsh exception, Ubuntu `python3-gmsh`)
       **and seamsh** (GPL-3.0: README, `COPYING.txt`, classifier; its file headers say LGPL-3.0-or-later, but
       `libseamsh.so` compiles gmsh's `polymesh.c`, GPL-2.0-or-later, so it cannot be LGPL as a whole).
     - Apache-2.0 code may be combined with GPL-3.0 code (one-way compatible; gmsh's "or later" allows GPL-3.0), so

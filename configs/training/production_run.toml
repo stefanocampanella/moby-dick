@@ -157,6 +157,12 @@ prevent_cse = true
 scan = true
 # Embed and update edge sets with more edges in chunks of this many edges (0: off).
 edge_chunk_size = 0
+# Run the backward pass on this many parts of the ocean, one after the other (1: off): less memory on the host and the
+# device, more time. The gradients are the same but for rounding.
+gradient_parts = 1
+# Devices that share each window, one part of the ocean each (1: every device has its own windows): faster updates and larger
+# meshes. The global batch is divided by it: with 4, take 4 times the nodes for the same batch.
+devices_per_window = 1
 # What computes the layer normalizations: "xla", or "transformer_engine", faster and with less memory where the library and
 # an NVIDIA GPU are there (elsewhere xla, with a warning).
 layer_norm_kernel = "xla"

@@ -24,6 +24,7 @@ from jax.sharding import PartitionSpec as P
 
 from mobydick.data.pipeline import InputsTargetsForcingsIterator
 from mobydick.data.source import InputsTargetsForcings
+from mobydick.graphs.partition import SPACE_AXIS
 from mobydick.xarray_utils import xarray_jax
 
 
@@ -56,6 +57,19 @@ def _make_hybrid_mesh(
 def make_batch_mesh() -> Mesh:
   """A one-dimensional mesh over all devices, with axis "batch"."""
   return _make_hybrid_mesh(("batch",), (jax.local_device_count(),), (jax.process_count(),))
+
+
+def make_device_mesh(devices_per_window: int = 1) -> Mesh:
+  """The mesh over all devices along which the batch is split, with a second axis, over which the windows are not, if groups
+  of several devices share them. The groups are of consecutive devices, those of a process and of the next ones, as
+  `mobydick.data.pipeline.process_group` has it for the windows that each process reads."""
+  batch_mesh = make_batch_mesh()
+  if devices_per_window == 1:
+    return batch_mesh
+  if batch_mesh.devices.size % devices_per_window:
+    raise ValueError(f"{batch_mesh.devices.size} devices cannot be split in groups of {devices_per_window}")
+  devices = batch_mesh.devices.reshape(-1, devices_per_window)
+  return Mesh(devices, ("batch", SPACE_AXIS), axis_types=(AxisType.Explicit,) * 2)
 
 
 # Per-device rng keys in data parallelism. The model is deterministic today, but a probabilistic variant will need a

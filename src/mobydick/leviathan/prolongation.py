@@ -21,6 +21,8 @@ https://doi.org/10.1090/S0025-5718-1977-0431719-X). The message passing steps ch
 residual updates, so the same holds for latent states: a coarser level that changes nothing corrects nothing, and a finer
 one keeps what the coarser cannot represent."""
 
+from typing import NamedTuple
+
 import haiku as hk
 import jax
 import jax.numpy as jnp
@@ -30,16 +32,29 @@ from mobydick.gnn.layer_norm import Kernel, layer_norm
 from mobydick.graphs.model_graphs import Bipartite
 
 
-def interpolate(decoder: Bipartite, values: jax.Array, num_receivers: int) -> jax.Array:
+class Rows(NamedTuple):
+  """The edges of a decoder by receiver: of each node that has them, the index, and its 3 senders with their weights. The
+  receivers are in increasing order; those beyond the last node are padding."""
+
+  receivers: jax.Array | np.ndarray  # [num_rows]
+  senders: jax.Array | np.ndarray  # [num_rows, 3]
+  weights: jax.Array | np.ndarray  # [num_rows, 3]
+
+
+def decoder_rows(decoder: Bipartite) -> Rows:
+  """The rows of a decoder, which has 0 or 3 edges for each node (checked by `ModelGraphs`)."""
+  if decoder.weights is None:
+    raise ValueError("Interpolation needs the weights of the decoder")
+  order = np.argsort(decoder.receivers, kind="stable").reshape(-1, 3)
+  return Rows(decoder.receivers[order[:, 0]], decoder.senders[order], decoder.weights[order].astype(np.float32))
+
+
+def interpolate(decoder: Rows, values: jax.Array, num_receivers: int) -> jax.Array:
   """The values [num_senders, ...] of the coarser level's nodes at the finer level's [num_receivers, ...]: the mean of the
   3 vertices of the face that decodes each node, weighted by the barycentric weights of `decoder`; 0 at the nodes without
   decoder edges."""
-  if decoder.weights is None:
-    raise ValueError("Interpolation needs the weights of the decoder")
-  # One row of 3 edges for each node that has them (0 or 3 edges per node, checked by ModelGraphs).
-  order = np.argsort(decoder.receivers, kind="stable").reshape(-1, 3)
-  receivers, senders = decoder.receivers[order[:, 0]], decoder.senders[order]
-  weights = decoder.weights[order].astype(np.float32).reshape(-1, 3, *[1] * (values.ndim - 1))
+  receivers, senders, weights = decoder
+  weights = weights.reshape(-1, 3, *[1] * (values.ndim - 1))
   # The backward pass adds up the gradients of every node's receivers: in bfloat16 it would be less exact, and is much
   # slower on some GPUs.
   exact = values.astype(jnp.float32)
@@ -50,7 +65,7 @@ def interpolate(decoder: Bipartite, values: jax.Array, num_receivers: int) -> ja
 
 
 def correct(
-  fine: jax.Array, before: jax.Array, after: jax.Array, decoder: Bipartite, name: str, kernel: Kernel = "xla"
+  fine: jax.Array, before: jax.Array, after: jax.Array, decoder: Rows, name: str, kernel: Kernel = "xla"
 ) -> jax.Array:
   """The latent state of the finer level's nodes [num_fine, batch, latent] plus the interpolated change of the coarser
   level's, from `before` to `after` its part of the cycle. A linear map (Haiku module `name`) takes the change from the

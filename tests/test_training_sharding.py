@@ -22,6 +22,7 @@ import pytest
 from jax.sharding import Mesh, NamedSharding
 from jax.sharding import PartitionSpec as P
 
+from mobydick.graphs.partition import partition
 from mobydick.predictors import base
 from mobydick.predictors.mask import Mask
 from mobydick.training.sharding import FullyShardedDataParallel
@@ -35,17 +36,18 @@ def mesh() -> Mesh:
   return Mesh(np.array(devices[:4]), ("batch",))
 
 
-def _predictor(tiny_model, scan: bool, mesh: Mesh | None) -> Mask:
-  """Leviathan behind loss masks, wrapped for data parallelism if a mesh is given."""
+def _predictor(tiny_model, scan: bool, mesh: Mesh | None, num_parts: int = 1) -> Mask:
+  """Leviathan behind loss masks, wrapped for data parallelism if a mesh is given, with its gradients by parts."""
+  parts = partition(tiny_model.graphs(), (1,), num_parts) if num_parts > 1 else ()
   if mesh is None:
-    predictor = tiny_model.leviathan(scan)
+    predictor = tiny_model.leviathan(scan, _gradient_parts=parts)
   else:
-    predictor = FullyShardedDataParallel(lambda: tiny_model.leviathan(scan), mesh)
+    predictor = FullyShardedDataParallel(lambda: tiny_model.leviathan(scan, _gradient_parts=parts), mesh)
   return Mask(predictor, mask=tiny_model.mask)
 
 
-@pytest.mark.parametrize("scan", [False, True], ids=["unrolled", "scan"])
-def test_data_parallel_loss_and_gradients_equal_the_plain_ones(mesh, tiny_model, scan):
+@pytest.mark.parametrize(("scan", "num_parts"), [(False, 1), (True, 1), (True, 2)], ids=["unrolled", "scan", "parts"])
+def test_data_parallel_loss_and_gradients_equal_the_plain_ones(mesh, tiny_model, scan, num_parts):
   """Split over 4 devices, the predictor has the same parameters (names and shapes, so checkpoints are shared) and
   gives the same per-sample losses and the same gradients of the mean loss as without the wrapper. The previous
   version created the parameters inside shard_map (leaking tracers) and asked for an rng in `apply`."""
@@ -53,7 +55,9 @@ def test_data_parallel_loss_and_gradients_equal_the_plain_ones(mesh, tiny_model,
 
   def loss_fn(wrapped: bool):
     def fn(inputs, targets, forcings):
-      loss, _ = _predictor(tiny_model, scan, mesh if wrapped else None).loss(inputs, targets, forcings)
+      loss, _ = _predictor(tiny_model, scan, mesh if wrapped else None, num_parts if wrapped else 1).loss(
+        inputs, targets, forcings
+      )
       return xarray_jax.unwrap_data(loss, require_jax=True)
 
     return hk.transform(fn)

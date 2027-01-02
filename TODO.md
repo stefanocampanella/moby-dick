@@ -28,6 +28,9 @@ starting with the date it was finished, followed by what was done and, when know
     so `XLA_PJRT_GPU_HOST_MEMORY_LIMIT_GB` above 64, and may not fit in the node's: measure it first, with 0 workers).
   * `production_run.toml` (20 and 80 km, `[8, 8, 8]`), with and without edge chunks, before any long training: on one node with 0 workers, a few
     updates on 1, 4 and 6 autoregressive steps and one 10-day rollout. Time per update and host memory left (estimates in `docs/mesh-hierarchy.md`).
+  * `devices_per_window = 2` and `4` without offloading, against one device per window with it, on the same node: memory and time per update
+    (`docs/graph-partitioning.md`; on A100s 2.4 and 3.9 times faster). Then the number of nodes, as the global batch is divided by it, and whether production uses it.
+    `moby-dick evaluate` on groups of devices, if a mesh needs them.
   * Skill of `decoder = "interpolation"`, the default, against `gnn` at 50 km × 16, 2 seeds (at 1° they
     tie on one mesh in the long run, and it wins by 3 % in a hierarchy, one seed each).
   * `[8, 8, 8]` against `[4, 10, 4]` (same reach, half the cost), against one mesh and against a third level of 320 km, `zos` above all, in trainings

@@ -15,6 +15,8 @@ dependencies:
   # is only on gmsh's branch valence-repair-2d: switch when released.
   - gmsh=4.15.2
   - python-gmsh=4.15.2
+  # METIS: conda-forge has it compiled for Linux aarch64 too, where PyPI has no wheel.
+  - pymetis
   # seamsh is installed from the git tag pinned in pyproject.toml, and compiles its C library then.
   - c-compiler
   - git
