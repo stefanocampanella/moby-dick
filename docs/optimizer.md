@@ -123,5 +123,13 @@ layers normalized before and after, a peak of 2e-3, one seed each, one-step trai
 ## The norm of the gradients
 
 TensorBoard has the global norm of every step's gradient before clipping (`train/gradient_norm`), and the log a warning for each step whose
-gradient is clipped. At 1° with batches of 32 the norm is 0.03 to 0.08 in one-step training, and grows with the autoregressive steps: about 0.02,
-0.04, 0.1, 0.2 and 0.6 with 1, 2, 3, 4 and 6 (one-step models of 5,000 steps). Not measured at 0.25°.
+gradient is clipped. At 1° with batches of 32 the norm is 0.03 to 0.08 in the first 5,000 steps of one-step training, and grows with the autoregressive
+steps. After 20,000 one-step updates, over 500 updates on each number of steps at 3e-5:
+
+| Autoregressive steps | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Median norm | 0.026 | 0.12 | 0.24 | 0.43 |
+| Largest | 0.06 | 0.74 | 1.0 | 1.5 |
+
+The largest norms come in the first updates after each change of the number of steps. At 1e-5 the norms are lower (largest 0.17, 0.34 and 0.53). None
+is near 32, which stays a safeguard. Not measured at 0.25°.
