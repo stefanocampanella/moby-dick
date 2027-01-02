@@ -23,6 +23,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from typing import Any
@@ -71,6 +72,21 @@ jax.distributed.initialize = lambda *args, **kwargs: None
 from mobydick.cli import cli
 
 cli.main(sys.argv[1:], prog_name="moby-dick")
+"""
+
+# The same with several processes: the port, their number and the index of this one come first.
+MULTIPROCESS_RUNNER = """
+import sys
+
+import jax
+
+port, num_processes, process_id = map(int, sys.argv[1:4])
+jax.distributed.initialize(f"127.0.0.1:{port}", num_processes=num_processes, process_id=process_id)
+jax.distributed.initialize = lambda *args, **kwargs: None
+
+from mobydick.cli import cli
+
+cli.main(sys.argv[4:], prog_name="moby-dick")
 """
 
 
@@ -271,7 +287,7 @@ def test_rollouts_chain_the_predictions(setup, monkeypatch, differences):
     normalization = configs.normalization.model_copy(update={"input_differences": True})
     configs = configs.model_copy(update={"task": task, "normalization": normalization})
   graphs, dataset, task, scales, loss_masks, sea_area, sea_masks = read_inputs(configs)
-  sections = {
+  sections: dict[str, Any] = {
     "task": configs.task,
     "store": configs.dataset,
     "grain_dataset": configs.grain_dataset.model_copy(update={"local_batch_size": 2}),
@@ -313,14 +329,16 @@ def test_rollouts_chain_the_predictions(setup, monkeypatch, differences):
     )
 
 
-def test_train_on_two_steps(setup, tmp_path):
+@pytest.mark.parametrize("gradient_parts", [1, 2])
+def test_train_on_two_steps(setup, tmp_path, gradient_parts):
   """Training on two steps, each from the prediction of the one before, runs through the same loop with the parameters of
   a one-step model, and the final model can be chosen by its rollouts. With a limit below any gradient's norm, the log has
-  each step whose gradient is clipped, with its norm."""
+  each step whose gradient is clipped, with its norm. Also with the gradients computed by parts."""
   outputs = {"data": setup["data"], **{name: tmp_path / name for name in ("model", "train", "tensorboard")}}
   options = ["--set", "autoregressive_steps=2", "--set", "checkpoints.best_metric=rollout_loss"]
   clipped = '[{name = "clip_by_global_norm", max_norm = 1.0e-9}, {name = "adamw", weight_decay = 0.1}]'
   options += ["--set", f"optimizer.gradient_transformation={clipped}"]
+  options += ["--set", f"policy.gradient_parts={gradient_parts}"]
   run = _train(setup["configs"][TRAINING_STEPS], outputs, *options)
   assert run.returncode == 0, run.stderr[-5000:]
   norms = [float(norm) for norm in re.findall(r"Step \d+ gradient clipped: norm (\S+), limit 1e-09", run.stderr)]
@@ -330,6 +348,60 @@ def test_train_on_two_steps(setup, tmp_path):
   best = int(re.findall(r"final model from step (\d+)", run.stderr)[0])
   assert best == 2 * int(np.argmin(rollouts)) + 1
   assert load_model(outputs["model"]).params
+
+
+def test_processes_that_share_windows_train_as_half_as_many(setup, tmp_path):
+  """Four processes of one device each, in pairs that share windows, each with half of the ocean, train as two with a window
+  each: the same windows, and the same training, validation and rollout losses."""
+
+  def losses(num_processes: int, devices_per_window: int) -> list[float]:
+    root = tmp_path / str(num_processes)
+    root.mkdir()
+    with socket.socket() as s:
+      s.bind(("127.0.0.1", 0))
+      port = s.getsockname()[1]
+    options = ["--set", "autoregressive_steps=2", "--set", f"policy.devices_per_window={devices_per_window}"]
+    options += ["--set", "policy.bfloat16=false", "--set", "policy.compress_step_inputs=false"]
+    options += ["--set", "checkpoints.best_metric=rollout_loss", "--set", "grain_dataset.local_batch_size=1"]
+    command = [
+      *("--data-dir", str(setup["data"]), "train", str(setup["configs"][TRAINING_STEPS // 2])),
+      *(str(root / "model"), str(root / "train"), "--tensorboard-logdir", str(root / "tb"), "--log-level", "info"),
+      *options,
+    ]
+    env = {
+      **os.environ,
+      "PYTHONPATH": str(REPOSITORY / "src"),
+      "MOBYDICK_NO_BANNER": "1",
+      "JAX_PLATFORMS": "cpu",
+      "MOBYDICK_GRAIN_NUM_WORKERS": "0",
+      "XLA_FLAGS": "--xla_force_host_platform_device_count=1",
+    }
+    logs = [(root / f"{index}.log").open("w+") for index in range(num_processes)]
+    processes = [
+      subprocess.Popen(
+        [sys.executable, "-c", MULTIPROCESS_RUNNER, str(port), str(num_processes), str(index), *command],
+        env=env,
+        stdout=log,
+        stderr=log,
+      )
+      for index, log in enumerate(logs)
+    ]
+    try:
+      codes = [process.wait(timeout=900) for process in processes]
+    finally:
+      for process in processes:
+        process.kill()
+    texts = []
+    for log in logs:
+      log.seek(0)
+      texts.append(log.read())
+      log.close()
+    assert codes == [0] * num_processes, "\n".join(text[-3000:] for text in texts)
+    return [float(x) for x in re.findall(r"Step \d+ (?:validation|rollouts): loss ([\d.]+)", texts[0])]
+
+  expected = losses(2, 1)
+  assert len(expected) == 2
+  np.testing.assert_allclose(losses(4, 2), expected, atol=2e-5)
 
 
 def test_curriculum(setup, tmp_path):

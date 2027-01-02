@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from mobydick.graphs import icosahedral, model_graphs
-from mobydick.leviathan.prolongation import correct, interpolate
+from mobydick.leviathan.prolongation import correct, decoder_rows, interpolate
 
 # A coarse mesh of 5 nodes in a plane and 4 finer nodes: node 2 has no decoder edges, node 3 is on a vertex. The receivers
 # are not in order.
@@ -40,7 +40,7 @@ def test_a_linear_field_is_interpolated_exactly():
     return np.stack([positions[:, 0], 1 + 2 * positions[:, 0] - 3 * positions[:, 1]], axis=-1)[:, None]
 
   expected = np.where(np.isnan(FINE[:, :1, None]), 0.0, field(FINE))
-  actual = interpolate(DECODER, jnp.asarray(field(COARSE), jnp.float32), len(FINE))
+  actual = interpolate(decoder_rows(DECODER), jnp.asarray(field(COARSE), jnp.float32), len(FINE))
   np.testing.assert_allclose(actual, expected, atol=1e-6)
 
 
@@ -49,7 +49,7 @@ def test_the_weights_are_not_rounded_to_bfloat16():
   weights = np.array([0.501, 0.499, 0.0])  # In bfloat16: 0.5 and 0.5.
   decoder = model_graphs.Bipartite(np.array([0, 1, 2]), np.zeros(3, int), weights)
   values = jnp.asarray([[[1024.0]], [[-1024.0]], [[0.0]]], jnp.bfloat16)
-  result = interpolate(decoder, values, 1)
+  result = interpolate(decoder_rows(decoder), values, 1)
   assert result.dtype == jnp.bfloat16
   np.testing.assert_allclose(result.astype(jnp.float32), 2.048, rtol=2**-8)
 
@@ -62,14 +62,14 @@ def test_the_gradient_is_summed_in_float32():
     np.tile([0, 1, 2], num_fine), np.repeat(np.arange(num_fine), 3), np.tile([1.0, 0.0, 0.0], num_fine)
   )
   values = jnp.ones((3, 1, 1), jnp.bfloat16)
-  _, pullback = jax.vjp(lambda v: interpolate(decoder, v, num_fine), values)
+  _, pullback = jax.vjp(lambda v: interpolate(decoder_rows(decoder), v, num_fine), values)
   (gradient,) = pullback(jnp.ones((num_fine, 1, 1), jnp.bfloat16))
   assert gradient.dtype == jnp.bfloat16
   np.testing.assert_allclose(gradient[:, 0, 0].astype(jnp.float32), [num_fine, 0.0, 0.0], rtol=2**-8)
 
 
 def _correct(fine, before, after, decoder):
-  transformed = hk.transform(lambda *states: correct(*states, decoder, name="prolongation"))
+  transformed = hk.transform(lambda *states: correct(*states, decoder_rows(decoder), name="prolongation"))
   params = transformed.init(jax.random.key(0), fine, before, after)
   return transformed.apply(params, None, fine, before, after), params
 
@@ -105,7 +105,7 @@ def test_every_decoder_of_a_hierarchy_is_a_prolongation(tiny_model, level):
   decoder = graphs.decoders[level]
   num_senders = len(meshes[level].mesh_graph.vertices)
   num_receivers = len(graphs.grid_points) if level == 0 else len(meshes[0].mesh_graph.vertices)
-  result = interpolate(decoder, jnp.ones((num_senders, 1, 2)), num_receivers)
+  result = interpolate(decoder_rows(decoder), jnp.ones((num_senders, 1, 2)), num_receivers)
   decoded = np.isin(np.arange(num_receivers), decoder.receivers)
   np.testing.assert_allclose(result, np.broadcast_to(decoded[:, None, None], result.shape), atol=1e-6)
 
@@ -114,4 +114,4 @@ def test_a_decoder_without_weights_cannot_interpolate():
   """The weights are optional in the graphs: without them the interpolation says what is missing."""
   decoder = model_graphs.Bipartite(DECODER.senders, DECODER.receivers)
   with pytest.raises(ValueError, match="weights of the decoder"):
-    interpolate(decoder, jnp.zeros((5, 1, 2)), 4)
+    interpolate(decoder_rows(decoder), jnp.zeros((5, 1, 2)), 4)

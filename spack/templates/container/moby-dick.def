@@ -101,6 +101,8 @@ Stage: final
   pip install /app --group /app/pyproject.toml:dev
   echo "Check that raster (numpy) gdal support is working"
   python -c "from osgeo import gdal_array" || exit 1
+  # No wheel for Linux aarch64: pip has compiled it, with the base image's compilers
+  python -c "import pymetis; pymetis.part_graph(2, [[1], [0, 2], [1]])" || exit 1
   echo "Check that the training image holds no mesh generator (GPL: gmsh, seamsh)"
   python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) for m in ('gmsh', 'seamsh')))" || exit 1
   python -c "import mobydick.cli, mobydick.training.commands, sys; assert not {'gmsh', 'seamsh'} & set(sys.modules)" || exit 1

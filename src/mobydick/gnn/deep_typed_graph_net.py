@@ -458,11 +458,11 @@ class DeepTypedGraphNet(hk.Module):
     # times. A step is a pure function of its own parameters and the latent features (the graph structure is closed
     # over), so the parameters are the same with and without scan: created step after step by `hk.lift`, they also get
     # the same initial values.
-    def step_fn(features):
+    def step_fn(features, indices):
       node_features, edge_features = features
       graph = latent_graph_0._replace(
         nodes={k: s._replace(features=node_features[k]) for k, s in latent_graph_0.nodes.items()},
-        edges={k: s._replace(features=edge_features[k]) for k, s in latent_graph_0.edges.items()},
+        edges={k: s._replace(features=edge_features[k], indices=indices[k]) for k, s in latent_graph_0.edges.items()},
       )
       graph = self._process_step(self._processor_network, graph)
       return (
@@ -472,8 +472,13 @@ class DeepTypedGraphNet(hk.Module):
 
     step = hk.transform(step_fn)
 
-    def run_step(params, features):
-      return step.apply(params, None, features)
+    # The edges go to the step as its parameters do: they may be inputs of the program (`mobydick.graphs.partition`), and the
+    # backward pass of a step with a compressed input cannot close over those.
+    indices = {k: s.indices for k, s in latent_graph_0.edges.items()}
+
+    def run_step(params_and_indices, features):
+      params, indices = params_and_indices
+      return step.apply(params, None, features, indices)
 
     if self._compress_step_inputs:
       run_step = _recomputed_from_compressed_input(run_step, self._policy, self._prevent_cse_of_steps)
@@ -482,7 +487,7 @@ class DeepTypedGraphNet(hk.Module):
       {k: s.features for k, s in latent_graph_0.edges.items()},
     )
     step_params = [
-      hk.lift(step.init, name=f"processor_step_{step_i}")(hk.maybe_next_rng_key(), features)
+      hk.lift(step.init, name=f"processor_step_{step_i}")(hk.maybe_next_rng_key(), features, indices)
       for step_i in range(self._num_message_passing_steps)
     ]
     # With scan, the steps run in a loop over their parameters stacked along a leading axis (no switch over per-step
@@ -493,10 +498,10 @@ class DeepTypedGraphNet(hk.Module):
       features = _vary_like_others(features)
     for _unused_repetition_i in range(self._num_processor_repetitions):
       if self._scan:
-        features, _ = jax.lax.scan(lambda f, p: (run_step(p, f), None), features, stacked_params)
+        features, _ = jax.lax.scan(lambda f, p: (run_step((p, indices), f), None), features, stacked_params)
       else:
         for params in step_params:
-          features = run_step(params, features)
+          features = run_step((params, indices), features)
     node_features, edge_features = features
     return latent_graph_0._replace(
       nodes={k: s._replace(features=node_features[k]) for k, s in latent_graph_0.nodes.items()},

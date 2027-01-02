@@ -20,6 +20,8 @@ have far more edges than the others, reading the edges of each node from a table
 JAX cannot batch these operations over a table: `jax.vmap` and what uses it (`jax.jacrev`, `jax.jacfwd`, `jax.hessian`) need
 graphs made with `MAX_ENTRIES_PER_EDGE = 0`, which have no tables. `jax.grad`, `jax.vjp` and `jax.jvp` work."""
 
+from collections.abc import Sequence
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -47,8 +49,27 @@ def make_edge_table(nodes: np.ndarray, num_nodes: int) -> EdgeTable | None:
   first = np.cumsum(counts) - counts
   table = np.full((num_nodes, counts.max(initial=0)), num_edges, np.int32)
   table[nodes[edges], np.arange(num_edges) - first[nodes[edges]]] = edges
-  # Cut here once: programs hold one copy of each array, however many sums read it, but one of every new slice.
-  return tuple(table[:, start : start + COLUMNS_PER_BLOCK] for start in range(0, table.shape[1], COLUMNS_PER_BLOCK))
+  return _cut_in_blocks(table)
+
+
+def stack_edge_tables(tables: Sequence[EdgeTable | None], num_edges: Sequence[int]) -> EdgeTable | None:
+  """The tables of several graphs with as many nodes, along a new leading axis, given their numbers of edges; None if one has
+  none. No edge is the largest of those numbers for all: the edges of the graphs must be padded to it."""
+  if any(table is None for table in tables):
+    return None
+  if not any(tables):  # No edges at all.
+    return ()
+  whole = [np.concatenate(table or [np.empty((0, 0), np.int32)], axis=1) for table in tables]
+  columns, no_edge = max(table.shape[1] for table in whole), max(num_edges)
+  stacked = np.full((len(whole), len(whole[0]), columns), no_edge, np.int32)
+  for row, table, size in zip(stacked, whole, num_edges, strict=True):
+    row[:, : table.shape[1]] = np.where(table == size, no_edge, table)
+  return _cut_in_blocks(stacked)
+
+
+def _cut_in_blocks(table: np.ndarray) -> EdgeTable:
+  # Once, when the table is made: programs hold one copy of each array, however many sums read it, but one of every new slice.
+  return tuple(table[..., start : start + COLUMNS_PER_BLOCK] for start in range(0, table.shape[-1], COLUMNS_PER_BLOCK))
 
 
 def gather(features: jax.Array, nodes: jax.Array | np.ndarray, table: EdgeTable | None) -> jax.Array:
@@ -56,14 +77,15 @@ def gather(features: jax.Array, nodes: jax.Array | np.ndarray, table: EdgeTable 
   backward pass sums over it."""
   if table is None:
     return features[nodes]
-  return linear_call(lambda _, x: x[nodes], lambda _, x: _sum_over_table(x, table), (), features)
+  # The graph may be an input of the program, which cannot be closed over here.
+  return linear_call(lambda g, x: x[g[0]], lambda g, x: _sum_over_table(x, g[1]), (nodes, table), features)
 
 
 def sum_edges(features: jax.Array, nodes: jax.Array | np.ndarray, num_nodes: int, table: EdgeTable | None) -> jax.Array:
   """The sum [num_nodes, ...] over the edges of each node of their features [num_edges, ...]."""
   if table is None:
     return jax.ops.segment_sum(features, nodes, num_nodes)
-  return linear_call(lambda _, x: _sum_over_table(x, table), lambda _, x: x[nodes], (), features)
+  return linear_call(lambda g, x: _sum_over_table(x, g[1]), lambda g, x: x[g[0]], (nodes, table), features)
 
 
 def _sum_over_table(features: jax.Array, table: EdgeTable) -> jax.Array:

@@ -60,6 +60,7 @@ def get_dataset_stream(
   seed: int,
   steps: int = 1,
   grain_runtime: GrainRuntimeConfig | None = None,
+  devices_per_window: int = 1,
 ) -> DatasetStream:
   """Return the training stream of the training store, opened with the task levels (get_dataset), with the targets and
   forcings of `steps` consecutive steps of the model.
@@ -69,7 +70,13 @@ def get_dataset_stream(
   """
   grain_runtime = GrainRuntimeConfig() if grain_runtime is None else grain_runtime
   map_dataset = get_map_dataset(
-    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, seed=seed, steps=steps
+    task=task,
+    store=store,
+    grain_dataset=grain_dataset,
+    dataset=dataset,
+    seed=seed,
+    steps=steps,
+    devices_per_window=devices_per_window,
   )
   options = get_grain_options(grain_dataset.pick_performance_config, map_dataset, grain_runtime)
   return DatasetStream(to_dataset_iterator(map_dataset, options), options)
@@ -80,6 +87,18 @@ def get_lead_times(target_lead_times: str, steps: int) -> list[pd.Timedelta]:
   return [step * pd.Timedelta(target_lead_times) for step in range(1, steps + 1)]
 
 
+def process_group(devices_per_window: int) -> tuple[int, int]:
+  """The index of this process's share of the windows, and the number of shares: the processes whose devices share windows
+  read the same ones. They are consecutive, like the devices in `mobydick.training.parallel.make_device_mesh`."""
+  local = jax.local_device_count()
+  processes = max(1, devices_per_window // local)
+  if max(devices_per_window, local) % min(devices_per_window, local) or jax.process_count() % processes:
+    raise ValueError(
+      f"Groups of {devices_per_window} devices do not fit {jax.process_count()} processes of {local} devices each"
+    )
+  return jax.process_index() // processes, jax.process_count() // processes
+
+
 def get_map_dataset(
   *,
   task: Task,
@@ -88,6 +107,7 @@ def get_map_dataset(
   dataset: xr.Dataset,
   seed: int,
   steps: int = 1,
+  devices_per_window: int = 1,
 ) -> grain.MapDataset:
   """Build the shuffled, batched and extracted MapDataset of the store, opened with the task levels (get_dataset)."""
   resolved = task.resolve(dataset.level.values)
@@ -97,12 +117,13 @@ def get_map_dataset(
   # The source reopens the store in each Grain worker, with the same levels and split.
   datasource = _get_source(store, task.levels, dataset, resolved, lead_times, end_date=str(grain_dataset.train_end))
 
+  index, count = process_group(devices_per_window)
   map_dataset = (
     grain.MapDataset.source(_FlatSource(datasource))
     .map(_unflatten_sample)
     .repeat(num_epochs=None)
     .shuffle(seed=seed)
-    .slice(slice(jax.process_index(), None, jax.process_count()))
+    .slice(slice(index, None, count))
   )
   return _batch_and_extract(map_dataset, grain_dataset.local_batch_size, lead_times, resolved)
 
@@ -161,6 +182,7 @@ def _get_validation_windows(
   dataset: xr.Dataset,
   num_samples: int,
   steps: int = 1,
+  devices_per_window: int = 1,
 ) -> "_Subset":
   """The windows of get_validation_dataset, those of every process."""
   resolved = task.resolve(dataset.level.values)
@@ -178,7 +200,7 @@ def _get_validation_windows(
     start_date=str(held_out[0]),
     end_date=end_date,
   )
-  global_batch_size = jax.process_count() * grain_dataset.local_batch_size
+  global_batch_size = process_group(devices_per_window)[1] * grain_dataset.local_batch_size
   num_samples = -(-num_samples // global_batch_size) * global_batch_size
   if num_samples > len(datasource):
     raise ValueError(f"{num_samples} validation windows requested, the validation period has {len(datasource)}")
@@ -209,22 +231,26 @@ def get_validation_dataset(
   dataset: xr.Dataset,
   num_samples: int,
   steps: int = 1,
+  devices_per_window: int = 1,
 ) -> grain.MapDataset:
   """Validation batches after grain_dataset.train_end, up to validation_end (inclusive; the end of the store without
   it): num_samples windows of `steps` steps of the model, evenly spaced, in order. The days after validation_end are a test period, never read here.
 
   The windows depend only on the store and the settings (not on the seed or mesh), so validation losses of different
-  runs are comparable. Each process gets every process_count-th window; the number of windows is rounded up to a
-  multiple of the global batch size.
+  runs are comparable. Each process gets every n-th window, for n processes or groups of them that share windows; the
+  number of windows is rounded up to a multiple of the global batch size.
   """
   windows = _get_validation_windows(
-    task=task, store=store, grain_dataset=grain_dataset, dataset=dataset, num_samples=num_samples, steps=steps
+    task=task,
+    store=store,
+    grain_dataset=grain_dataset,
+    dataset=dataset,
+    num_samples=num_samples,
+    steps=steps,
+    devices_per_window=devices_per_window,
   )
-  map_dataset = (
-    grain.MapDataset.source(_FlatSource(windows))
-    .map(_unflatten_sample)
-    .slice(slice(jax.process_index(), None, jax.process_count()))
-  )
+  index, count = process_group(devices_per_window)
+  map_dataset = grain.MapDataset.source(_FlatSource(windows)).map(_unflatten_sample).slice(slice(index, None, count))
   lead_times = get_lead_times(grain_dataset.target_lead_times, steps)
   return _batch_and_extract(map_dataset, grain_dataset.local_batch_size, lead_times, task.resolve(dataset.level.values))
 

@@ -39,6 +39,8 @@ dependencies = [
     "pandas",
     "pydantic",
     "pydantic-settings >= 2.0",
+    # METIS, to partition the graphs. PyPI has no Linux aarch64 wheel: pip compiles it there, with its own copy of METIS
+    "pymetis",
     "pyproj",
     "rich",
     "rtree",

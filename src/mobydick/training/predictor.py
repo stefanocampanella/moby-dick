@@ -15,6 +15,7 @@
 """The predictor training builds (the model of `[model] architecture` in its wrappers), its graphs and its initial
 parameters."""
 
+import functools
 import logging
 import pathlib
 from collections.abc import Callable, Mapping
@@ -30,6 +31,7 @@ from mobydick.gnn.deep_typed_graph_net import STEP_INPUT
 from mobydick.gnn.layer_norm import available_kernel
 from mobydick.graphs.graph_store import read_graph_store
 from mobydick.graphs.model_graphs import ModelGraphs
+from mobydick.graphs.partition import Part, partition
 from mobydick.models import MODELS
 from mobydick.predictors.base import Predictor
 from mobydick.predictors.casting import Bfloat16Cast
@@ -69,6 +71,16 @@ def get_policy(settings: PolicyConfig) -> Callable | None:
   )
 
 
+@functools.lru_cache(maxsize=1)  # The predictor is built at every trace, always on the same graphs.
+def _partition(graphs: ModelGraphs, cycle_steps: tuple[int, ...], num_parts: int) -> tuple[Part, ...]:
+  return tuple(partition(graphs, cycle_steps, num_parts))
+
+
+def get_parts(graphs: ModelGraphs, cycle_steps: tuple[int, ...], num_parts: int) -> tuple[Part, ...]:
+  """The parts of the graphs for `policy.gradient_parts` or `policy.devices_per_window`; none for 1: the whole graphs."""
+  return _partition(graphs, cycle_steps, num_parts) if num_parts > 1 else ()
+
+
 def get_predictor(
   configs: TrainingConfig,
   task: Task,
@@ -79,10 +91,14 @@ def get_predictor(
   diffs_stddev_by_level: xr.Dataset | None = None,
   sea_area: xr.Dataset | None = None,
   sea_masks: xr.Dataset | None = None,
+  device_groups: bool = False,
 ) -> Predictor:
   """The model of `[model] architecture` for `task` (with resolved levels), wrapped, outermost first: Mask
   (per-variable loss masks, points weighted by sea_area) -> OutputNormalization (residuals divided by diffs_stddev_by_level) -> InputNormalization
-  (0 outside sea_masks; only with mean_by_level or stddev_by_level) -> Bfloat16Cast (with `policy.bfloat16`)."""
+  (0 outside sea_masks; only with mean_by_level or stddev_by_level) -> Bfloat16Cast (with `policy.bfloat16`).
+
+  With device_groups the devices share windows as `policy.devices_per_window` says: the predictor is then for `shard_map`
+  over a mesh of `parallel.make_device_mesh`. Without, it runs whole on each device."""
   # Deeper one-step predictor, the model of `[model] architecture`.
   predictor = MODELS[configs.model.architecture](
     _settings=configs.model,
@@ -95,6 +111,10 @@ def get_predictor(
     _prevent_cse=configs.policy.prevent_cse,
     _edge_chunk_size=configs.policy.edge_chunk_size,
     _layer_norm_kernel=available_kernel(configs.policy.layer_norm_kernel),
+    _gradient_parts=get_parts(graphs, configs.model.cycle_steps, configs.policy.gradient_parts),
+    _device_parts=get_parts(graphs, configs.model.cycle_steps, configs.policy.devices_per_window)
+    if device_groups
+    else (),
   )
 
   # Modify inputs/outputs of the model to handle conversion to from/to float32 to/from BFloat16.

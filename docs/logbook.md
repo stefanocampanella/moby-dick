@@ -2935,3 +2935,12 @@ Session directory `$PROJECT/claude-work/875379cd-19a4-4f43-a956-bd19e2b1b6a6`.
 - **Change** (`feature/production-inputs`): `model.edge_latent_size`, required; 2 days in the VECM form and 256 values per edge in `production_run.toml` and `demo_5000.toml`; the limit in JUPITER's
   settings, 100 in the JUBE benchmarks, whose offloading cases plan more.
 - **To do:** 256 against 512 values per edge with these inputs; one node of JUPITER before any long training.
+
+## 2027-01-02: the graphs in parts
+
+- **Request** (maintainer): re-examine, test and simplify a patch that partitions the graphs, with `pymetis` as a dependency, in the images too.
+- **Change** (`feature/graph-partitioning`): `policy.devices_per_window` and `policy.gradient_parts`. Against the patch: METIS only (no bisection), one code path for graphs that are constants
+  and graphs that are inputs of the program, a shorter trace with the same parts on the production graphs, and the parts cut once instead of at every trace.
+- **Experiment** at 0.25° (one node of Leonardo, synthetic fields): an update of the production model takes 10.4 s on one A100, which needs offloading, 4.4 s on two and 2.7 s on four, which do not.
+  Two gradient parts save 16 GiB on the device and 16 on the host for 30 % more time.
+- **To do:** the same on JUPITER, then decide whether the production run uses it.

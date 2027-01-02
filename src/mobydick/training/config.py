@@ -71,6 +71,22 @@ class PolicyConfig(BaseModel):
     description="If positive, embed and update edge sets with more edges in chunks of this many edges, one after the other, "
     "so that only one chunk of gathered features and MLP intermediates is alive at a time. 0: off.",
   )
+  gradient_parts: PositiveInt = Field(
+    default=1,
+    description="Run the backward pass on this many parts of the ocean, one after the other, each with the surroundings "
+    "its predictions depend on (the halo): what it keeps for a part, the inputs of the message passing steps above all, is "
+    "gone before the next one. The predictions do not change, nor the gradients but for rounding. Costs one more forward "
+    "pass and the halos, which grow with the number of parts and the steps. 1: off. First derivatives only, in reverse "
+    "mode. Use it with prevent_cse.",
+  )
+  devices_per_window: PositiveInt = Field(
+    default=1,
+    description="Devices that share each window, one part of the ocean each, with the surroundings that its predictions depend "
+    "on (the halo): meshes that do not fit on one device, and faster updates. The global batch is "
+    "local_batch_size times the devices over this number: keep it by taking as many times more nodes. The devices of a "
+    "group are consecutive: a divisor of those of a node keeps them on one. The results do not change but for rounding. 1: "
+    "every device has its own windows. Not together with gradient_parts.",
+  )
   layer_norm_kernel: Literal["xla", "transformer_engine"] = Field(
     default="xla",
     description="What computes the layer normalizations. transformer_engine: the kernels of NVIDIA's Transformer Engine, "
@@ -82,6 +98,12 @@ class PolicyConfig(BaseModel):
     description="Run the model in bfloat16. False: in float32, with twice the memory, e.g. for inputs whose daily "
     "changes are below bfloat16's resolution of the normalized values (2^-8 near 1), as those of raw deep salinity.",
   )
+
+  @model_validator(mode="after")
+  def check_parts(self) -> "PolicyConfig":
+    if self.gradient_parts > 1 and self.devices_per_window > 1:
+      raise ValueError("policy.gradient_parts and policy.devices_per_window cannot be used together")
+    return self
 
 
 class NormalizationConfig(BaseModel):
