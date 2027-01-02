@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from mobydick.training.config import NamedOptaxConfig
-from mobydick.training.optimizer import get_optimizer
+from mobydick.training.optimizer import get_gradient_norm_limit, get_optimizer
 
 
 def _params() -> hk.Params:
@@ -80,3 +80,18 @@ def test_a_weight_decay_without_a_mask_is_refused(training_configs):
   training_configs.optimizer.gradient_transformation = [NamedOptaxConfig(name="novograd", weight_decay=0.1)]
   with pytest.raises(ValueError, match="novograd.*weight matrices"):
     get_optimizer(training_configs)
+
+
+def test_the_gradient_norm_limit_is_that_of_the_clipping(training_configs):
+  """Training warns when a gradient's norm is above this limit: it must be the norm from which the configured optimizer
+  scales gradients down, and infinite (no warning) without clipping."""
+  clip = NamedOptaxConfig(name="clip_by_global_norm", max_norm=2.0)
+  training_configs.optimizer.gradient_transformation = [clip]
+  optimizer, _ = get_optimizer(training_configs)
+  limit = get_gradient_norm_limit(training_configs)
+  for norm, expected in ((0.9 * limit, 0.9 * limit), (1.5 * limit, limit)):
+    gradient = {"layer": {"w": jnp.array([norm])}}
+    update, _ = optimizer.update(gradient, optimizer.init(gradient), gradient)
+    np.testing.assert_allclose(jax.tree.leaves(update)[0], expected, rtol=1e-6)
+  training_configs.optimizer.gradient_transformation = [NamedOptaxConfig(name="adamw")]
+  assert get_gradient_norm_limit(training_configs) == float("inf")

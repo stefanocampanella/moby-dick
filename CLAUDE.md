@@ -591,7 +591,8 @@ All levels weigh the same (since 29 Dec 2026, no setting; `docs/optimizer.md`). 
 **Weight decay on the weight matrices only** (29 Dec 2026, `training.optimizer.get_weight_decay_mask`: the parameters Haiku names `w`), as in
 GraphCast; biases and the scales and offsets of the layer normalizations had it too until then. The optimizer's state has another structure:
 training checkpoints from before cannot be continued. Learning rate, decay, clipping and warmup measured at 1° in `docs/optimizer.md`:
-in 5,000 steps 2e-3, 0.6 and 0.04 lower the 10-day loss by 5.6 %; `production_run.toml` waits for runs of 20,000 steps.
+since 2 Jan 2027 the training configs have 2e-3, 0.6 and GraphCast's clipping at 32, after three runs of 20,000 steps (clipping at 0.04 is 1.1 %
+worse there, 0.3 ties with 0.6). TensorBoard has the gradient's norm before clipping (`train/gradient_norm`); the log warns when it is clipped.
 **Weights within a level: sea area** (17 Dec 2026, PR "cell-geometry-weights"; maintainer's answer: the default, no
 setting): every point of the loss and of the validation scores weighs `areacello × seafrac` of its level (the cell's
 sea area; a partly sea cell by its share, land 0), replacing GraphCast's `cos(lat)` over the mask
@@ -671,9 +672,9 @@ Masks must carry no coordinates that the inputs lack: predictions take them, and
 in `production_run.toml` (45,000 steps, +60 % of compute; 4 steps, 43,000 until 29 Dec): one run on 1, then 2 to 6 steps, the number computed from the training
 step. The loop opens new windows and compiles again at each change; `demo_5000.toml` and the JUBE benchmarks stay on one step.
 At 1° (27 Dec 2026, one seed, 500 updates for each number of steps) the 10-day loss falls by 6.6 % with up to 4 steps and 8.5 % with up to
-6, the first day's rises by 2.6 and 4.4 %; as many updates on one step gain nothing. Learning rate of that phase: 3e-5, the highest tested
-(3e-7, GraphCast's, gains 1.2 % on 2 steps against 2.9 %). About a third of the gain is smoothing (28 Dec 2026, by bands of wavelength): after
-the best filter 4 steps gain 4.9 %, 6 5.8 %, 8 6.0 %, so 6 is the choice.
+6, the first day's rises by 2.6 and 4.4 %; as many updates on one step gain nothing. Learning rate of that phase: 3e-5 (1e-5 ties, 2 Jan 2027; 1e-4 no better on 2 steps;
+3e-7, GraphCast's, gains 1.2 % on 2 steps against 2.9 %). About a third of the gain is smoothing (28 Dec 2026, by bands of wavelength): after
+the best filter 4 steps gain 4.9 %, 6 5.8 %, 8 6.0 %, so 6 is the choice. After 20,000 one-step updates, up to 4 steps gain 12.1 % on the 10-day loss.
 
 **Leviathan model** (`leviathan/model.py`, settings `leviathan/config.py`): runs on the graphs of a graph store
 (`_graphs: model_graphs.ModelGraphs`, one mesh or a hierarchy) and builds no connectivity (since 14 Dec 2026;

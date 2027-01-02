@@ -32,6 +32,14 @@ def get_weight_decay_mask(params: hk.Params) -> Mapping[str, Mapping[str, bool]]
   return hk.data_structures.map(lambda module, name, value: name == "w", params)
 
 
+def get_gradient_norm_limit(configs: TrainingConfig) -> float:
+  """The limit of the gradient's global norm in the optimizer's `clip_by_global_norm`, infinite without one."""
+  for config in configs.optimizer.gradient_transformation:
+    if config.name == "clip_by_global_norm":
+      return float((config.model_extra or {})["max_norm"])
+  return float("inf")
+
+
 def get_optimizer(
   configs: TrainingConfig,
 ) -> tuple[optax.GradientTransformationExtraArgs, optax.Schedule]:

@@ -38,7 +38,7 @@ from mobydick.predictors import autoregressive
 from mobydick.training import checkpoints, memory
 from mobydick.training.config import TrainingConfig
 from mobydick.training.inputs import read_inputs
-from mobydick.training.optimizer import get_optimizer
+from mobydick.training.optimizer import get_gradient_norm_limit, get_optimizer
 from mobydick.training.parallel import data_parallel, make_batch_mesh, next_batch_on_device
 from mobydick.training.predictor import (
   Datasets,
@@ -206,6 +206,7 @@ def run(
     return xarray_jax.jax_data(loss), xarray_jax.jax_vars(diagnostics)
 
   optimizer, schedule = get_optimizer(configs)
+  gradient_norm_limit = get_gradient_norm_limit(configs)
 
   # Validation windows are read in this process (no Grain workers), only when the validation loss is computed.
   sections: dict[str, Any] = {
@@ -297,11 +298,13 @@ def run(
         return jax.tree_util.tree_map(jax.numpy.mean, (loss, diagnostics))
 
       fsdp_grad_fn = jax.value_and_grad(fsdp_loss_fn, has_aux=True)
-      loss_and_diagnostics, grads = fsdp_grad_fn(params, data=data, static_data=static_data)
+      (loss, diagnostics), grads = fsdp_grad_fn(params, data=data, static_data=static_data)
+      # Before any clipping.
+      diagnostics = {**diagnostics, "gradient_norm": optax.global_norm(grads)}
       updates, next_opt_state = optimizer.update(grads, opt_state, params)
       updated_params = optax.apply_updates(params, updates)
 
-      return updated_params, next_opt_state, loss_and_diagnostics
+      return updated_params, next_opt_state, (loss, diagnostics)
 
     @jax.jit
     def eval_step(params, step, data, static_data):
@@ -407,6 +410,9 @@ def run(
         )
       checkpoint_end = time.perf_counter()
       tb_logger.log(current_step, train_metrics, lr=float(schedule(current_step)))  # ty: ignore[invalid-argument-type]  # a scalar
+      gradient_norm = float(train_metrics[1]["gradient_norm"])
+      if gradient_norm > gradient_norm_limit:
+        logger.warning(f"Step {current_step} gradient clipped: norm {gradient_norm:.3g}, limit {gradient_norm_limit:g}")
       if validation_metrics is not None:
         tb_logger.log(current_step, validation_metrics, prefix="valid")
       if rollout_metrics is not None:

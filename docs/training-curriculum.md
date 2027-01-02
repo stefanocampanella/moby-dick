@@ -55,10 +55,25 @@ updates for each number of steps, one seed. The loss over the 10-day rollouts (3
 | then 6 steps | 3e-5 | 0.6454 (−8.5 %) | 0.0498 | 1.346 |
 
 - **The gain comes from the autoregressive steps:** as many updates on one step change nothing.
-- **Learning rate:** 3e-5, in `production_run.toml`. It is the highest tested, so a higher one may do better.
+- **Learning rate:** 3e-5, in `production_run.toml`. Higher ones are no better on 2 steps: after 250 and 500 updates 0.6846 and 0.6848 with 3e-5,
+  0.6830 and 0.6870 with 1e-4, 0.6892 and 0.6952 with 3e-4. 1e-5 ties with it (next section).
 - **Updates:** at 3e-5 the loss on 2 steps is as low after 250 updates as after 500. With more steps the second 250 still gain 0.2 to 0.4 %.
 - **Number of steps:** each one gains less (−2.9, −2.3, −1.6, −1.3 and −0.7 %) and costs more, and the first day gets worse: +2.6 % with 4
   steps, +4.4 % with 6.
+
+### After a longer one-step training
+
+2 Jan 2027: the same 500 updates on each of 2, 3 and 4 steps, from the best model of 20,000 updates (`docs/optimizer.md`; two input days as
+changes, clipping at 32). One seed, 64 windows; the filter is explained below:
+
+| Learning rate | 10 days (95 %) | After the filter | First day | Last day |
+|---|---|---|---|---|
+| The model before | 0.4136 | 0.4029 | | |
+| 3e-5 | −12.1 % (−12.3 to −11.9) | −10.9 % | +5.2 % | −13.8 % |
+| 1e-5 | −12.1 % (−12.3 to −11.9) | −10.8 % | +3.9 % | −14.2 % |
+
+- **The two rates tie** over the 10 days (−0.02 %, −0.11 to +0.07). 1e-5 is 1.3 % better on the first day, 3e-5 0.1 % better after the filter: 3e-5 stays.
+- **The gain is larger than after 5,000 updates** (−7.3 % with 4 steps there), and less of it is smoothing.
 
 ### How much is smoothing
 
